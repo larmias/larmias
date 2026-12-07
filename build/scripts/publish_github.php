@@ -12,7 +12,7 @@ var_dump(createRepos($client, 'di'));
 function hasRepos(Client $client, string $name): bool
 {
     try {
-        $response = $client->api('repo')->show('larmdcm', $name);
+        $response = $client->api('repo')->show('larmias', $name);
         return true;
     } catch (Throwable $e) {
         return false;

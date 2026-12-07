@@ -12,14 +12,14 @@
     ],
     "homepage": "https://larmias.com/",
     "support": {
-        "issues": "https://github.com/larmdcm/larmias/issues",
-        "source": "https://github.com/larmdcm/larmias"
+        "issues": "https://github.com/larmias/larmias/issues",
+        "source": "https://github.com/larmias/larmias"
     },
     "license": "MIT",
     "authors": [
         {
-            "name": "larmdcm",
-            "email": "mdcm98@163.com"
+            "name": "larmias",
+            "email": "larmias@sina.com"
         }
     ],
     "require": {
@@ -91,7 +91,6 @@
         "larmias/http-csrf": "self.version",
         "larmias/http-message": "self.version",
         "larmias/http-server": "self.version",
-        "larmias/http-utils": "self.version",
         "larmias/lock": "self.version",
         "larmias/log": "self.version",
         "larmias/middleware": "self.version",
@@ -185,7 +184,6 @@
             "Larmias\\View\\": "src/view/src/",
             "Larmias\\Crontab\\": "src/crontab/src/",
             "Larmias\\Http\\CSRF\\": "src/http-csrf/src/",
-            "Larmias\\Http\\Utils\\": "src/http-utils/src/",
             "Larmias\\Captcha\\": "src/captcha/src/",
             "Larmias\\Snowflake\\": "src/snowflake/src/",
             "Larmias\\Task\\": "src/task/src/",

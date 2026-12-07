@@ -118,7 +118,7 @@ export default defineConfig({
                 },
             ],
         },
-        socialLinks: [{icon: 'github', link: 'https://github.com/larmdcm/larmias'}],
+        socialLinks: [{icon: 'github', link: 'https://github.com/larmias/larmias'}],
         outline: {
             level: [2, 3],
             label: '目录',

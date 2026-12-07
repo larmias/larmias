@@ -12,7 +12,7 @@ $dirs = Finder::create()->files()->in([$projectSrc])->depth(0)->directories();
 foreach (iterator_to_array($dirs) as $dirItem) {
     $path = $dirItem->getRealPath();
     $name = basename($path);
-    $command = "cd {$path} && git init && git add . && git commit -m init && git branch -M main &&  git remote add origin git@github.com:larmdcm/{$name}.git";
+    $command = "cd {$path} && git init && git add . && git commit -m init && git branch -M main &&  git remote add origin git@github.com:larmias/{$name}.git";
     $result = shell_exec($command);
     var_dump($result);
     exit;
