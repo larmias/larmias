@@ -1,0 +1,19 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Larmias\Contracts;
+
+use Psr\Log\LoggerInterface as BaseLoggerInterface;
+
+interface LoggerInterface extends BaseLoggerInterface
+{
+    /**
+     * Sql log info.
+     *
+     * @param string|\Stringable $message
+     * @param array $context
+     * @return void
+     */
+    public function sql(string|\Stringable $message, array $context = []): void;
+}

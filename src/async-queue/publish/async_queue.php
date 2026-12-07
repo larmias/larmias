@@ -1,0 +1,41 @@
+<?php
+
+declare(strict_types=1);
+
+use function Larmias\Support\env;
+
+return [
+    'default' => env('QUEUE_DRIVER', 'redis'),
+    'queues' => [
+        'redis' => [
+            'driver' => \Larmias\AsyncQueue\Driver\Redis::class,
+            // redis name
+            'redis_name' => 'default',
+            // 键前缀
+            'prefix' => 'queue:',
+            // 队列名称
+            'name' => 'default',
+            // 任务处理超时时间
+            'handle_timeout' => 0,
+            // pop超时时间（秒）
+            'timeout' => 1,
+            // 消费间隔（秒）
+            'timespan' => 3,
+        ],
+        'redisStream' => [
+            'driver' => \Larmias\AsyncQueue\Driver\RedisStream::class,
+            // redis name
+            'redis_name' => 'default',
+            // 键前缀
+            'prefix' => 'queue:',
+            // 队列名称
+            'name' => 'default',
+            // 任务处理超时时间
+            'handle_timeout' => 0,
+            // pop超时时间（秒）
+            'timeout' => 1,
+            // 消费间隔（秒）
+            'timespan' => 3,
+        ]
+    ]
+];

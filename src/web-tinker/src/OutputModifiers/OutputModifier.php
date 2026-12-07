@@ -1,0 +1,10 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Larmias\WebTinker\OutputModifiers;
+
+interface OutputModifier
+{
+    public function modify(string $output = ''): string;
+}

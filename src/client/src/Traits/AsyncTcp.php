@@ -1,0 +1,269 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Larmias\Client\Traits;
+
+use Larmias\Client\AsyncConnection;
+use Larmias\Client\Constants;
+use Larmias\Client\Runtime;
+use Larmias\Client\TcpClient;
+use Larmias\Contracts\Client\AsyncConnectionInterface;
+use SplQueue;
+use RuntimeException;
+use Throwable;
+
+/**
+ * @mixin TcpClient
+ */
+trait AsyncTcp
+{
+    protected AsyncConnection $asyncConn;
+
+    protected SplQueue $sendQueue;
+
+    /** @var array<int, callable> Pending reads in registration order. */
+    protected array $eventQueue = [];
+    private int $nextReadId = 0;
+
+    /** Buffered pull reads may arrive before the coroutine registers its next waiter. */
+    private ?SplQueue $received = null;
+    private bool $readEof = false;
+
+    protected bool $isWait = false;
+
+    protected bool $suppressCloseEvent = false;
+
+    protected ?int $sendTimerId = null;
+
+    protected function asyncSend(string $data, array $options = []): int|false
+    {
+        if (!isset($this->sendQueue) || !$this->isConnected()) {
+            return false;
+        }
+
+        $options['data'] = $data;
+        $this->sendQueue->enqueue($options);
+        $this->flushSendQueue();
+
+        return strlen($data);
+    }
+
+    protected function asyncRecv(array $options = []): mixed
+    {
+        if ($this->received !== null && !$this->received->isEmpty()) {
+            $data = $this->received->dequeue();
+            if (isset($options['success'])) {
+                $options['success']($data);
+                return null;
+            }
+            return $data;
+        }
+        if (!isset($this->asyncConn) || ($this->received === null && !$this->isConnected())) {
+            return $this->readEof ? '' : false;
+        }
+
+        $coroutine = Runtime::getCoroutine();
+        $isCo = $this->isCo() && !isset($options['success']);
+        $result = null;
+        if ($isCo) {
+            $coId = $coroutine->id();
+            $cb = function (mixed $data) use (&$result, $coroutine, $coId): void {
+                $result = $data;
+                $coroutine->resume($coId);
+            };
+        } else {
+            $cb = $options['success'] ?? fn() => null;
+        }
+
+        $id = $this->nextReadId++;
+        $timer = Runtime::getTimer();
+        $timerId = null;
+        $timedOut = false;
+        $complete = function (mixed $data) use ($id, $cb, $timer, &$timerId): void {
+            if (!isset($this->eventQueue[$id])) {
+                return;
+            }
+            unset($this->eventQueue[$id]);
+            if ($timerId !== null) {
+                $timer->del($timerId);
+            }
+            $cb($data);
+        };
+        $this->eventQueue[$id] = $complete;
+        $timeout = (float)($options['timeout'] ?? $this->options['recv_timeout']);
+        if ($timeout > 0 && $timer !== null) {
+            $timerId = $timer->after(max(1, (int)ceil($timeout * 1000)), static function () use ($complete, &$timerId, &$timedOut): void {
+                $timerId = null;
+                $timedOut = true;
+                $complete(false);
+            });
+        }
+
+        if ($isCo) {
+            try {
+                $coroutine->yield();
+            } finally {
+                // The scheduler can cancel a suspended read before data or timeout arrives.
+                if (isset($this->eventQueue[$id])) {
+                    unset($this->eventQueue[$id]);
+                    if ($timerId !== null) {
+                        $timer->del($timerId);
+                    }
+                }
+            }
+            if ($timedOut && $this->received !== null) {
+                throw new RuntimeException('Response read timed out');
+            }
+        }
+
+        return $isCo && $result === null && $this->received !== null ? false : $result;
+    }
+
+    protected function initAsyncConnection(): void
+    {
+        if (!$this->isAsync()) {
+            return;
+        }
+
+        // 重连时先清理旧的监听、定时器和挂起等待者
+        $this->cleanupAsyncConnection();
+
+        $this->sendQueue = new SplQueue();
+        $this->received = !empty($this->options['buffered_recv']) ? new SplQueue() : null;
+        $this->readEof = false;
+        $this->eventQueue = [];
+        $this->isWait = false;
+
+        $this->socket->setOptions([
+            'blocking' => false,
+            'read_buffer_size' => 0,
+        ]);
+
+        $this->asyncConn = AsyncConnection::make(Runtime::getEventLoop(), $this->socket)->setOptions([
+            'protocol' => $this->options['protocol'],
+            'max_package_size' => $this->options['max_package_size'] ?? 0,
+        ]);
+
+        $this->asyncConn->on(AsyncConnectionInterface::ON_DATA, function (mixed $data): void {
+            $id = array_key_first($this->eventQueue);
+            if ($id !== null) {
+                ($this->eventQueue[$id])($data);
+                return;
+            }
+
+            if ($this->received !== null) {
+                $this->received->enqueue($data);
+            } else {
+                $this->fireEvent(Constants::EVENT_DATA, $data);
+            }
+        });
+
+        if ($this->received !== null) {
+            $this->asyncConn->on(AsyncConnection::ON_EOF, function (): void {
+                $this->readEof = true;
+            });
+        }
+
+        // 发送门控应当等待写缓冲排空，而不是等待对端回包
+        $this->asyncConn->on(AsyncConnectionInterface::ON_BUFFER_DRAIN, function (): void {
+            $this->isWait = false;
+            $this->flushSendQueue();
+        });
+
+        $this->asyncConn->on(AsyncConnection::ON_CLOSE, function (): void {
+            if (!$this->suppressCloseEvent) {
+                $this->close();
+            }
+        });
+
+        $timer = Runtime::getTimer();
+        if ($timer && $this->received === null) {
+            $this->sendTimerId = $timer->tick(1, fn() => $this->flushSendQueue());
+        }
+    }
+
+    /**
+     * 按写缓冲排空节奏投递发送队列
+     */
+    protected function flushSendQueue(): void
+    {
+        if (!isset($this->sendQueue, $this->asyncConn) || !$this->isConnected()) {
+            return;
+        }
+
+        $sync = (bool)$this->options['sync_notify'];
+        while (!$this->sendQueue->isEmpty()) {
+            if ($sync && $this->isWait) {
+                return;
+            }
+
+            $options = $this->sendQueue->dequeue();
+            $data = $options['data'];
+            if ($sync) {
+                $this->isWait = true;
+            }
+
+            try {
+                $this->asyncConn->send($data, $options);
+            } catch (Throwable) {
+                $this->isWait = false;
+                return;
+            }
+
+            $this->isWait = $sync && isset($this->asyncConn) && $this->asyncConn->hasPendingWrites();
+        }
+    }
+
+    /**
+     * 连接关闭时唤醒所有挂起的接收者
+     */
+    protected function notifyPendingRecv(mixed $data = false): void
+    {
+        foreach ($this->eventQueue as $complete) {
+            try {
+                $complete($data);
+            } catch (Throwable) {
+                // 清理阶段不能因为单个回调异常而中断
+            }
+        }
+    }
+
+    /**
+     * 清理异步连接、定时器与挂起状态
+     */
+    protected function cleanupAsyncConnection(): void
+    {
+        $timer = Runtime::getTimer();
+        if ($this->sendTimerId !== null && $timer) {
+            $timer->del($this->sendTimerId);
+        }
+        $this->sendTimerId = null;
+        $this->isWait = false;
+
+        if (isset($this->asyncConn)) {
+            $this->suppressCloseEvent = true;
+            try {
+                $this->asyncConn->close();
+            } finally {
+                $this->suppressCloseEvent = false;
+            }
+            unset($this->asyncConn);
+        }
+
+        if (isset($this->sendQueue)) {
+            $this->sendQueue = new SplQueue();
+        }
+
+    }
+
+    protected function isCo(): bool
+    {
+        return Runtime::isCo();
+    }
+
+    protected function isAsync(): bool
+    {
+        return Runtime::getEventLoop() !== null && $this->options['async'];
+    }
+}

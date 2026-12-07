@@ -1,0 +1,33 @@
+{
+  "name": "larmias/build",
+  "description": "build larmias",
+  "type": "library",
+  "keywords": [
+  ],
+  "homepage": "https://larmias.com/",
+  "license": "MIT",
+  "authors": [
+    {
+      "name": "larmdcm",
+      "email": "mdcm98@163.com"
+    }
+  ],
+  "require": {
+    "php": ">=8.0",
+    "symfony/finder": "^4.3.2|^5.1",
+    "knplabs/github-api": "^3.0",
+    "guzzlehttp/guzzle": "^7.0.1",
+    "http-interop/http-factory-guzzle": "^1.0"
+  },
+  "autoload": {
+    "psr-4": {
+    },
+    "files": [
+    ]
+  },
+  "config": {
+    "allow-plugins": {
+      "php-http/discovery": true
+    }
+  }
+}

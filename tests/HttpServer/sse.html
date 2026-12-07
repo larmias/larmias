@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, user-scalable=no, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0">
+    <meta http-equiv="X-UA-Compatible" content="ie=edge">
+    <title>SSE</title>
+</head>
+<body>
+
+<script>
+    const source = new EventSource('http://192.168.33.99:9901/sse');
+
+    // 打开事件
+    source.onopen = function (event) {
+        console.log('连接成功');
+    };
+
+    source.addEventListener('message', function (event) {
+        const data = event.data;
+        console.log(data);
+    }, false);
+
+    //关闭事件
+    source.onclose = function (event) {
+        console.log('连接关闭');
+    };
+
+    //错误事件
+    source.onerror = function (event) {
+        source.close()
+    };
+</script>
+</body>
+</html>

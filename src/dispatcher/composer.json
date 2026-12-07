@@ -1,0 +1,33 @@
+{
+    "name": "larmias/dispatcher",
+    "description": "A dispatcher component for larmias.",
+    "type": "library",
+    "keywords": [
+        "larmias",
+        "dispatcher"
+    ],
+    "homepage": "https://larmias.com/",
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "larmdcm",
+            "email": "mdcm98@163.com"
+        }
+    ],
+    "require": {
+        "php": ">=8.1",
+        "larmias/contracts": "^1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Larmias\\Dispatcher\\": "src/"
+        }
+    },
+    "extra": {
+        "larmias": {
+            "providers": [
+                "Larmias\\Dispatcher\\Providers\\DispatcherServiceProvider"
+            ]
+        }
+    }
+}

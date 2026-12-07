@@ -1,0 +1,88 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LarmiasTest\HttpServer;
+
+use Larmias\Contracts\Http\ResponseInterface as HttpResponseInterface;
+use Larmias\HttpServer\Emitter\SseEmitter;
+use Larmias\HttpServer\Handler\SseHandler;
+use Larmias\HttpServer\Message\ServerSentEvents;
+use PHPUnit\Framework\TestCase;
+
+class SseTest extends TestCase
+{
+    public function testHandlerWriteSendsRawData(): void
+    {
+        $httpResponse = $this->createMock(HttpResponseInterface::class);
+        $httpResponse->expects(self::once())->method('write')->with('raw-data')->willReturn(true);
+
+        $handler = new SseHandler($httpResponse);
+        self::assertTrue($handler->write('raw-data'));
+        self::assertFalse($handler->isEnd());
+    }
+
+    public function testHandlerSendWrapsDataAsServerSentEvents(): void
+    {
+        $captured = null;
+        $httpResponse = $this->createMock(HttpResponseInterface::class);
+        $httpResponse->method('write')->willReturnCallback(function (string $data) use (&$captured) {
+            $captured = $data;
+            return true;
+        });
+
+        $handler = new SseHandler($httpResponse);
+        self::assertTrue($handler->send('hello'));
+        self::assertSame("data: hello\n\n", $captured);
+    }
+
+    public function testHandlerSendWithArray(): void
+    {
+        $captured = null;
+        $httpResponse = $this->createMock(HttpResponseInterface::class);
+        $httpResponse->method('write')->willReturnCallback(function (string $data) use (&$captured) {
+            $captured = $data;
+            return true;
+        });
+
+        $handler = new SseHandler($httpResponse);
+        $handler->send(['event' => 'update', 'data' => 'payload']);
+        self::assertSame("event: update\ndata: payload\n\n", $captured);
+    }
+
+    public function testHandlerEndMarksEndAndSendsData(): void
+    {
+        $httpResponse = $this->createMock(HttpResponseInterface::class);
+        $httpResponse->expects(self::once())->method('end')->with('bye');
+
+        $handler = new SseHandler($httpResponse);
+        self::assertFalse($handler->isEnd());
+        $handler->end('bye');
+        self::assertTrue($handler->isEnd());
+    }
+
+    public function testEmitterInitSetsHeaders(): void
+    {
+        $httpResponse = $this->createMock(HttpResponseInterface::class);
+        $httpResponse->expects(self::exactly(4))->method('header')->willReturnSelf();
+
+        $emitter = new SseEmitter(function ($handler) {
+        });
+        $emitter->init($httpResponse);
+    }
+
+    public function testEmitterEmitInvokesCallbackWithHandler(): void
+    {
+        $httpResponse = $this->createMock(HttpResponseInterface::class);
+        $httpResponse->method('header')->willReturnSelf();
+
+        $received = null;
+        $emitter = new SseEmitter(function (SseHandler $handler) use (&$received) {
+            $received = $handler;
+            $handler->send('hello');
+        });
+        $emitter->emit($httpResponse);
+
+        self::assertInstanceOf(SseHandler::class, $received);
+    }
+}

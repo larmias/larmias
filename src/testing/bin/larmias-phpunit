@@ -1,0 +1,104 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Larmias\Context\ApplicationContext;
+use Larmias\Testing\Engine;
+
+if (!ini_get('date.timezone')) {
+    ini_set('date.timezone', 'PRC');
+}
+
+/**
+ * 解析入口私有参数，剩余参数原样交给 PHPUnit。
+ * 支持：--engine=swoole|workerman|none、--driver=FQCN、--prepend=file、--list-engines
+ */
+function larmias_test_parse_args(array $argv): array
+{
+    $options = [
+        'engine' => null,
+        'driver' => null,
+        'prepend' => null,
+        'list_engines' => false,
+    ];
+    $rest = [$argv[0] ?? 'larmias-phpunit'];
+
+    for ($i = 1, $count = count($argv); $i < $count; $i++) {
+        $arg = $argv[$i];
+        $matched = false;
+        foreach (['engine', 'driver', 'prepend'] as $name) {
+            if ($arg === '--' . $name && isset($argv[$i + 1])) {
+                $options[$name] = $argv[++$i];
+                $matched = true;
+                break;
+            }
+            if (str_starts_with($arg, '--' . $name . '=')) {
+                $options[$name] = substr($arg, strlen($name) + 3);
+                $matched = true;
+                break;
+            }
+        }
+        if ($matched) {
+            continue;
+        }
+        if ($arg === '--list-engines') {
+            $options['list_engines'] = true;
+            continue;
+        }
+        $rest[] = $arg;
+    }
+
+    return [$options, $rest];
+}
+
+foreach ([__DIR__ . '/../../../vendor/autoload.php', __DIR__ . '/../../vendor/autoload.php', __DIR__ . '/../vendor/autoload.php'] as $autoloadFile) {
+    if (file_exists($autoloadFile)) {
+        define('COMPOSER_AUTOLOAD_FILE', $autoloadFile);
+        break;
+    }
+}
+
+if (!defined('COMPOSER_AUTOLOAD_FILE')) {
+    exit("include composer autoload.php fail\n");
+}
+
+unset($autoloadFile);
+require COMPOSER_AUTOLOAD_FILE;
+
+[$options, $argv] = larmias_test_parse_args($_SERVER['argv'] ?? []);
+$_SERVER['argv'] = $argv;
+$GLOBALS['argv'] = $argv;
+
+$options['engine'] ??= getenv('LARMIAS_TEST_ENGINE') ?: null;
+if ($options['engine'] !== null) {
+    putenv('LARMIAS_TEST_ENGINE=' . $options['engine']);
+}
+
+if ($options['prepend'] !== null) {
+    require $options['prepend'];
+}
+
+if (defined('PHPUNIT_BOOTSTRAP_FILE') && is_file(PHPUNIT_BOOTSTRAP_FILE)) {
+    require PHPUNIT_BOOTSTRAP_FILE;
+}
+
+if ($options['list_engines']) {
+    echo 'Supported engines: ' . implode(', ', Engine::engines()) . PHP_EOL;
+    echo 'Use --engine=none to run PHPUnit without an engine.' . PHP_EOL;
+    exit(0);
+}
+
+if ($options['engine'] === 'none') {
+    exit(Engine::runWithoutEngine());
+}
+
+$config = [];
+if ($options['engine'] !== null) {
+    $config['engine'] = $options['engine'];
+}
+if ($options['driver'] !== null) {
+    $config['driver'] = $options['driver'];
+}
+
+exit(Engine::run(ApplicationContext::getContainer(), $config));

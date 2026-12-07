@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title></title>
+</head>
+<body>
+
+<script src="https://cdn.bootcdn.net/ajax/libs/socket.io/2.3.0/socket.io.js"></script>
+<script>
+    const socket = io(`ws://${location.hostname}:9602`, {transports: ["websocket"]});
+    socket.on('connect', data => {
+        // socket.emit('event', 'hello, hyperf', console.log);
+        socket.emit('joinRoom', 'room1');
+        // setInterval(function () {
+        //     socket.emit('say', '{"room":"room1", "message":"Hello Hyperf."}');
+        // }, 1000);
+        console.log('连接成功')
+    });
+
+    socket.on('disconnect', data => {
+        console.log('断开连接')
+    });
+</script>
+</body>
+</html>

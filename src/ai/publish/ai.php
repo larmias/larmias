@@ -1,0 +1,168 @@
+<?php
+
+declare(strict_types=1);
+use Larmias\Ai\Agent\Memory\CacheMessageStore;
+use Larmias\Ai\Agent\Memory\DatabaseMessageStore;
+use Larmias\Ai\Agent\Persistence\CachePersistence;
+use NeuronAI\Chat\History\InMemoryMessageStore;
+use NeuronAI\Providers\Deepseek\Deepseek;
+use NeuronAI\Providers\Ollama\Ollama;
+use NeuronAI\Providers\OpenAI\OpenAI;
+use NeuronAI\Workflow\Persistence\FilePersistence;
+use NeuronAI\Workflow\Persistence\InMemoryPersistence;
+
+use function Larmias\Support\env;
+
+return [
+    // 默认使用的提供者，对应 providers 中的键名
+    'default' => env('AI_PROVIDER', 'deepseek'),
+
+    'providers' => [
+        'deepseek' => [
+            'driver' => Deepseek::class,
+            'key' => env('DEEPSEEK_API_KEY', ''),
+            'model' => env('DEEPSEEK_MODEL', 'deepseek-chat'),
+            'parameters' => [],
+        ],
+
+        'openai' => [
+            'driver' => OpenAI::class,
+            'key' => env('OPENAI_API_KEY', ''),
+            'model' => env('OPENAI_MODEL', 'gpt-4o-mini'),
+            'parameters' => [],
+        ],
+
+        'ollama' => [
+            'driver' => Ollama::class,
+            'url' => env('OLLAMA_URL', 'http://127.0.0.1:11434/api'),
+            'model' => env('OLLAMA_MODEL', 'qwen2.5'),
+            'parameters' => [],
+        ],
+    ],
+
+    // HTTP 客户端：auto 依据运行引擎自动选择，可选 auto|larmias|guzzle|curl
+    'http' => [
+        'client' => env('AI_HTTP_CLIENT', 'auto'),
+        'timeout' => (float) env('AI_HTTP_TIMEOUT', '120'),
+        'connect_timeout' => (float) env('AI_HTTP_CONNECT_TIMEOUT', '10'),
+    ],
+
+    // Agent 别名 => 类与装配参数，也可以直接把类名传给 Ai::agent()
+    'agents' => [
+        // 'support' => [
+        //     'class' => \App\Ai\SupportAgent::class,
+        //     'provider' => 'deepseek',       // 默认取 ai.default
+        //     'memory' => 'cache',            // 默认取 ai.memory.default
+        //     'thread' => 'user_id',          // 从 Context 中取线程标识的字段名
+        //     'context_window' => 32000,
+        //     'tool_max_runs' => 10,
+        // ],
+    ],
+
+    // 检索增强：嵌入提供者与向量库，Agent 配置里用 store / embeddings 引用
+    'rag' => [
+        'embeddings' => [
+            'default' => env('AI_EMBEDDINGS', 'bailian'),
+
+            'providers' => [
+                // 阿里百炼 text-embedding-v4：单请求最多 10 段，必须限制 batch
+                'bailian' => [
+                    'driver' => 'openai-like',
+                    'base_uri' => env('AI_EMBEDDINGS_BASE_URI', 'https://dashscope.aliyuncs.com/compatible-mode/v1'),
+                    'key' => env('AI_EMBEDDINGS_KEY', ''),
+                    'model' => env('AI_EMBEDDINGS_MODEL', 'text-embedding-v4'),
+                    'dimensions' => (int)env('AI_EMBEDDINGS_DIMENSIONS', '1024'),
+                    'batch' => 10,
+                ],
+
+                'ollama' => [
+                    'driver' => 'ollama',
+                    'url' => env('AI_OLLAMA_URL', 'http://localhost:11434/api'),
+                    'model' => env('AI_OLLAMA_EMBEDDINGS', 'bge-m3'),
+                    'batch' => 8,
+                ],
+            ],
+        ],
+
+        'stores' => [
+            'default' => env('AI_RAG_STORE', 'local'),
+
+            'local' => [
+                'driver' => 'file',
+                'directory' => null,  // 为空时落在运行时目录 ai/rag/{name}
+                'name' => 'docs',
+                'top_k' => 6,
+            ],
+
+            'memory' => [
+                'driver' => 'memory',
+                'top_k' => 4,
+            ],
+        ],
+    ],
+
+    // 技能：一组工具加一段指南，声明后自动挂到对应 Agent
+    'skills' => [
+        // 'report' => [
+        //     'toolkit' => \App\Ai\Skills\ReportToolkit::class,
+        //     'agents' => ['report', 'support'],   // 也支持 '*' 表示全部 Agent
+        // ],
+    ],
+
+    // 会话存储：memory 仅进程内有效，cache 可跨 worker 共享
+    'memory' => [
+        'default' => env('AI_MEMORY', 'cache'),
+
+        'stores' => [
+            'memory' => [
+                'driver' => InMemoryMessageStore::class,
+            ],
+
+            'cache' => [
+                'driver' => CacheMessageStore::class,
+                'store' => env('AI_MEMORY_STORE'),  // 为空时使用默认缓存
+                'prefix' => 'ai:chat:',
+                'ttl' => (int) env('AI_MEMORY_TTL', '604800'),
+            ],
+
+            // 需要审计或按线程查询时使用，建表语句见 publish/sql 目录
+            'database' => [
+                'driver' => DatabaseMessageStore::class,
+                'connection' => null,  // 为空时使用默认数据库连接
+                'table' => 'ai_chat_messages',
+            ],
+        ],
+    ],
+
+    // 工作流：persistence 是运行状态存储，definitions 是你定义的工作流
+    'workflow' => [
+        'persistence' => env('AI_WORKFLOW_PERSISTENCE', 'cache'),
+
+        // 工作流别名 => 类与装配参数，也可以直接把类名传给 Ai::workflow()
+        'definitions' => [
+            // 'report' => [
+            //     'class' => \App\Ai\ReportWorkflow::class,
+            //     'persistence' => 'cache',   // 默认取 ai.workflow.persistence
+            //     'run' => 'report_id',       // 从 Context 中取运行标识的字段名
+            // ],
+        ],
+
+        'stores' => [
+            'memory' => [
+                'driver' => InMemoryPersistence::class,
+            ],
+
+            'cache' => [
+                'driver' => CachePersistence::class,
+                'store' => env('AI_MEMORY_STORE'),
+                'prefix' => 'ai:flow:',
+                'ttl' => (int) env('AI_WORKFLOW_TTL', '604800'),
+            ],
+
+            'file' => [
+                'driver' => FilePersistence::class,
+                'directory' => null,  // 为空时使用运行时目录下的 ai/flow
+            ],
+        ],
+    ],
+];
