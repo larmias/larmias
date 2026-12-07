@@ -90,5 +90,5 @@ REDIS_DB=0
 安装完成后，你可以：
 
 - [启动服务](./getting-started.md#启动服务)
-- [配置路由](../components/routing.md)
+- [配置路由](../net/http/routing.md)
 - [使用数据库](../components/database.md)

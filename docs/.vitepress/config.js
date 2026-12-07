@@ -1,6 +1,8 @@
 import {defineConfig} from 'vitepress'
 
 export default defineConfig({
+    // 本地开发默认根路径；GitHub Actions 构建时注入项目 Pages 的子路径
+    base: process.env.DOCS_BASE || '/',
     title: 'Larmias',
     description: 'A memory resident php development framework.',
     lang: 'zh-CN',
