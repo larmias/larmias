@@ -1,118 +1,88 @@
 # 视图引擎组件
 
-视图引擎组件提供了强大的模板渲染功能，支持多种模板引擎（如 Blade），包括模板继承、组件、指令等功能。
+视图引擎组件（`larmias/view`）提供模板渲染能力，内置 Blade 驱动（Laravel Blade 的精简移植），支持模板继承、区块、组件、包含、栈等核心语法。
 
 ## 安装与配置
-
-### 安装
 
 ```bash
 composer require larmias/view
 ```
 
-### 配置
-
-在配置文件中设置视图引擎：
+`ViewServiceProvider` 注册配置发布。发布后的 `config/view.php`：
 
 ```php
-// config/view.php
 return [
-    // 模板引擎驱动
     'driver' => \Larmias\View\Driver\Blade::class,
-    
-    // 视图路径
-    'view_path' => [
-        resource_path('views'),
-    ],
-    
-    // 视图缓存路径
-    'view_cache_path' => runtime_path('cache/views'),
-    
-    // 模板缓存
-    'tpl_cache' => true,
-    
-    // 模板标签
+    'view_path' => null,        // 模板路径，字符串或数组；构造时会统一为数组
+    'tpl_cache' => true,        // 是否启用编译缓存
     'tpl_begin' => '{{',
     'tpl_end' => '}}',
     'tpl_raw_begin' => '{!!',
     'tpl_raw_end' => '!!}',
-    
-    // 视图后缀
-    'view_suffix' => ['blade.php', 'php'],
-    
-    // 命名空间
-    'namespace' => [
-        'admin' => resource_path('views/admin'),
-        'frontend' => resource_path('views/frontend'),
-    ],
+    'view_cache_path' => null,  // 编译缓存目录
+    'view_suffix' => 'php',     // 模板后缀，字符串或数组；构造时统一为数组
 ];
 ```
 
+| 配置 | 说明 |
+| --- | --- |
+| `driver` | 视图驱动类，需实现驱动契约；默认 `Blade` |
+| `view_path` | 模板搜索路径。`View` 构造时若是字符串会转为数组，可再用 `addLocation()` 追加 |
+| `view_suffix` | 模板后缀，同样在构造时统一为数组 |
+| `tpl_cache` / `view_cache_path` | 编译缓存开关与目录；依赖 `view_cache_path` 可写 |
+| `tpl_*` | 输出标签定界符，交给 Blade 编译器 |
+
+命名空间不带在默认配置里，需运行时通过 `addNamespace()` 添加。
+
 ## 基本使用
 
-### 渲染视图
+从容器取 `Larmias\View\View`：
 
 ```php
 use Larmias\View\View;
 
+/** @var View $view */
 $view = $container->get(View::class);
 
-// 渲染视图
+// 渲染模板，第二参传入变量
 $html = $view->render('welcome', ['name' => 'World']);
-
-// 渲染视图（带数据）
-$html = $view->render('user.profile', [
-    'user' => $user,
-    'title' => '用户资料',
-]);
+$html = $view->render('user.profile', ['user' => $user, 'title' => '用户资料']);
 ```
 
-### 传递数据
+`View` 的方法：
+
+| 方法 | 说明 |
+| --- | --- |
+| `render(string $path, array $vars = []): string` | 渲染模板，转发到当前驱动 |
+| `with(array|string $name, mixed $value = null): ViewInterface` | 绑定变量（可传数组或键值对），转发到驱动 |
+| `addLocation(string $location): void` | 追加模板搜索路径 |
+| `addNamespace(string $namespace, array|string $hints): void` | 注册命名空间 |
+| `driver(): ViewInterface` | 取当前驱动实例（按 driver 类缓存在上下文中） |
+
+`with()` 可链式调用；`__call()` 会把未知方法转发到驱动，并处理 `withXxx()` 形式的调用（如 `$view->withName('John')`）。
 
 ```php
-use Larmias\View\View;
-
-$view = $container->get(View::class);
-
-// 方法一：使用 with 方法
-$html = $view->with('name', 'John')
-              ->with('age', 25)
-              ->render('profile');
-
-// 方法二：使用数组
-$html = $view->with([
-    'name' => 'John',
-    'age' => 25,
-])->render('profile');
-
-// 方法三：直接传递
-$html = $view->render('profile', [
-    'name' => 'John',
-    'age' => 25,
-]);
+$html = $view->with('name', 'John')->with('age', 25)->render('profile');
+$html = $view->with(['name' => 'John', 'age' => 25])->render('profile');
+$html = $view->render('profile', ['name' => 'John']);
 ```
 
 ## Blade 模板语法
 
-### 输出数据
+Blade 驱动支持以下核心指令（编译在 `BladeCompiler` 中）：
+
+### 输出
 
 ```blade
-{{-- 输出转义后的数据 --}}
-{{ $name }}
-
-{{-- 输出原始数据（不转义） --}}
-{!! $content !!}
-
-{{-- 输出默认值 --}}
-{{ $name ?? 'Guest' }}
-
-{{-- 输出表达式 --}}
-{{ $user->name ?? 'Unknown' }}
+{{ $name }}              {{-- 转义输出 --}}
+{!! $content !!}         {{-- 不转义原样输出 --}}
+{{{ $value }}}           {{-- 显式转义输出 --}}
+{{ $name ?? 'Guest' }}   {{-- 默认值 --}}
 ```
 
-### 控制结构
+转义使用组件自带的 `e()` 函数。
 
-#### If 语句
+### 控制结构
 
 ```blade
 @if ($user->isAdmin)
@@ -123,340 +93,122 @@ $html = $view->render('profile', [
     <p>普通用户</p>
 @endif
 
-{{-- 存在检查 --}}
-@isset($records)
-    <p>记录存在</p>
-@endisset
+@unless($condition) ... @endunless
+@empty($records) ... @endempty
 
-{{-- 空值检查 --}}
-@empty($records)
-    <p>没有记录</p>
-@endempty
+@for ($i = 0; $i < 10; $i++) ... @endfor
+@foreach ($users as $user) ... @endforeach
+@forelse ($users as $user) ... @empty ... @endforelse
+@while ($condition) ... @endwhile
 
-{{-- 认证检查 --}}
-@auth
-    <p>已登录</p>
-@endauth
-
-@guest
-    <p>未登录</p>
-@endguest
+@break
+@continue
 ```
 
-#### 循环
+`@foreach` 内可用 `$loop` 变量（`first` / `last` / `iteration` 等，由 `Factory::addLoop()` 提供）。
+
+### 模板继承与区块
 
 ```blade
-{{-- For 循环 --}}
-@for ($i = 0; $i < 10; $i++)
-    <p>当前值：{{ $i }}</p>
-@endfor
-
-{{-- Foreach 循环 --}}
-@foreach ($users as $user)
-    <p>{{ $user->name }}</p>
-@endforeach
-
-{{-- Forelse 循环 --}}
-@forelse ($users as $user)
-    <p>{{ $user->name }}</p>
-@empty
-    <p>没有用户</p>
-@endforelse
-
-{{-- While 循环 --}}
-@while ($item = array_pop($items))
-    <p>{{ $item }}</p>
-@endwhile
-
-{{-- 循环变量 --}}
-@foreach ($users as $user)
-    @if ($loop->first)
-        <p>第一个用户</p>
-    @endif
-    
-    @if ($loop->last)
-        <p>最后一个用户</p>
-    @endif
-    
-    <p>{{ $loop->iteration }}: {{ $user->name }}</p>
-@endforeach
-```
-
-### 模板继承
-
-#### 定义布局
-
-```blade
-{{-- resources/views/layouts/app.blade.php --}}
+{{-- layouts/app.blade.php --}}
 <!DOCTYPE html>
 <html>
-<head>
-    <title>@yield('title', '默认标题')</title>
-    @stack('styles')
-</head>
+<head><title>@yield('title', '默认标题')</title>@stack('styles')</head>
 <body>
     @yield('content')
-    
     @stack('scripts')
 </body>
 </html>
 ```
 
-#### 继承布局
-
 ```blade
-{{-- resources/views/home.blade.php --}}
+{{-- home.blade.php --}}
 @extends('layouts.app')
-
 @section('title', '首页')
-
 @section('content')
-    <h1>欢迎来到首页</h1>
-    <p>这是首页内容</p>
+    <h1>欢迎</h1>
 @endsection
-
-@push('styles')
-    <link rel="stylesheet" href="/css/home.css">
-@endpush
-
-@push('scripts')
-    <script src="/js/home.js"></script>
-@endpush
+@push('styles')<link rel="stylesheet" href="/css/home.css">@endpush
 ```
 
-### 组件
+其他区块指令：`@show`、`@append`、`@overwrite`、`@stop`。
 
-#### 定义组件
-
-```blade
-{{-- resources/views/components/alert.blade.php --}}
-<div class="alert alert-{{ $type }}">
-    {{ $slot }}
-</div>
-```
-
-#### 使用组件
+### 组件与插槽
 
 ```blade
-{{-- 使用组件 --}}
-<x-alert type="success">
+{{-- components/alert.blade.php --}}
+<div class="alert alert-{{ $type }}">{{ $slot }}</div>
+
+{{-- 使用 --}}
+@component('components.alert', ['type' => 'success'])
     操作成功！
-</x-alert>
+@endcomponent
 
-{{-- 带命名空间的组件 --}}
-<x-admin.sidebar />
-
-{{-- 动态组件 --}}
-<x-dynamic-component :component="$componentName" />
-```
-
-#### 组件属性
-
-```blade
-{{-- 定义带属性的组件 --}}
-<div class="card {{ $class ?? '' }}">
-    <h2>{{ $title }}</h2>
-    {{ $slot }}
-</div>
-
-{{-- 使用组件 --}}
-<x-card title="卡片标题" class="shadow-lg">
-    <p>卡片内容</p>
-</x-card>
+@slot('title') 标题 @endslot
 ```
 
 ### 包含子视图
 
 ```blade
-{{-- 包含视图 --}}
 @include('header')
-
-{{-- 包含视图并传递数据 --}}
 @include('user.profile', ['user' => $user])
-
-{{-- 条件包含 --}}
-@includeWhen($user->isAdmin, 'admin.panel')
-
-{{-- 包含第一个存在的视图 --}}
-@includeFirst(['custom.header', 'header'])
-
-{{-- 包含视图（如果存在） --}}
-@includeIf('optional.section')
 ```
 
-### 指令
-
-#### 内置指令
+### 注释
 
 ```blade
-{{-- CSRF 令牌 --}}
-@csrf
-
-{{-- 方法字段 --}}
-@method('PUT')
-
-{{-- 验证错误 --}}
-@error('email')
-    <p class="error">{{ $message }}</p>
-@enderror
-
-{{-- 翻译 --}}
-{{ __('messages.welcome') }}
-
-{{ __('messages.hello', ['name' => $name]) }}
+{{-- 这段不会输出到页面 --}}
 ```
 
-#### 自定义指令
+### 自定义指令
+
+`BladeCompiler::directive(string $name, callable $handler)` 注册自定义指令：
 
 ```php
 use Larmias\View\Driver\Blade\Compilers\BladeCompiler;
 
+/** @var BladeCompiler $blade */
 $blade = $container->get(BladeCompiler::class);
 
-// 简单指令
 $blade->directive('datetime', function ($expression) {
     return "<?php echo date('Y-m-d H:i:s', {$expression}); ?>";
 });
-
-// 使用自定义指令
-{{ datetime($timestamp) }}
-
-// 条件指令
-$blade->if('admin', function () {
-    return auth()->check() && auth()->user()->isAdmin();
-});
-
-// 使用自定义条件指令
-@admin
-    <p>管理员内容</p>
-@else
-    <p>普通用户内容</p>
-@endadmin
 ```
-
-## 高级功能
-
-### 视图组合器
-
-```php
-use Larmias\View\View;
-
-$view = $container->get(View::class);
-
-// 注册视图组合器
-$view->composer('*', function ($view) {
-    $view->with('currentUser', auth()->user());
-});
-
-// 为特定视图注册组合器
-$view->composer('admin.*', function ($view) {
-    $view->with('adminStats', getAdminStats());
-});
-
-// 使用类作为组合器
-$view->composer('profile', ProfileComposer::class);
-
-// 组合器类
-class ProfileComposer
-{
-    public function compose($view)
-    {
-        $view->with('profile', Profile::find($view->getData()['userId']));
-    }
-}
-```
-
-### 视图创建器
-
-```php
-use Larmias\View\View;
-
-$view = $container->get(View::class);
-
-// 注册视图创建器
-$view->creator('profile', function ($view) {
-    $view->with('userId', request()->route('id'));
-});
-
-// 使用类作为创建器
-$view->creator('profile', ProfileCreator::class);
-```
-
-### 命名空间
-
-```php
-use Larmias\View\View;
-
-$view = $container->get(View::class);
-
-// 添加视图路径
-$view->addLocation(resource_path('views/custom'));
-
-// 添加命名空间
-$view->addNamespace('admin', resource_path('views/admin'));
-$view->addNamespace('frontend', resource_path('views/frontend'));
-
-// 使用命名空间渲染视图
-$html = $view->render('admin::dashboard');
-$html = $view->render('frontend::home');
-```
-
-### 模板中调用
 
 ```blade
-{{-- 使用命名空间 --}}
-@include('admin::header')
-
-@extends('frontend::layouts.app')
+@datetime($timestamp)
 ```
+
+::: warning 指令范围
+本驱动是 Laravel Blade 的**精简移植**：支持上面的核心指令，**不支持** `@auth` / `@guest` / `@csrf` / `@method` / `@error` 等 Laravel 框架专属指令，也没有 `BladeCompiler::if()`（自定义条件指令）方法。需要类似功能请用自定义指令或直接写 PHP 表达式。
+:::
+
+## 命名空间
+
+```php
+$view->addNamespace('admin', '/path/to/views/admin');
+$view->addNamespace('frontend', ['/path/one', '/path/two']);  // 多个搜索路径
+
+$html = $view->render('admin::dashboard');
+```
+
+模板内也可用 `@include('admin::header')` / `@extends('frontend::layouts.app')`。
+
+## 自定义驱动
+
+视图驱动需实现 `ViewInterface`（`render()` / `with()` / `addLocation()` / `addNamespace()`）。参考 `Driver\Blade`：
+
+- 通过 `initialize()` 或构造参数接收配置；
+- `render(string $path, array $vars = []): string` 返回渲染后的字符串；
+- 在配置 `driver` 中替换为自定义类。
 
 ## 辅助函数
 
-### 常用辅助函数
+组件自带的辅助函数定义在 `Larmias\View\Driver\Blade\helpers.php`，只有两个：
 
-```blade
-{{-- 生成 URL --}}
-{{ url('/path') }}
-{{ route('route.name') }}
-{{ action('Controller@method') }}
+- `e(string $value): string` —— HTML 转义；
+- `array_except(array $array, array|string $keys): array` —— 排除指定键。
 
-{{ asset('css/style.css') }}
-
-{{-- 表单 --}}
-{{ csrf_field() }}
-{{ method_field('PUT') }}
-
-{{ old('field_name') }}
-
-{{ old('field_name', 'default_value') }}
-
-{{-- 认证 --}}
-{{ auth()->check() }}
-{{ auth()->user()->name }}
-
-{{-- 会话 --}}
-{{ session('key') }}
-{{ session()->get('key', 'default') }}
-
-{{ session()->has('key') }}
-
-{{-- 其他 --}}
-{{ csrf_token() }}
-{{ request()->path() }}
-{{ request()->url() }}
-```
-
-### 自定义辅助函数
-
-```php
-// 在 helpers.php 中定义
-if (!function_exists('format_date')) {
-    function format_date($date)
-    {
-        return date('Y-m-d', strtotime($date));
-    }
-}
-
-// 在模板中使用
-{{ format_date($created_at) }}
-```
+::: warning
+模板中不存在 Laravel 的 `url()` / `route()` / `asset()` / `csrf_field()` / `old()` / `auth()` / `session()` / `request()` / `__()` 等全局辅助函数。原文「辅助函数」整段属于 Laravel 文档内容，在本组件中不可用。需要时在应用里自行定义函数并注入模板变量。
+:::

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larmias\AsyncQueue\Driver;
 
+use Larmias\AsyncQueue\Contracts\PollingDriverInterface;
 use Larmias\AsyncQueue\Contracts\QueueInfoInterface;
 use Larmias\AsyncQueue\Message\QueueInfo;
 use Larmias\Contracts\Redis\ConnectionInterface;
@@ -11,13 +12,17 @@ use Larmias\Contracts\Redis\RedisFactoryInterface;
 use Larmias\AsyncQueue\Contracts\MessageInterface;
 use Larmias\AsyncQueue\Exceptions\QueueException;
 use Throwable;
-use function array_key_first;
+use function array_keys;
+use function count;
 use function Larmias\Support\is_empty;
 use function microtime;
+use function sprintf;
 use function Larmias\Support\throw_unless;
 
-class RedisStream extends QueueDriver
+class RedisStream extends QueueDriver implements PollingDriverInterface
 {
+    private const STAGING_CONSUMER = '__larmias_staging__';
+
     /**
      * @var array
      */
@@ -79,6 +84,9 @@ class RedisStream extends QueueDriver
         $this->group = $this->config['group'];
         $this->consumer = $this->config['consumer'];
         $this->failConsumer = $this->config['fal_consumer'];
+        if (in_array(self::STAGING_CONSUMER, [$this->consumer, $this->failConsumer], true)) {
+            throw new QueueException('Reserved Stream consumer name: ' . self::STAGING_CONSUMER);
+        }
     }
 
     /**
@@ -96,36 +104,108 @@ class RedisStream extends QueueDriver
             'timestamp' => microtime(true),
         ];
         $id = is_empty($message->getMessageId()) ? '*' : $message->getMessageId();
-        $messageId = $this->redis->xAdd($this->getQueueKey($message->getQueue()), $id, $data, $this->config['maxlength'], $this->config['approximate']);
+        $messageId = $this->redis->xAdd(
+            $this->getQueueKey($message->getQueue()),
+            $id,
+            $data,
+            (int)($this->config['maxlength'] ?? 0),
+            (bool)($this->config['approximate'] ?? false)
+        );
         throw_unless($messageId, QueueException::class, $this->redis->getLastError() ?: 'Queue push failed.');
         $message->setMessageId($messageId);
         return $message;
     }
 
-    /**
-     * @param float $timeout
-     * @param string|null $queue
-     * @return MessageInterface|null
-     */
+    public function consumeAvailable(?string $queue = null): bool
+    {
+        return $this->handleMessage($this->pop(0, $queue));
+    }
+
     public function pop(float $timeout = 0, ?string $queue = null): ?MessageInterface
     {
         $this->prepareGroup($queue);
         $queueKey = $this->getQueueKey($queue);
-        $block = $timeout > 0 ? (int)($timeout * 1000) : null;
-        $result = $this->redis->xReadGroup($this->group, $this->consumer, [$queueKey => '>'], 1, $block);
-        if (!$result) {
-            return null;
+
+        // 所有进程共享暂存消费者。进程在阻塞读取后退出时，下一次领取会接管其 PEL。
+        $result = $this->readAvailable($queueKey);
+        if ($result[0] === 'idle') {
+            $wait = $timeout;
+            if (isset($result[1])) {
+                $wait = min($wait, max(0.0, (float)$result[1] - microtime(true)));
+            }
+            $block = $wait > 0 ? (int)ceil($wait * 1000) : null;
+            $read = $this->redis->xReadGroup($this->group, self::STAGING_CONSUMER, [$queueKey => '>'], 1, $block);
+            if (!$read && !isset($result[1])) {
+                return null;
+            }
+            $result = $this->readAvailable($queueKey);
         }
-        $messageId = array_key_first($result[$queueKey]);
-        $data = $result[$queueKey][$messageId];
-        if ($data['delay'] > 0 && (($data['delay'] / 1000 + $data['timestamp']) - microtime(true)) > 0) {
-            // 延时队列重入
-            $this->redis->xAdd($queueKey, '*', $data);
+        return $result[0] === 'message' ? $this->unpack($queueKey, $result[1], $result[2]) : null;
+    }
+
+    private function delayedKey(string $queueKey): string
+    {
+        return $queueKey . ':stream-delay:' . $this->group;
+    }
+
+    /** @return array 消息、已登记延时，或空闲时最近的到期时间。 */
+    private function readAvailable(string $queueKey): array
+    {
+        $script = <<<'LUA'
+redis.replicate_commands()
+local first = redis.call('ZRANGE', KEYS[2], 0, 0, 'WITHSCORES')
+local entry
+local due = first[2] and tonumber(first[2]) <= tonumber(ARGV[3])
+if due then
+    entry = redis.call('XCLAIM', KEYS[1], ARGV[1], ARGV[2], 0, first[1])[1]
+    redis.call('ZREM', KEYS[2], first[1])
+    if not entry then
+        redis.call('XACK', KEYS[1], ARGV[1], first[1])
+        return {'skipped'}
+    end
+else
+    local pending = redis.call('XPENDING', KEYS[1], ARGV[1], '-', '+', 1, ARGV[4])
+    if not pending[1] then return {'idle', first[2]} end
+    local id = pending[1][1]
+    entry = redis.call('XCLAIM', KEYS[1], ARGV[1], ARGV[2], 0, id)[1]
+    if not entry then
+        redis.call('XACK', KEYS[1], ARGV[1], id)
+        return {'skipped'}
+    end
+end
+local fields = {}
+for i = 1, #entry[2], 2 do fields[entry[2][i]] = entry[2][i+1] end
+local delay = tonumber(fields.delay) or 0
+local expires = (tonumber(fields.timestamp) or 0) + delay
+if not due and fields.message and delay > 0 and expires > tonumber(ARGV[3]) then
+    redis.call('ZADD', KEYS[2], expires, entry[1])
+    return {'scheduled'}
+end
+return {'message', entry[1], fields.message or ''}
+LUA;
+        $result = $this->redis->eval($script, [
+            $queueKey, $this->delayedKey($queueKey), $this->group, $this->consumer, microtime(true), self::STAGING_CONSUMER,
+        ], 2);
+        throw_unless(is_array($result), QueueException::class, 'Unable to read Stream queue.');
+        return $result;
+    }
+
+    private function unpack(string $queueKey, string $messageId, string $payload): ?MessageInterface
+    {
+        try {
+            /** @var MessageInterface $message */
+            $message = $this->packer->unpack($payload);
+        } catch (Throwable $e) {
+            $this->logger?->error('队列消息解析失败: ' . $e->getMessage());
+            $message = null;
+        }
+
+        if (!$message instanceof MessageInterface) {
             $this->redis->xAck($queueKey, $this->group, [$messageId]);
+            $this->logger?->error('无法解析队列消息，已丢弃: ' . $messageId);
             return null;
         }
-        /** @var MessageInterface $message */
-        $message = $this->packer->unpack($data['message']);
+
         $message->setMessageId($messageId);
         return $message;
     }
@@ -137,7 +217,7 @@ class RedisStream extends QueueDriver
     public function ack(MessageInterface $message): bool
     {
         $result = $this->redis->xAck($this->getQueueKey($message->getQueue()), $this->group, [$message->getMessageId()]);
-        return $result !== 0;
+        return (int)$result > 0;
     }
 
     /**
@@ -148,12 +228,12 @@ class RedisStream extends QueueDriver
     public function fail(MessageInterface $message): bool
     {
         $queueKey = $this->getQueueKey($message->getQueue());
+        // 把消息的 PEL 所有权转移给失败消费者，便于后续 reload。
         $result = $this->redis->xClaim($queueKey, $this->group, $this->failConsumer, 0, [$message->getMessageId()], [
             'IDLE' => 0,
-            'FORCE',
-            'JUSTID',
+            'JUSTID' => true,
         ]);
-        return $result !== 0;
+        return !empty($result);
     }
 
     /**
@@ -162,18 +242,50 @@ class RedisStream extends QueueDriver
      */
     public function delete(MessageInterface $message): bool
     {
-        $result = $this->redis->xDel($this->getQueueKey($message->getQueue()), [$message->getMessageId()]);
-        return $result !== 0;
+        $queueKey = $this->getQueueKey($message->getQueue());
+        $result = $this->redis->xDel($queueKey, [$message->getMessageId()]);
+        $this->redis->zRem($this->delayedKey($queueKey), $message->getMessageId());
+        // 同时清理 PEL，避免已删除消息残留在待确认列表中。
+        $this->redis->xAck($queueKey, $this->group, [$message->getMessageId()]);
+        return (int)$result > 0;
     }
 
     /**
+     * Stream 的 waiting 与 pending 消息共用同一个 key，无法按类型单独删除，
+     * 这里只清理失败消费者 PEL 中的消息，其它类型直接报错避免误删整条流。
+     *
      * @param string|null $queue
      * @param string|null $type
      * @return bool
      */
     public function flush(?string $queue = null, ?string $type = null): bool
     {
-        return $this->redis->del($this->getQueueKey($queue)) !== 0;
+        if ($type !== null && $type !== 'failed') {
+            throw new QueueException(sprintf('Stream 队列不支持清理 [%s] 类型。', $type));
+        }
+
+        $queueKey = $this->getQueueKey($queue);
+        $total = 0;
+
+        while (true) {
+            // '0' 表示读取失败消费者 PEL 内已投递未确认的消息
+            $result = $this->redis->xReadGroup($this->group, $this->failConsumer, [$queueKey => '0'], 100);
+
+            if (!$result || empty($result[$queueKey])) {
+                break;
+            }
+
+            $ids = array_keys($result[$queueKey]);
+
+            if ($ids === [] || !$this->redis->xAck($queueKey, $this->group, $ids)) {
+                break;
+            }
+
+            $this->redis->xDel($queueKey, $ids);
+            $total += count($ids);
+        }
+
+        return $total > 0;
     }
 
     /**
@@ -182,29 +294,42 @@ class RedisStream extends QueueDriver
      */
     public function info(?string $queue = null): QueueInfoInterface
     {
-        $info = $this->redis->xInfo('STREAM', $this->getQueueKey($queue), 'FULL') ?: [];
-        $groupInfo = null;
-        $failConsumerInfo = null;
-        foreach ($info['groups'] ?? [] as $group) {
-            if ($group['name'] === $this->group) {
-                $groupInfo = $group;
-                break;
-            }
+        $key = $this->getQueueKey($queue);
+        if (!$this->redis->exists($key)) {
+            return QueueInfo::fromArray([]);
         }
-        if ($groupInfo) {
-            foreach ($groupInfo['consumers'] ?? [] as $consumer) {
-                if ($consumer['name'] === $this->failConsumer) {
-                    $failConsumerInfo = $consumer;
+        $result = ['waiting' => (int)$this->redis->xLen($key)];
+        foreach ($this->redis->xInfo('GROUPS', $key) ?: [] as $group) {
+            if ($group['name'] !== $this->group) {
+                continue;
+            }
+            $result['waiting'] = $group['lag'] ?? $this->countUndelivered($key, $group['last-delivered-id']);
+            $pending = $this->redis->xPending($key, $this->group);
+            foreach ($pending[3] ?? [] as [$consumer, $count]) {
+                if ($consumer === $this->failConsumer) {
+                    $result['failed'] = (int)$count;
                     break;
                 }
             }
+            $result['delayed'] = (int)$this->redis->zCard($this->delayedKey($key));
+            $result['processing'] = max(0, (int)($pending[0] ?? 0) - ($result['failed'] ?? 0) - $result['delayed']);
+            break;
         }
-        $result['failed'] = $failConsumerInfo['pel-count'] ?? 0;
-        $result['waiting'] = ($groupInfo['pel-count'] ?? 0) - $result['failed'];
-        $result['timeout'] = 0;
-        $result['delayed'] = 0;
+        return QueueInfo::fromArray($result);
+    }
 
-        return QueueInfo::formArray($result);
+    /** Redis 5/6 的 XINFO GROUPS 没有 lag；分页读取以限制内存占用。 */
+    private function countUndelivered(string $key, string $cursor): int
+    {
+        $total = 0;
+        do {
+            $entries = $this->redis->xRange($key, $cursor, '+', 101) ?: [];
+            unset($entries[$cursor]);
+            $total += count($entries);
+            $cursor = array_key_last($entries);
+        } while (count($entries) >= 100 && $cursor !== null);
+
+        return $total;
     }
 
     /**
@@ -223,29 +348,71 @@ class RedisStream extends QueueDriver
     public function reloadFailMessage(?string $queue = null): int
     {
         $queueKey = $this->getQueueKey($queue);
-        $start = '0';
         $total = 0;
         while (true) {
-            $result = $this->redis->xReadGroup($this->group, $this->failConsumer, [$queueKey => $start], 100);
-            if (!$result) {
+            // 从失败消费者的 PEL 中读取消息（'0' 表示读取 PEL 内所有已投递未确认的消息）
+            $result = $this->redis->xReadGroup($this->group, $this->failConsumer, [$queueKey => '0'], 100);
+            if (!$result || empty($result[$queueKey])) {
                 break;
             }
-            $ids = [];
             foreach ($result[$queueKey] as $messageId => $data) {
-                if ($start === $messageId) {
-                    continue;
+                $newId = $this->requeue($queueKey, $messageId, $this->failConsumer, $data ?? []);
+                if ($newId === false) {
+                    $this->logger?->error('Stream 消息重载失败: ' . $messageId);
+                    return $total;
                 }
-                $ids[] = $start = $messageId;
-                $this->redis->xAdd($queueKey, '*', $data, $this->config['maxlength'], $this->config['approximate']);
-                $total++;
-            }
-            if ($ids) {
-                $this->redis->xAdd($queueKey, $this->group, $ids);
-            } else {
-                break;
+                if (is_string($newId)) {
+                    ++$total;
+                }
             }
         }
         return $total;
+    }
+
+    public function retry(MessageInterface $message, int $delay = 0): ?MessageInterface
+    {
+        $next = clone $message;
+        $next->setMessageId('');
+        $next->setAttempts($message->getAttempts() + 1);
+        $id = $this->requeue($this->getQueueKey($message->getQueue()), $message->getMessageId(), $this->consumer, [
+            'message' => $this->packer->pack($next),
+            'delay' => $delay,
+            'timestamp' => microtime(true),
+        ]);
+
+        return is_string($id) ? $next->setMessageId($id) : null;
+    }
+
+    /** 校验未确认记录的归属、追加新消息并确认原记录，在 Redis 内一次执行。 */
+    private function requeue(string $key, string $id, string $owner, array $fields): string|int|false
+    {
+        $script = <<<'LUA'
+local pending = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[2], ARGV[2], 1)
+if not pending[1] or pending[1][2] ~= ARGV[3] then
+    return 0
+end
+if #ARGV == 5 then
+    redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+    return 0
+end
+local args = {KEYS[1]}
+if tonumber(ARGV[4]) > 0 then
+    table.insert(args, 'MAXLEN')
+    if ARGV[5] == '1' then table.insert(args, '~') end
+    table.insert(args, ARGV[4])
+end
+table.insert(args, '*')
+for i = 6, #ARGV do table.insert(args, ARGV[i]) end
+local newId = redis.call('XADD', unpack(args))
+redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+return newId
+LUA;
+        $args = [$key, $this->group, $id, $owner, $this->config['maxlength'], (int)$this->config['approximate']];
+        foreach ($fields as $name => $value) {
+            $args[] = $name;
+            $args[] = $value;
+        }
+        return $this->redis->eval($script, $args, 1);
     }
 
     /**
@@ -255,11 +422,16 @@ class RedisStream extends QueueDriver
     protected function prepareGroup(?string $name = null): void
     {
         $queue = $this->getQueueKey($name);
-        $name = $name ?: $this->config['name'];
+        $name = $name ?: ($this->config['name'] ?? 'default');
         if (isset($this->initGroup[$name])) {
             return;
         }
+        if (!$this->redis->xGroup('CREATE', $queue, $this->group, '0', true)) {
+            $groups = $this->redis->xInfo('GROUPS', $queue) ?: [];
+            if (!in_array($this->group, array_column($groups, 'name'), true)) {
+                throw new QueueException('Unable to initialize Stream group: ' . $this->group);
+            }
+        }
         $this->initGroup[$name] = true;
-        $this->redis->xGroup('CREATE', $queue, $this->group, '0', true);
     }
 }

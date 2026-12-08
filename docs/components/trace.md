@@ -53,6 +53,10 @@ return [
             'force_client_ids' => [],
             'allow_client_ids' => [],
         ],
+        'webSocketLog' => [
+            'handler' => \Larmias\Trace\Output\WebSocketLog::class,
+            'url' => env('TRACE_WEBSOCKET_URL', 'http://localhost:8080'),
+        ],
     ],
 
     // 事件监听器
@@ -302,6 +306,19 @@ SocketLog 配置：
 ],
 ```
 
+### WebSocketLog 输出
+
+第二个内置输出 `WebSocketLog` 把数据推送到 WebSocket 服务，配置更简单：
+
+```php
+'webSocketLog' => [
+    'handler' => \Larmias\Trace\Output\WebSocketLog::class,
+    'url' => env('TRACE_WEBSOCKET_URL', 'http://localhost:8080'),
+],
+```
+
+通过 `output('webSocketLog')` 或把 `output_default` 设为 `webSocketLog` 使用。配置键名即输出名，`Trace::getOutput(?string $name)` 按名解析 `output.{name}.handler` 并由容器创建实例。
+
 ### 自定义输出
 
 可以通过实现 `OutputInterface` 接口创建自定义输出方式：
@@ -374,52 +391,36 @@ go(function () use ($traceContext) {
 
 ## 事件监听
 
-调试组件通过事件监听器自动收集数据：
+调试组件通过事件监听器自动收集数据。`TraceServiceProvider` 在 `boot()` 中读取 `config('trace.enabled')`：启用时，把 `config('trace.listener')` 中列出的监听器全部注册到事件系统；未启用则不注册。因此**通常无需手动实例化监听器**，按配置声明即可。
 
-### HTTP 请求监听器
+服务提供者在 `register()` 中绑定：
+
+| 接口 | 默认实现 |
+| --- | --- |
+| `TraceInterface` | `Trace` |
+| `TraceContextInterface` | `TraceContext` |
+
+`TraceContext` 通过 `ContextInterface` 按协程隔离 Trace 实例，用 `BATCH_ID = 'trace.batch_id'` 键在上下文中保存批次 ID。
+
+各监听器均实现 `ListenerInterface`，由 `listen()` 声明要监听的事件、`process()` 收集数据。它们的构造依赖（由容器注入）：
+
+| 监听器 | 构造参数 |
+| --- | --- |
+| `HttpRequestListener` | `TraceContextInterface`、`ContextInterface`、可选 `CoroutineInterface` |
+| `DatabaseQueryExecutedListener` | `TraceContextInterface` |
+| `LogWriteListener` | `TraceContextInterface` |
+| `CacheOperatorListener` | `TraceContextInterface` |
+| `RedisCommandListener` | `TraceContextInterface` |
+
+需要手动注册时，通过容器创建以自动注入依赖：
 
 ```php
 use Larmias\Trace\Listeners\HttpRequestListener;
 
-// 自动监听 HTTP 请求事件
-$listener = new HttpRequestListener($traceContext);
+$listener = $container->get(HttpRequestListener::class);
 ```
 
-### 数据库查询监听器
-
-```php
-use Larmias\Trace\Listeners\DatabaseQueryExecutedListener;
-
-// 自动监听数据库查询事件
-$listener = new DatabaseQueryExecutedListener($traceContext);
-```
-
-### 日志写入监听器
-
-```php
-use Larmias\Trace\Listeners\LogWriteListener;
-
-// 自动监听日志写入事件
-$listener = new LogWriteListener($traceContext);
-```
-
-### 缓存操作监听器
-
-```php
-use Larmias\Trace\Listeners\CacheOperatorListener;
-
-// 自动监听缓存操作事件
-$listener = new CacheOperatorListener($traceContext);
-```
-
-### Redis 命令监听器
-
-```php
-use Larmias\Trace\Listeners\RedisCommandListener;
-
-// 自动监听 Redis 命令事件
-$listener = new RedisCommandListener($traceContext);
-```
+但常规用法只需在 `trace.listener` 配置中列出类名，由 `TraceServiceProvider` 统一注册。
 
 ## 实际应用
 

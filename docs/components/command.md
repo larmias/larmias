@@ -1,509 +1,251 @@
 # 命令行组件
 
-命令行组件提供了强大的命令行工具，支持自定义命令、参数解析、交互式输入和事件系统。
+命令行组件（`larmias/command`）基于 Symfony Console 封装，提供自定义命令、参数/选项解析、交互式输入输出、事件与异常处理。它是框架核心组件之一，通常无需单独安装。
 
-## 安装与配置
+## 创建命令
 
-命令行组件通常作为框架核心组件的一部分，无需额外安装。在使用前，需要进行相关配置：
-
-```php
-// 配置文件 config/command.php
-return [
-    CustomCommand::class,
-];
-```
-
-## 基本使用
-
-### 创建命令
-
-创建自定义命令需要继承 `Command` 基类：
+继承 `Larmias\Command\Command`，声明 `$name` / `$description`，实现 `handle()`：
 
 ```php
 use Larmias\Command\Command;
+use Symfony\Component\Console\Input\InputArgument;
+use Symfony\Component\Console\Input\InputOption;
 
 class GreetCommand extends Command
 {
     protected string $name = 'greet';
-
     protected string $description = '向用户打招呼';
-
     protected string $help = '这个命令会向指定的用户打招呼';
 
-    public function handle(): void
-    {
-        $name = $this->input->getArgument('name', 'World');
-        $this->info("Hello, {$name}!");
-    }
-
+    // 定义参数与选项（configure() 会读取这两个方法并注册到 Symfony Command）
     protected function getArguments(): array
     {
         return [
             ['name', InputArgument::OPTIONAL, '要打招呼的用户名', 'World'],
         ];
     }
+
+    protected function getOptions(): array
+    {
+        return [
+            ['upper', 'u', InputOption::VALUE_NONE, '转为大写'],
+        ];
+    }
+
+    public function handle(): void
+    {
+        $name = $this->input->getArgument('name');
+        $text = "Hello, {$name}!";
+        $this->info($this->input->getOption('upper') ? strtoupper($text) : $text);
+    }
 }
 ```
 
+`handle()` 的返回类型是 **`void`**，返回结果用输出方法或异常表达；不能 `return self::FAILURE`（那是 Symfony `execute()` 的返回值语义，由基类封装）。
+
 ### 注册命令
 
-在应用中注册命令：
+用 `Command\Application` 注册并运行，注意 `addCommand()` 接收**类名字符串**：
 
 ```php
 use Larmias\Command\Application;
 
-$application = new Application($container);
-
-// 添加命令
-$application->add(new GreetCommand());
-
-// 运行应用
+$application = new Application($container, $eventDispatcher);
+$application->addCommand(GreetCommand::class);        // 使用命令类上声明的 name
+$application->addCommand(GreetCommand::class, 'hi');  // 运行时改名
 $application->run();
 ```
 
-## 命令参数
+`addCommand(string $commandClass, string $name = '')` 会由容器 `make()` 创建命令实例、注入容器与事件派发器，再交给 Symfony Application。
 
-### 定义参数
+实际框架应用中，命令通常由服务发现（service discover）通过 `#[Larmias\Command\Annotation\Command]` 类注解自动收集注册，无需手动 `addCommand`。该注解是空标记（`TARGET_CLASS`），只用于被扫描识别。
+
+### 配置文件
+
+发布后为 `config/commands.php`，默认是一个空数组：
 
 ```php
-use Larmias\Command\Command;
-use Symfony\Component\Console\Input\InputArgument;
+return [
+];
+```
 
-class MyCommand extends Command
+命令注册不依赖这个数组（靠注解/服务发现），它只是发布出来的占位文件。
+
+## 参数与选项
+
+`getArguments()` / `getOptions()` 返回定义数组，元素会被 `call_user_func_array([$this, 'addArgument'/'addOption'], $item)` 注册，格式与 Symfony Console 的 `addArgument` / `addOption` 一致：
+
+```php
+protected function getArguments(): array
 {
-    protected function getArguments(): array
-    {
-        return [
-            // 必需参数
-            ['file', InputArgument::REQUIRED, '要处理的文件'],
+    return [
+        ['file', InputArgument::REQUIRED, '要处理的文件'],
+        ['output', InputArgument::OPTIONAL, '输出文件路径', 'output.txt'],
+        ['files', InputArgument::IS_ARRAY, '要处理的文件列表'],
+    ];
+}
 
-            // 可选参数
-            ['output', InputArgument::OPTIONAL, '输出文件路径', 'output.txt'],
-
-            // 数组参数
-            ['files', InputArgument::IS_ARRAY, '要处理的文件列表'],
-        ];
-    }
+protected function getOptions(): array
+{
+    return [
+        ['verbose', 'v', InputOption::VALUE_NONE, '显示详细输出'],
+        ['format', 'f', InputOption::VALUE_REQUIRED, '输出格式', 'json'],
+        ['level', 'l', InputOption::VALUE_OPTIONAL, '日志级别', 'info'],
+        ['tags', 't', InputOption::VALUE_IS_ARRAY | InputOption::VALUE_OPTIONAL, '标签列表'],
+    ];
 }
 ```
 
-### 获取参数值
+读取（`Symfony\Component\Console\Input\InputInterface`）：
 
 ```php
-public function handle(): void
-{
-    // 获取必需参数
-    $file = $this->input->getArgument('file');
+$file = $this->input->getArgument('file');
+$output = $this->input->getArgument('output', 'default.txt');
+$files = $this->input->getArgument('files', []);
 
-    // 获取可选参数（带默认值）
-    $output = $this->input->getArgument('output', 'default.txt');
+$verbose = $this->input->getOption('verbose');
+$format = $this->input->getOption('format', 'json');
+$tags = $this->input->getOption('tags', []);
 
-    // 获取数组参数
-    $files = $this->input->getArgument('files', []);
-
-    // 检查参数是否存在
-    if ($this->input->hasArgument('file')) {
-        // 处理文件
-    }
-}
-```
-
-## 命令选项
-
-### 定义选项
-
-```php
-use Larmias\Command\Command;
-use Symfony\Component\Console\Input\InputOption;
-
-class MyCommand extends Command
-{
-    protected function getOptions(): array
-    {
-        return [
-            // 短选项
-            ['verbose', 'v', InputOption::VALUE_NONE, '显示详细输出'],
-
-            // 带值的选项
-            ['format', 'f', InputOption::VALUE_REQUIRED, '输出格式', 'json'],
-
-            // 可选值的选项
-            ['level', 'l', InputOption::VALUE_OPTIONAL, '日志级别', 'info'],
-
-            // 数组选项
-            ['tags', 't', InputOption::VALUE_IS_ARRAY | InputOption::VALUE_OPTIONAL, '标签列表'],
-        ];
-    }
-}
-```
-
-### 获取选项值
-
-```php
-public function handle(): void
-{
-    // 获取选项值
-    $verbose = $this->input->getOption('verbose');
-    $format = $this->input->getOption('format', 'json');
-    $level = $this->input->getOption('level', 'info');
-    $tags = $this->input->getOption('tags', []);
-
-    // 检查选项是否存在
-    if ($this->input->hasOption('verbose')) {
-        // 显示详细输出
-    }
-}
+$this->input->hasArgument('file');
+$this->input->hasOption('verbose');
 ```
 
 ## 交互式输入
 
-### 确认操作
+`Command` 提供这些交互方法（底层是 SymfonyStyle）：
+
+| 方法 | 说明 |
+| --- | --- |
+| `confirm(string $question, bool $default = false): bool` | 确认（y/n） |
+| `ask(string $question, mixed $default = null): mixed` | 自由输入 |
+| `secret(string $question, bool $fallback = true): mixed` | 密码输入（不回显） |
+| `choice(string $question, array $choices, mixed $default = null): mixed` | 单选 |
+| `choiceMultiple(...)` | 多选 |
+| `anticipate(string $question, array $choices, mixed $default = null): mixed` | 带自动补全的输入 |
+| `askWithCompletion(...)` | 自动补全的另一入口 |
 
 ```php
 public function handle(): void
 {
-    if ($this->confirm('确定要删除这个文件吗？', false)) {
-        $this->info('文件已删除');
+    if ($this->confirm('确定继续吗？', false)) {
+        $name = $this->ask('请输入姓名：', '匿名');
+        $framework = $this->choice('选择框架：', ['Larmias', 'Laravel'], 'Larmias');
+        $password = $this->secret('请输入密码：');
+        $this->info("你好 {$name}，你选择了 {$framework}");
     } else {
         $this->comment('操作已取消');
     }
 }
 ```
 
-### 询问输入
+## 输出
 
 ```php
-public function handle(): void
-{
-    $name = $this->ask('请输入您的姓名：');
-    $this->info("你好，{$name}！");
-}
+$this->line('普通文本');
+$this->info('信息（绿色）');
+$this->comment('注释（黄色）');
+$this->question('问题（蓝色）');
+$this->error('错误（红色）');
+$this->warn('警告（黄色）');
+$this->alert('重要提示：此操作不可撤销！');
+
+$this->table(['ID', '姓名'], [[1, '张三'], [2, '李四']]);
 ```
 
-### 选择输入
-
-```php
-public function handle(): void
-{
-    $framework = $this->choice(
-        '请选择您使用的框架：',
-        ['Laravel', 'Symfony', 'CodeIgniter', 'Yii'],
-        'Laravel'
-    );
-
-    $this->info("您选择了：{$framework}");
-}
-```
-
-### 多选输入
-
-```php
-public function handle(): void
-{
-    $features = $this->choiceMultiple(
-        '请选择需要的功能：',
-        ['用户管理', '权限管理', '日志管理', '缓存管理'],
-        ['用户管理', '权限管理']
-    );
-
-    $this->info('您选择了以下功能：');
-    foreach ($features as $feature) {
-        $this->line("  - {$feature}");
-    }
-}
-```
-
-### 自动补全
-
-```php
-public function handle(): void
-{
-    $command = $this->anticipate(
-        '请输入要执行的命令：',
-        ['cache:clear', 'cache:flush', 'cache:forget', 'config:cache'],
-        'cache:clear'
-    );
-
-    $this->info("执行命令：{$command}");
-}
-```
-
-### 密码输入
-
-```php
-public function handle(): void
-{
-    $password = $this->secret('请输入密码：');
-    $this->info('密码已设置');
-}
-```
-
-## 输出格式化
-
-### 基本输出
-
-```php
-public function handle(): void
-{
-    // 普通输出
-    $this->line('这是一行文本');
-
-    // 信息输出（绿色）
-    $this->info('这是一条信息');
-
-    // 注释输出（黄色）
-    $this->comment('这是一条注释');
-
-    // 问题输出（蓝色）
-    $this->question('这是一个问题');
-
-    // 错误输出（红色）
-    $this->error('这是一个错误');
-
-    // 警告输出（黄色）
-    $this->warn('这是一个警告');
-}
-```
-
-### 表格输出
-
-```php
-public function handle(): void
-{
-    $headers = ['ID', '姓名', '邮箱', '状态'];
-    $rows = [
-        [1, '张三', 'zhangsan@example.com', '活跃'],
-        [2, '李四', 'lisi@example.com', '禁用'],
-        [3, '王五', 'wangwu@example.com', '活跃'],
-    ];
-
-    $this->table($headers, $rows);
-}
-```
-
-### 自定义表格样式
-
-```php
-use Symfony\Component\Console\Helper\TableStyle;
-
-public function handle(): void
-{
-    $headers = ['ID', '姓名', '邮箱'];
-    $rows = [
-        [1, '张三', 'zhangsan@example.com'],
-        [2, '李四', 'lisi@example.com'],
-    ];
-
-    // 创建自定义表格样式
-    $tableStyle = new TableStyle();
-    $tableStyle
-        ->setHorizontalBorderChars('<fg=magenta>|</>')
-        ->setVerticalBorderChars('<fg=magenta>-</>')
-        ->setCrossingChars('<fg=magenta>+</>');
-
-    $this->table($headers, $rows, $tableStyle);
-}
-```
-
-### 警告框输出
-
-```php
-public function handle(): void
-{
-    $this->alert('重要提示：此操作不可撤销！');
-}
-```
-
-## 事件系统
-
-命令行组件提供了完整的事件系统，可以在命令执行的不同阶段触发事件：
-
-### 可用事件
-
-```php
-use Larmias\Command\Events\BeforeHandle;
-use Larmias\Command\Events\AfterHandle;
-use Larmias\Command\Events\AfterExecute;
-use Larmias\Command\Events\FailToHandle;
-```
-
-### 监听事件
-
-```php
-use Larmias\Command\Events\BeforeHandle;
-use Larmias\Command\Events\AfterHandle;
-
-// 监听命令执行前事件
-$eventDispatcher->listen(BeforeHandle::class, function (BeforeHandle $event) {
-    $command = $event->getCommand();
-    echo "命令 {$command->getName()} 即将执行\n";
-});
-
-// 监听命令执行后事件
-$eventDispatcher->listen(AfterHandle::class, function (AfterHandle $event) {
-    $command = $event->getCommand();
-    echo "命令 {$command->getName()} 已执行完成\n";
-});
-
-// 监听命令执行完毕事件
-$eventDispatcher->listen(AfterExecute::class, function (AfterExecute $event) {
-    $command = $event->getCommand();
-    echo "命令 {$command->getName()} 执行完毕\n";
-});
-
-// 监听命令失败事件
-$eventDispatcher->listen(FailToHandle::class, function (FailToHandle $event) {
-    $command = $event->getCommand();
-    $exception = $event->getException();
-    echo "命令 {$command->getName()} 执行失败：{$exception->getMessage()}\n";
-});
-```
+`table(array $headers, Arrayable|array $rows, string|TableStyle $tableStyle = 'default', array $columnStyles = [])` 支持传入 `Symfony\Component\Console\Helper\TableStyle` 自定义样式。
 
 ## 调用其他命令
 
-```php
-public function handle(): void
-{
-    // 调用其他命令
-    $this->call('cache:clear', ['--force']);
+`call(string $command, array $arguments = []): int` 返回退出码：
 
-    // 带参数调用
-    $this->call('user:create', [
-        'name' => 'john',
-        '--email' => 'john@example.com',
-        '--admin' => true,
-    ]);
+```php
+$this->call('cache:clear');
+$this->call('user:create', [
+    'name' => 'john',
+    '--email' => 'john@example.com',
+    '--admin' => true,
+]);
+```
+
+## 事件
+
+命令执行过程会派发四个事件（构造时经 `Application` 注入 `EventDispatcherInterface` 才会派发）：
+
+| 事件 | 触发时机 | 属性 |
+| --- | --- | --- |
+| `BeforeHandle` | `handle()` 执行前 | `$command` |
+| `AfterHandle` | `handle()` 成功后 | `$command` |
+| `FailToHandle` | `handle()` 抛异常时 | `$command`、`$throwable` |
+| `AfterExecute` | 无论成败，finally 中 | `$command` |
+
+事件都继承 `Larmias\Command\Events\Event`。监听器实现 `ListenerInterface`，用公共**属性**访问（不是 getter）：
+
+```php
+use Larmias\Command\Events\BeforeHandle;
+use Larmias\Event\Contracts\ListenerInterface;
+
+class MyCommandListener implements ListenerInterface
+{
+    public function listen(): array
+    {
+        return [BeforeHandle::class];
+    }
+
+    public function process(object $event): void
+    {
+        echo "命令 {$event->command->getName()} 即将执行\n";
+    }
 }
 ```
+
+::: warning
+事件对象是公共属性 `$command`（`FailToHandle` 另有 `$throwable`），**没有** `getCommand()` / `getException()` 方法。
+:::
 
 ## 异常处理
 
-### 基本异常处理
+`execute()` 捕获 `handle()` 抛出的 `Throwable`，派发 `FailToHandle`，然后由 `ExceptionHandlerDispatcherInterface` 处理：
+
+- 处理器列表 = `config('exceptions.handler.command', [])` 的配置项 + 默认 `Larmias\Command\Exceptions\Handler\ExceptionHandler`；
+- 自定义处理器实现 `Larmias\Command\Contracts\ExceptionHandlerInterface`，其 `render(Command $command, Throwable $e): int` 返回命令退出码；
+- 默认处理器打印格式化异常并返回 `$e->getCode()`；
+- 无论成败都在 `finally` 派发 `AfterExecute`。
 
 ```php
+use Larmias\Command\Contracts\ExceptionHandlerInterface;
 use Larmias\Command\Command;
-use Exception;
+use Throwable;
 
-class MyCommand extends Command
+class MyCommandHandler implements ExceptionHandlerInterface
 {
-    public function handle(): void
+    public function render(Command $command, Throwable $e): int
     {
-        try {
-            // 执行可能抛出异常的代码
-            $this->processFile();
-        } catch (Exception $e) {
-            $this->error("处理失败：{$e->getMessage()}");
-            return self::FAILURE;
-        }
+        return 1;   // 自定义退出码
     }
 
-    protected function processFile(): void
+    public function handle(Throwable $e, mixed $result, mixed $args = null): int
     {
-        // 文件处理逻辑
+        return $this->render($args, $e);
     }
 }
 ```
 
-### 自定义异常处理器
+配置：
 
 ```php
-use Larmias\ExceptionHandler\Contracts\ExceptionHandlerDispatcherInterface;
-
-class CustomExceptionHandler implements ExceptionHandlerDispatcherInterface
-{
-    public function dispatch(Throwable $exception, array $handlers, Command $command): int
-    {
-        foreach ($handlers as $handler) {
-            if ($handler instanceof CustomHandler) {
-                $result = $handler->handle($exception, $command);
-                if ($result !== null) {
-                    return $result;
-                }
-            }
-        }
-
-        // 默认处理
-        return self::FAILURE;
-    }
-}
+// config/exceptions.php
+'exceptions' => [
+    'handler' => [
+        'command' => [\App\Command\MyCommandHandler::class],
+    ],
+],
 ```
 
-## 高级用法
+## 容器访问
 
-### 命令调度
-
-```php
-use Larmias\Command\Command;
-
-class ScheduleCommand extends Command
-{
-    protected string $name = 'schedule:run';
-
-    protected string $description = '运行计划任务';
-
-    public function handle(): void
-    {
-        // 获取调度器
-        $scheduler = $this->getContainer()->get(Scheduler::class);
-
-        // 运行计划任务
-        $scheduler->run();
-    }
-}
-```
-
-### 批量操作
+命令基类提供 `getContainer()` / `setContainer()`、`getEventDispatcher()` / `setEventDispatcher()`，可在 `handle()` 中取依赖：
 
 ```php
-use Larmias\Command\Command;
-use Larmias\Collection\Arr;
-
-class BatchCommand extends Command
-{
-    protected string $name = 'batch:process';
-
-    protected string $description = '批量处理数据';
-
-    public function handle(): void
-    {
-        $files = $this->input->getArgument('files', []);
-
-        $progress = $this->output->createProgressBar(count($files));
-
-        foreach ($files as $file) {
-            // 处理文件
-            $this->processFile($file);
-            $progress->advance();
-        }
-
-        $progress->finish();
-        $this->info('批量处理完成');
-    }
-}
-```
-
-### 命令链
-
-```php
-use Larmias\Command\Command;
-
-class ChainCommand extends Command
-{
-    protected string $name = 'chain:execute';
-
-    protected string $description = '执行命令链';
-
-    public function handle(): void
-    {
-        $commands = [
-            'cache:clear',
-            'config:cache',
-            'optimize:clear',
-        ];
-
-        foreach ($commands as $command) {
-            $this->call($command);
-        }
-    }
-}
+$service = $this->getContainer()->get(MyService::class);
 ```

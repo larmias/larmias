@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Ai;
 
-use Larmias\Ai\Http\LarmiasStream;
+use Larmias\Ai\Http\Stream;
 use Larmias\Client\Http\Response as ClientResponse;
 use Larmias\Client\Http\SseEvent;
 use LarmiasTest\Ai\Fixtures\FakeChannel;
@@ -12,12 +12,13 @@ use LarmiasTest\Ai\Fixtures\FakeClient;
 use NeuronAI\Exceptions\HttpException;
 use NeuronAI\HttpClient\HttpRequest;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Process\Process;
 
 /**
  * @internal
  * @coversNothing
  */
-class LarmiasStreamTest extends TestCase
+class StreamTest extends TestCase
 {
     public function testSseEventIsRewrittenAsDataLine(): void
     {
@@ -46,7 +47,7 @@ class LarmiasStreamTest extends TestCase
 
     public function testSplitLineWaitsForMoreBytesAndReturnsFinalUnterminatedLine(): void
     {
-        $process = new \Symfony\Component\Process\Process([PHP_BINARY, __DIR__ . '/fixtures/split_line.php']);
+        $process = new Process([PHP_BINARY, __DIR__ . '/fixtures/split_line.php']);
         $process->setTimeout(5)->mustRun();
         self::assertSame(["{}\n", 'last', true, ''], json_decode($process->getOutput(), true, flags: JSON_THROW_ON_ERROR));
     }
@@ -90,9 +91,9 @@ class LarmiasStreamTest extends TestCase
         }
     }
 
-    protected function stream(): LarmiasStream
+    protected function stream(): Stream
     {
-        return new LarmiasStream(
+        return new Stream(
             HttpRequest::post('http://localhost/sse', []),
             new FakeClient(),
             new FakeChannel(),

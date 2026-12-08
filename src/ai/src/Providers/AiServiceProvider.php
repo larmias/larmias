@@ -13,6 +13,10 @@ use Larmias\Ai\Agent\RAG\VectorStore\VectorStoreFactory;
 use Larmias\Ai\Agent\Skills\SkillManager;
 use Larmias\Ai\Agent\Tools\ToolResolver;
 use Larmias\Ai\AiManager;
+use Larmias\Ai\Bot\BotManager;
+use Larmias\Ai\Bot\Contracts\BotManagerInterface;
+use Larmias\Ai\Bot\Contracts\TransportFactoryInterface;
+use Larmias\Ai\Bot\Transport\TransportFactory;
 use Larmias\Ai\Contracts\AiManagerInterface;
 use Larmias\Ai\Contracts\ProviderFactoryInterface;
 use Larmias\Ai\Http\HttpClientFactory;
@@ -41,6 +45,9 @@ class AiServiceProvider extends ServiceProvider
             AgentManager::class => AgentManager::class,
             WorkflowManagerInterface::class => WorkflowManager::class,
             WorkflowManager::class => WorkflowManager::class,
+            TransportFactoryInterface::class => TransportFactory::class,
+            BotManagerInterface::class => BotManager::class,
+            BotManager::class => BotManager::class,
         ]);
     }
 

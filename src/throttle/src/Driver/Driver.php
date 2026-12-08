@@ -36,7 +36,7 @@ abstract class Driver implements ThrottleDriverInterface
 
     public function setWaitSeconds(int $waitSeconds): int
     {
-        $this->context->get(__CLASS__ . '.wait_seconds', $waitSeconds);
+        $this->context->set(__CLASS__ . '.wait_seconds', $waitSeconds);
         return $waitSeconds;
     }
 }

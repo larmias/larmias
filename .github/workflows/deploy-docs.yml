@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
   pages: write
   id-token: write
 
@@ -42,6 +43,18 @@ jobs:
         env:
           DOCS_BASE: /${{ github.event.repository.name }}/
         run: npm run build
+
+      - name: Clean up stale Pages artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" \
+            --paginate \
+            --jq '.artifacts[] | select(.name == "github-pages") | .id' |
+          while read -r id; do
+            gh api --method DELETE "repos/${{ github.repository }}/actions/artifacts/${id}" >/dev/null
+          done
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

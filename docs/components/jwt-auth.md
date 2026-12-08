@@ -77,6 +77,10 @@ return [
 ];
 ```
 
+::: warning 关于 `login_type`
+发布模板里带有 `login_type`（sso / mpop）字段，但当前源码并未读取它。单点登录/多点登录的失效控制实际通过**黑名单**实现（登出或刷新时把旧 token 加入黑名单）。不要仅依赖 `login_type` 实现登录策略。
+:::
+
 关键配置说明：
 
 | 配置 | 说明 |
@@ -118,7 +122,7 @@ $accessToken = $token->toString();
 | `sub` | 调用 `buildAccessToken()` 传入的用户标识。 |
 | `jti` | 随机生成的 token ID。 |
 | `token_type` | 固定为 `access`。 |
-| `iat` / `nbf` / `exp` | 签发时间、生效时间、过期时间。 |
+| `iat` / `exp` | 签发时间（由 `JwtFacade::issue` 自动写入）与过期时间。组件不写入 `nbf`。 |
 
 ### 生成刷新令牌
 

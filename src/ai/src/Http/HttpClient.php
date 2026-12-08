@@ -22,7 +22,7 @@ use function stream_get_contents;
 /**
  * 基于框架自身 HTTP 客户端与事件循环的 neuron HTTP 客户端实现。
  */
-class LarmiasHttpClient implements HttpClientInterface
+class HttpClient implements HttpClientInterface
 {
     use MergesHttpHeaders;
 
@@ -69,7 +69,7 @@ class LarmiasHttpClient implements HttpClientInterface
     public function stream(HttpRequest $request): StreamInterface
     {
         $client = $this->createClient($request);
-        $stream = new LarmiasStream($request, $client, $this->channelFactory->make(1));
+        $stream = new Stream($request, $client, $this->channelFactory->make(1));
 
         $options = $this->options($request);
         $options['stream'] = static function (mixed $event) use ($stream): void {

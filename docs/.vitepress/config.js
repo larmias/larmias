@@ -35,6 +35,7 @@ export default defineConfig({
                         {text: '注解', link: '/core/annotation'},
                         {text: '配置', link: '/core/config'},
                         {text: '事件', link: '/core/event'},
+                        {text: '协程', link: '/core/coroutine'},
                     ],
                 },
             ],
@@ -48,7 +49,16 @@ export default defineConfig({
                         {text: '中间件', link: '/net/http/middleware'},
                         {text: 'Session会话管理', link: '/net/http/session'},
                         {text: 'CSRF防护', link: '/net/http/csrf'},
+                    ],
+                },
+                {
+                    text: '客户端',
+                    items: [
+                        {text: '概览', link: '/net/client/'},
+                        {text: 'TCP 客户端', link: '/net/client/tcp'},
+                        {text: 'HTTP 客户端', link: '/net/client/http'},
                         {text: 'Guzzle客户端', link: '/net/http/guzzle'},
+                        {text: 'WebSocket 客户端', link: '/net/client/websocket'},
                     ],
                 },
                 {
@@ -100,6 +110,7 @@ export default defineConfig({
                         {text: '锁', link: '/components/lock'},
                         {text: '队列', link: '/components/queue'},
                         {text: '任务', link: '/components/task'},
+                        {text: '限流', link: '/components/throttle'},
                     ],
                 },
                 {
@@ -108,6 +119,19 @@ export default defineConfig({
                         {text: '分页', link: '/components/pagination'},
                         {text: '视图引擎', link: '/components/view'},
                         {text: '定时任务', link: '/components/crontab'},
+                        {text: '雪花 ID', link: '/components/snowflake'},
+                        {text: '常量', link: '/components/constants'},
+                        {text: '集合', link: '/components/collection'},
+                        {text: '字符串工具', link: '/components/stringable'},
+                        {text: '宏扩展', link: '/components/macroable'},
+                        {text: '管道', link: '/components/pipeline'},
+                    ],
+                },
+                {
+                    text: 'RPC 与通信',
+                    items: [
+                        {text: 'JSON-RPC', link: '/components/json-rpc'},
+                        {text: '编解码', link: '/components/codec'},
                     ],
                 },
                 {
@@ -116,6 +140,20 @@ export default defineConfig({
                         {text: '命令行', link: '/components/command'},
                         {text: '打包', link: '/components/phar'},
                         {text: '调试', link: '/components/trace'},
+                        {text: '文件监听', link: '/components/file-watcher'},
+                        {text: 'Tinker', link: '/components/tinker'},
+                        {text: 'Web Tinker', link: '/components/web-tinker'},
+                        {text: '测试', link: '/components/testing'},
+                    ],
+                },
+                {
+                    text: 'AI能力',
+                    items: [
+                        {text: '概览', link: '/components/ai'},
+                        {text: 'Agent', link: '/components/ai/agent'},
+                        {text: 'RAG', link: '/components/ai/rag'},
+                        {text: 'Workflow', link: '/components/ai/workflow'},
+                        {text: '智能机器人', link: '/components/bot'},
                     ],
                 },
             ],

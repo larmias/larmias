@@ -1,19 +1,41 @@
 # 任务组件
 
-任务组件是一个基于共享内存的分布式任务调度系统，支持同步和异步任务执行、任务优先级、任务状态管理等功能。
+任务组件（`larmias/task`）提供基于**共享内存服务**的分布式任务分发：生产者把任务投递到服务端，空闲的 Worker 领取并执行；支持异步投递与同步等待结果。
+
+## 工作原理
+
+任务组件本身不监听端口，它复用 [共享内存服务](../net/tcp/shared-memory.md) 的 TCP 服务端作为任务队列与调度中心：
+
+```
+生产者 TaskExecutor ──TCP(task 命令)──> 共享内存服务端
+                                          │ TaskStore（任务队列 + Worker 状态）
+                                          │ TaskCommand::onTick() 调度
+                                          ▼
+                              Worker（TaskWorker）──领取并执行──> 回调 onFinish / onException
+```
+
+- **TaskExecutor**：生产端，把任务发布到服务端；`syncTask()` 会等待结果返回。
+- **TaskWorker**：消费端，向服务端订阅，领取任务并调用处理器。
+- **TaskStore**：服务端内存中的任务队列与 Worker 状态（通过 `StoreManager::task()` 获取）。
+- **TaskCommand**：注册到共享内存服务端的 `task` 命令，`onTick()` 负责把任务分派给空闲 Worker。
+- **SyncWait + Channel**：同步任务的等待器，按任务 id 等待结果。
+
+因此使用该组件有两个前提：
+
+1. 先启动一个共享内存服务端（TCP，注册 `task` 命令与 `TaskProcess`）；
+2. `config/task.php` 指向该服务端的地址。
 
 ## 安装与配置
-
-### 安装
 
 ```bash
 composer require larmias/task
 ```
 
-### 配置
+服务提供者在 `register()` 中把 `TaskExecutor` 绑定到 `TaskExecutorInterface`（契约与组件各一个）；`boot()` 中注册配置发布，并把 `TaskCommand` 注册到共享内存服务端的命令执行器。
+
+发布后的 `config/task.php`：
 
 ```php
-// config/task.php
 return [
     'host' => '127.0.0.1',
     'port' => 2000,
@@ -21,52 +43,40 @@ return [
 ];
 ```
 
-## 基本概念
+`host` / `port` 是共享内存服务端地址，`password` 是服务端 `auth_password`（若启用）。
 
-### 任务组件架构
+## 创建任务
 
-任务组件由以下核心组件组成：
+`Larmias\Task\Task` 的构造签名：
 
-1. **Task**：任务类，封装任务处理器和参数
-2. **TaskExecutor**：任务执行器，负责发布和执行任务
-3. **TaskWorker**：任务工作进程，负责消费和执行任务
-4. **TaskStore**：任务存储，管理任务队列和 Worker 状态
-5. **Connection**：客户端连接，处理与服务端的通信
-6. **SyncWait**：同步等待器，处理同步任务的结果
-
-### 任务类型
-
-- **同步任务**：等待任务执行完成并返回结果
-- **异步任务**：发布任务后立即返回，不等待执行结果
-
-## 基本使用
-
-### 创建任务
+```php
+new Task(
+    string|array|Closure $handler,  // 处理器
+    array $args = [],                // 参数
+    int $priority = 1,               // 优先级
+    ?string $id = null,              // 任务 id，null 时用 session_create_id() 生成
+);
+```
 
 ```php
 use Larmias\Task\Task;
 
-// 使用类方法作为任务处理器
-$task = new Task([MyHandler::class, 'handle'], ['arg1', 'arg2']);
+$task = new Task([MyHandler::class, 'handle'], ['arg1', 'arg2']);  // 数组形式
+$task = new Task('MyHandler@handle', ['arg1']);                    // 字符串形式（@ 分隔）
+$task = new Task(fn ($a, $b) => $a + $b, [1, 2]);                  // 闭包形式
 
-// 使用字符串作为任务处理器
-$task = new Task('MyHandler@handle', ['arg1', 'arg2']);
-
-// 使用闭包作为任务处理器
-$task = new Task(function ($arg1, $arg2) {
-    return $arg1 . ' ' . $arg2;
-}, ['hello', 'world']);
-
-// 设置任务优先级
 $task->setPriority(10);
-
-// 设置任务ID
-$task->setId('custom-task-id');
+$task->getId();       // 任务 id
+$task->getHandler();  // 处理器
+$task->getArgs();     // 参数
+$task->getPriority(); // 优先级
 ```
 
-### 任务处理器
+闭包处理器会通过 Opis 序列化后传输（`Task::parse()` 在消费端还原），因此闭包不能捕获不可序列化的对象。
 
-任务处理器可以是类方法或闭包：
+### 处理器回调
+
+当处理器是类方法时，Worker 执行完会检查实例上的回调方法：
 
 ```php
 class MyHandler
@@ -76,63 +86,50 @@ class MyHandler
         return $arg1 . ' ' . $arg2;
     }
 
+    // 执行成功后调用（可选）
     public function onFinish(Task $task, mixed $result): void
     {
-        echo "任务完成: " . $task->getId() . ", 结果: " . $result . PHP_EOL;
+        echo "任务 {$task->getId()} 完成\n";
     }
 
-    public function onException(Task $task, \Throwable $exception): void
+    // 执行抛异常时调用（可选）
+    public function onException(Task $task, \Throwable $e): void
     {
-        echo "任务失败: " . $task->getId() . ", 错误: " . $exception->getMessage() . PHP_EOL;
+        echo "任务 {$task->getId()} 失败：{$e->getMessage()}\n";
     }
 }
 ```
 
-### 执行同步任务
+`onFinish` / `onException` 通过 `method_exists()` 检测，不实现也不影响任务执行。
+
+## 执行任务
+
+`TaskExecutor` 由容器注入 `ContainerInterface` 与 `ConfigInterface`，内部创建到共享内存服务端的连接：
 
 ```php
 use Larmias\Task\TaskExecutor;
 
-$executor = new TaskExecutor($container, $config);
+/** @var TaskExecutor $executor */
+$executor = $container->get(TaskExecutor::class);
 
-// 执行同步任务
-$result = $executor->syncExecute(function ($a, $b) {
-    return $a + $b;
-}, [1, 2]);
+// 异步投递：立即返回 bool
+$ok = $executor->execute([EmailHandler::class, 'handle'], ['to' => 'a@b.com']);
+$ok = $executor->task(new Task([EmailHandler::class, 'handle'], ['to' => 'a@b.com']));
 
-echo "结果: " . $result; // 输出: 3
-
-// 使用 Task 对象执行
-$task = new Task([Calculator::class, 'add'], [5, 3]);
-$result = $executor->syncTask($task);
-
-echo "结果: " . $result; // 输出: 8
+// 同步执行：等待结果返回（超时由 SyncWait 的 timeout 决定，默认 10 秒）
+$result = $executor->syncExecute(fn ($a, $b) => $a + $b, [1, 2]);   // 3
+$result = $executor->syncTask(new Task([Calculator::class, 'add'], [5, 3])); // 8
 ```
 
-### 执行异步任务
+| 方法 | 说明 |
+| --- | --- |
+| `execute(handler, args): bool` | 异步投递，包装成 `Task` 后调用 `task()` |
+| `task(Task): bool` | 异步投递一个 Task |
+| `syncExecute(handler, args): mixed` | 同步执行，返回结果 |
+| `syncTask(Task): mixed` | 同步执行一个 Task，返回结果 |
+| `publishTask(Task, bool $async = true): mixed` | 底层发布：`async=true` 投递后立即回 `true`，`false` 等待结果 |
 
-```php
-use Larmias\Task\TaskExecutor;
-
-$executor = new TaskExecutor($container, $config);
-
-// 执行异步任务
-$success = $executor->execute(function ($message) {
-    echo "异步任务: " . $message . PHP_EOL;
-}, ['Hello, World!']);
-
-if ($success) {
-    echo "任务已发布" . PHP_EOL;
-}
-
-// 使用 Task 对象执行
-$task = new Task([EmailSender::class, 'send'], ['user@example.com', 'Hello']);
-$success = $executor->task($task);
-```
-
-## Worker 工作进程
-
-### 创建 Worker
+## Worker（消费端）
 
 ```php
 use Larmias\Task\TaskWorker;
@@ -142,319 +139,87 @@ $worker = new TaskWorker($container, [
     'port' => 2000,
     'password' => null,
 ]);
-
-// 设置 Worker 名称
-$worker->setName('worker-1');
-
-// 启动 Worker
-$worker->run();
+$worker->setName('worker-1');   // Worker 名称
+$worker->run();                 // 订阅并开始消费（阻塞）
 ```
+
+`TaskWorker::run()` 向服务端订阅，收到任务后：
+
+1. 把状态置为 `RUNNING`；
+2. `Task::parse()` 还原任务，`runTask()` 调用处理器；
+3. 处理完成调用 `onFinish()` / `onException()`（若有）；
+4. 通过 `finish()` 把结果回传给发布者（同步任务据此拿到结果）；
+5. 状态复位为 `IDLE`。
 
 ### Worker 状态
 
-Worker 有以下状态：
-
-- **IDLE**：空闲状态，等待任务
-- **RUNNING**：正在执行任务
+`status()` 返回 **int**，对应 `Larmias\Task\Enum\WorkerStatus` 常量：
 
 ```php
 use Larmias\Task\Enum\WorkerStatus;
 
-// 获取 Worker 状态
-$status = $worker->status();
+WorkerStatus::IDLE;     // 0，空闲
+WorkerStatus::RUNNING;  // 1，执行中
+WorkerStatus::STOP;     // 2，停止
 
-if ($status === WorkerStatus::IDLE) {
-    echo "Worker 空闲" . PHP_EOL;
-} elseif ($status === WorkerStatus::RUNNING) {
-    echo "Worker 正在执行任务" . PHP_EOL;
+if ($worker->status() === WorkerStatus::IDLE) {
+    // 空闲
 }
 ```
 
-### Worker 生命周期
+`setName()` / `setStatus()` 返回 `$this` 可链式调用。
+
+## 服务端调度
+
+任务分发由注册在共享内存服务端上的 `TaskCommand` 完成：
+
+- `TaskCommand::COMMAND_NAME` 为 `'task'`，由 `TaskServiceProvider::boot()` 注册到 `CommandExecutorInterface`；
+- `onTick()` 每次 tick 遍历所有 `TaskStore`，对队列中的任务找一个 `IDLE` 的在线 Worker，通过 `ConnectionManager` 把任务发送给它，并把该 Worker 置为 `RUNNING`；
+- `onClose()` 在 Worker 断线时清除其订阅与未完成任务。
+
+`TaskProcess` 是集成到引擎中的任务进程入口。一个典型的测试服务端用 `EngineConfig` 同时启动共享内存 TCP Worker（`SharedMemoryServer` 的 connect/receive/close 回调）与 `TaskProcess` 进程，并配 `FrameProtocol` 解决粘包——参见 `tests/Task/server.php`。
+
+## TaskStore（服务端任务存储）
+
+`TaskStore` 保存任务队列与 Worker 状态。应通过 `StoreManager::task()` 获取**共享内存服务端持有的同一实例**，不要自行 `new TaskStore()`（那会得到一个隔离的、与调度无关的空存储）：
 
 ```php
-class MyHandler
-{
-    public function handle(array $data): mixed
-    {
-        // 处理任务逻辑
-        return $this->process($data);
-    }
+use Larmias\Task\StoreManager;
+use Larmias\Task\Enum\WorkerStatus;
 
-    // 任务完成时调用
-    public function onFinish(Task $task, mixed $result): void
-    {
-        echo "任务 {$task->getId()} 完成，结果: " . var_export($result, true) . PHP_EOL;
-    }
+$store = StoreManager::task();
+$stores = StoreManager::tasks();   // 所有 TaskStore（多队列场景）
 
-    // 任务异常时调用
-    public function onException(Task $task, \Throwable $exception): void
-    {
-        echo "任务 {$task->getId()} 异常: " . $exception->getMessage() . PHP_EOL;
-    }
-}
-```
+// 任务队列
+$store->publish($task, $publisherId);   // 发布任务，第二参为发布者连接 id（int 或 null）
+$data = $store->pop();                  // 取出 ['task' => Task, 'id' => 发布者 id]
+$store->isEmpty();
+$store->count();
 
-## 任务存储
-
-### 任务队列管理
-
-```php
-use Larmias\Task\Store\TaskStore;
-
-$store = new TaskStore();
-
-// 发布任务
-$task = new Task([Handler::class, 'handle'], ['data']);
-$store->publish($task, $connectionId);
-
-// 获取任务
-$data = $store->pop();
-if ($data) {
-    $task = $data['task'];
-    $publisherId = $data['id'];
-}
-
-// 检查队列是否为空
-if ($store->isEmpty()) {
-    echo "队列为空" . PHP_EOL;
-}
-
-// 获取队列长度
-$count = $store->count();
-echo "队列长度: " . $count . PHP_EOL;
-```
-
-### Worker 管理
-
-```php
-// Worker 订阅
+// Worker 订阅与状态（连接 id 为 int）
 $store->subscribe($connectionId, 'worker-1');
-
-// 获取 Worker 信息
-$info = $store->getInfo($connectionId);
-echo "Worker 名称: " . $info['name'] . PHP_EOL;
-echo "Worker 状态: " . $info['status'] . PHP_EOL;
-
-// 设置 Worker 信息
+$store->getInfo($connectionId);              // 全部信息
+$store->getInfo($connectionId, 'status');    // 单个字段
 $store->setInfo($connectionId, 'status', WorkerStatus::RUNNING);
+$store->online();                            // 在线 Worker：id => info
+$store->leave($connectionId);                // Worker 离线
 
-// 获取在线 Worker 列表
-$workers = $store->online();
-foreach ($workers as $id => $info) {
-    echo "Worker {$id}: {$info['name']}" . PHP_EOL;
-}
-
-// Worker 离线
-$store->leave($connectionId);
+// 任务跟踪
+$store->taskPush($taskId, $publisherId);     // 记录任务由谁发布
+$store->taskFinish($taskId);                 // 返回发布者 id
+$store->taskClear($connectionId);            // 清理该 Worker 的任务
 ```
 
-### 任务跟踪
+## 序列化
 
-```php
-// 任务开始
-$store->taskPush($taskId, $publisherId);
+`Task` 实现了 `JsonSerializable`，`jsonSerialize()` 产出含 `handler` / `args` / `priority` / `id` 的数组；`Task::parse(array $data)` 从数组还原。处理器为闭包时，`handler` 会被序列化为带 `type=closure` 的结构（含 Opis 序列化数据与 PHP 版本标记），消费端按版本还原。
 
-// 任务完成
-$publisherId = $store->taskFinish($taskId);
-if ($publisherId) {
-    echo "任务 {$taskId} 完成，发布者: {$publisherId}" . PHP_EOL;
-}
+## 与其它组件的关系
 
-// 清理 Worker 的任务
-$store->taskClear($connectionId);
-```
+- 依赖 [共享内存服务](../net/tcp/shared-memory.md) 作为传输与队列存储；
+- 依赖 [编解码](./codec.md) 的 `FrameProtocol` 做 TCP 拆包；
+- 同步任务依赖 [协程](../core/coroutine.md) 的通道与 [上下文](../core/coroutine.md)（SyncWait 通过 `ChannelFactoryInterface` 与 `ContextInterface` 实现跨协程等待）。
 
-## 任务序列化
-
-### 序列化任务
-
-```php
-use Larmias\Task\Task;
-
-$task = new Task(function ($message) {
-    return "Processed: " . $message;
-}, ['Hello']);
-
-// 序列化任务
-$data = $task->jsonSerialize();
-$json = json_encode($data);
-
-// 反序列化任务
-$parsedTask = Task::parse($data);
-```
-
-### 支持的处理器类型
-
-```php
-// 字符串类型
-$task = new Task('MyHandler@handle', ['arg1']);
-
-// 数组类型
-$task = new Task([MyHandler::class, 'handle'], ['arg1']);
-
-// 闭包类型
-$task = new Task(function ($arg1) {
-    return $arg1;
-}, ['arg1']);
-```
-
-## 实际应用
-
-### 异步邮件发送
-
-```php
-class EmailService
-{
-    public function __construct(
-        protected TaskExecutor $executor,
-    ) {
-    }
-
-    public function sendEmailAsync(string $to, string $subject, string $content): bool
-    {
-        return $this->executor->execute([EmailHandler::class, 'handle'], [
-            'to' => $to,
-            'subject' => $subject,
-            'content' => $content,
-        ]);
-    }
-}
-
-class EmailHandler
-{
-    public function handle(array $data): void
-    {
-        $this->send($data['to'], $data['subject'], $data['content']);
-    }
-
-    protected function send(string $to, string $subject, string $content): void
-    {
-        // 实际的邮件发送逻辑
-        echo "发送邮件到: {$to}, 主题: {$subject}" . PHP_EOL;
-    }
-}
-```
-
-### 数据处理任务
-
-```php
-class DataProcessor
-{
-    public function __construct(
-        protected TaskExecutor $executor,
-    ) {
-    }
-
-    public function processDataAsync(array $data): mixed
-    {
-        return $this->executor->syncExecute([DataHandler::class, 'process'], [$data]);
-    }
-}
-
-class DataHandler
-{
-    public function process(array $data): array
-    {
-        // 数据处理逻辑
-        $result = [];
-        foreach ($data as $item) {
-            $result[] = $this->transform($item);
-        }
-        return $result;
-    }
-
-    protected function transform(array $item): array
-    {
-        // 数据转换逻辑
-        return [
-            'id' => $item['id'],
-            'name' => strtoupper($item['name']),
-        ];
-    }
-}
-```
-
-### 批量任务处理
-
-```php
-class BatchProcessor
-{
-    public function __construct(
-        protected TaskExecutor $executor,
-    ) {
-    }
-
-    public function processBatch(array $items): array
-    {
-        $results = [];
-        foreach ($items as $item) {
-            $task = new Task([ItemHandler::class, 'handle'], [$item]);
-            $result = $this->executor->syncTask($task);
-            $results[] = $result;
-        }
-        return $results;
-    }
-}
-
-class ItemHandler
-{
-    public function handle(array $item): mixed
-    {
-        // 处理单个项目
-        return $this->process($item);
-    }
-
-    protected function process(array $item): mixed
-    {
-        // 处理逻辑
-        return $item;
-    }
-}
-```
-
-### 定时任务
-
-```php
-class ScheduledTaskService
-{
-    public function __construct(
-        protected TaskExecutor $executor,
-    ) {
-    }
-
-    public function scheduleDailyReport(): void
-    {
-        $this->executor->execute([ReportHandler::class, 'generateDailyReport'], [
-            'date' => date('Y-m-d'),
-        ]);
-    }
-
-    public function scheduleHourlyCleanup(): void
-    {
-        $this->executor->execute([CleanupHandler::class, 'cleanup'], [
-            'type' => 'hourly',
-        ]);
-    }
-}
-
-class ReportHandler
-{
-    public function generateDailyReport(array $data): void
-    {
-        echo "生成日报: " . $data['date'] . PHP_EOL;
-    }
-}
-
-class CleanupHandler
-{
-    public function cleanup(array $data): void
-    {
-        echo "清理任务: " . $data['type'] . PHP_EOL;
-    }
-}
-```
-
-## 总结
-
-任务组件提供了一个强大的分布式任务调度系统，支持同步和异步任务执行、任务优先级管理、Worker 工作进程管理等功能。通过合理使用这些功能，可以构建高效的任务处理系统。
+::: warning
+原文中的「异步邮件」「数据处理」「批量任务」「定时任务」等实际应用章节，示例把 `TaskExecutor` 当成可直接 `new` 并忽略共享内存服务端前提，容易误导；本页改为聚焦真实 API 与运行架构。定时任务请用 [定时任务组件](./crontab.md)，它有自己的调度机制。
+:::

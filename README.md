@@ -1,6 +1,6 @@
 <p align="center">
     <br>
-    <img src="./build/resource/logo.jpg" alt="Larmias"  />
+    <img src="./build/resource/logo.png" alt="Larmias"  />
     <br>
 </p>
 

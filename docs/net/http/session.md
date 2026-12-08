@@ -1,261 +1,173 @@
 # Session 会话管理
 
-Larmias 提供了完整的 Session 会话管理功能，支持多种存储驱动，包括文件存储和 Redis 存储。
+`larmias/session` 提供会话管理，支持文件与 Redis 两种存储驱动。会话数据通过 `SessionInterface` 操作，由 `SessionMiddleware` 负责在请求生命周期中启动、读写 Cookie 与保存。
 
 ## 基本使用
 
-### 设置和获取 Session 数据
+框架环境下从容器获取 `SessionInterface`（默认绑定见服务提供者），以下假设变量 `$session` 已注入：
 
 ```php
-// 设置 Session 数据
+use Larmias\Contracts\SessionInterface;
+
+// 设置 Session 数据（支持点号路径）
 $session->set('user_id', 123);
-$session->set('user_name', 'John Doe');
 $session->set('cart.items', ['item1', 'item2']);
 
-// 获取 Session 数据
+// 获取（支持点号路径与默认值）
 $userId = $session->get('user_id');
-$userName = $session->get('user_name');
-$cartItems = $session->get('cart.items', []); // 带默认值
+$cartItems = $session->get('cart.items', []);
 
-// 获取所有 Session 数据
+// 全部数据
 $allData = $session->all();
 ```
 
-### 检查和删除 Session 数据
+### 检查与删除
 
 ```php
-// 检查 Session 数据是否存在
-if ($session->has('user_id')) {
-    // 数据存在
-}
+$session->has('user_id');          // 是否存在
+$userId = $session->pull('user_id'); // 取值并删除
+$session->delete('user_name');      // 删除
+$session->clear();                  // 清空
+$session->destroy();                // 销毁当前会话
 
-// 获取并删除 Session 数据
-$userId = $session->pull('user_id');
-
-// 删除 Session 数据
-$session->delete('user_name');
-
-// 清空所有 Session 数据
-$session->clear();
-```
-
-### 数组操作
-
-```php
-// 向 Session 数组添加数据
+// 向数组型数据追加
 $session->push('cart.items', 'item3');
 $session->push('notifications', ['type' => 'info', 'message' => 'Welcome']);
 ```
 
-### Session ID 管理
+### 生命周期
 
 ```php
-// 获取 Session ID
-$sessionId = $session->getId();
-
-// 设置 Session ID
-$session->setId('custom_session_id');
-
-// 验证 Session ID 是否有效
-if ($session->validId($sessionId)) {
-    // ID 有效
-}
-
-// 重新生成 Session ID
-$session->regenerate();
-
-// 重新生成 Session ID 并删除旧 Session
-$session->regenerate(true);
+$session->start();          // 启动会话，返回 bool
+$session->save();           // 保存会话数据，返回 bool
+$session->isStarted();      // 是否已启动
+$session->setData([...]);   // 整体替换会话数据
 ```
 
-### Session 名称
+::: tip
+业务代码通常不需要手动调用 `start()` / `save()`——`SessionMiddleware` 会在 `process()` 中自动 `start()`，并在请求处理结束后于 `finally` 块中 `save()`（即使处理器抛异常也会保存）。
+:::
+
+### Session ID 与名称
 
 ```php
-// 获取 Session 名称
-$sessionName = $session->getName();
-
-// 设置 Session 名称
-$session->setName('MY_SESSION');
+$session->getId();                  // 获取 ID
+$session->setId('custom_id');       // 设置 ID
+$session->getName();                // 获取名称（如 PHPSESSID）
+$session->setName('MY_SESSION');    // 设置名称
+$session->validId($sessionId);      // 校验 ID 格式
+$session->generateSessionId();      // 生成新 ID
+$session->regenerate();             // 重新生成 ID
+$session->regenerate(true);         // 重新生成并销毁旧会话
 ```
 
-### 销毁 Session
+### 方法速查
 
-```php
-// 销毁 Session
-$session->destroy();
-```
+| 方法 | 说明 |
+|---|---|
+| `set(string, mixed): bool` / `get(string, mixed): mixed` | 读写（支持点号） |
+| `has` / `pull` / `delete` / `clear` / `destroy` | 判定与删除 |
+| `push(string, mixed): bool` | 追加到数组值 |
+| `all(): array` / `setData(array): void` | 整体读写 |
+| `start(): bool` / `save(): bool` / `isStarted(): bool` | 生命周期 |
+| `getId()` / `setId()` / `getName()` / `setName()` | ID 与名称 |
+| `validId(?string)` / `generateSessionId()` / `regenerate(bool)` | ID 管理 |
+| `getHandler(?string)` / `setHandler(SessionHandlerInterface)` | 存储驱动 |
+| `getConfig(?string, mixed)` | 读取会话配置 |
+
+`Session` 还实现了 `__call()`，未定义的方法调用会转发给当前存储驱动。
 
 ## Session 中间件
 
-### 使用 Session 中间件
+`SessionMiddleware` 负责从请求中读取会话 ID、启动会话、在响应中写入 Cookie，并在结束时保存：
 
 ```php
 use Larmias\Session\Middleware\SessionMiddleware;
 
-// 在路由中使用
-$app->addMiddleware(new SessionMiddleware($session, $config));
-
-// 在特定路由中使用
-$app->get('/profile', function ($request, $response) {
-    // 可以直接使用 Session
-    $userId = $this->session->get('user_id');
-    return $response->json(['user_id' => $userId]);
-})->add(new SessionMiddleware($session, $config));
+// 构造函数：(SessionInterface $session, ConfigInterface $config)
+$middleware = new SessionMiddleware($session, $config);
 ```
 
-### Session 中间件配置
+其 `process()` 流程：
+
+1. 从 Cookie 或查询参数中读取以会话名称（如 `PHPSESSID`）为键的 ID；
+2. ID 非空且 `validId()` 通过则采用，否则 `generateSessionId()` 生成新 ID；
+3. `session->start()` 启动会话；
+4. 调用 `$handler->handle($request)`，并把会话 Cookie 写回响应；
+5. 在 `finally` 中 `session->save()`。
+
+Cookie 的过期时间取 `session.cookie_lifetime`（>0 时为 `time() + lifetime`，否则为 0 即会话 Cookie），`domain` 取 `session.domain`（未配置则用请求的 host），`secure` 依请求 scheme 是否为 https。若响应对象有 `withCookie()` 则调用它，否则退回 `Set-Cookie` 头。
+
+::: warning
+`SessionMiddleware` 需要 `config('session.domain')` 这类配置键。发布的配置模板里默认**没有** `domain` 键，取不到时为 `null`，会回退到请求 host——如需固定域名请自行在 `config/session.php` 增加 `domain`。
+:::
+
+## 会话配置
+
+发布模板 `src/session/publish/session.php`（应用中对应 `config/session.php`）的真实内容如下：
 
 ```php
-// 配置 Session 中间件
-$config = [
-    'session' => [
-        'name' => 'MY_SESSION',
-        'cookie_lifetime' => 7200, // 2 小时
-        'domain' => '.example.com',
-        'default' => 'file', // 默认驱动
-        'handlers' => [
-            'file' => [
-                'handler' => \Larmias\Session\Handler\FileHandler::class,
-                'path' => '/path/to/session/files',
-                'expire' => 1440, // 24 分钟
-                'prefix' => 'sess',
-                'data_compress' => false,
-                'gc_probability' => 1,
-                'gc_divisor' => 100,
-            ],
-            'redis' => [
-                'handler' => \Larmias\Session\Handler\RedisHandler::class,
-                'prefix' => 'sess:',
-                'expire' => 7200, // 2 小时
-            ],
-        ],
-    ],
-];
-```
-
-## Session 存储驱动
-
-### 文件存储驱动
-
-```php
-// 使用文件存储驱动
-$session->setHandler(new FileHandler($container, [
-    'path' => '/path/to/session/files',
-    'expire' => 1440, // 24 分钟
-    'prefix' => 'sess',
-    'data_compress' => false, // 是否压缩数据
-    'gc_probability' => 1, // 垃圾回收概率
-    'gc_divisor' => 100, // 垃圾回收分母
-]));
-```
-
-### Redis 存储驱动
-
-```php
-// 使用 Redis 存储驱动
-$session->setHandler(new RedisHandler($container, [
-    'prefix' => 'sess:', // 键前缀
-    'expire' => 7200, // 2 小时
-]));
-```
-
-### 自定义存储驱动
-
-```php
-use Larmias\Session\Handler\Driver;
-
-class CustomHandler extends Driver
-{
-    protected array $config = [
-        'option1' => 'value1',
-        'option2' => 'value2',
-    ];
-
-    public function initialize(): void
-    {
-        // 初始化逻辑
-    }
-
-    public function close(): bool
-    {
-        // 关闭连接
-        return true;
-    }
-
-    public function destroy(string $id): bool
-    {
-        // 删除 Session
-        return true;
-    }
-
-    public function gc(int $max_lifetime): int|false
-    {
-        // 垃圾回收
-        return 0;
-    }
-
-    public function open(string $path, string $name): bool
-    {
-        // 打开 Session
-        return true;
-    }
-
-    public function read(string $id): string
-    {
-        // 读取 Session 数据
-        return '';
-    }
-
-    public function write(string $id, string $data): bool
-    {
-        // 写入 Session 数据
-        return true;
-    }
-}
-
-// 使用自定义驱动
-$session->setHandler(new CustomHandler($container, $config));
-```
-
-## Session 配置
-
-### 配置文件示例
-
-```php
-// config/session.php
+use function Larmias\Support\env;
 
 return [
-    // Session 名称
-    'name' => 'LARMIAS_SESSION',
+    'default' => env('SESSION_HANDLER', 'file'),   // 默认驱动
+    'name' => 'PHPSESSID',                         // 会话/Cookie 名称
+    'cookie_lifetime' => 0,                        // 秒，0 表示会话 Cookie
+    'packer' => \Larmias\Codec\Packer\PhpSerializerPacker::class,
 
-    // Cookie 生命周期（秒），0 表示浏览器关闭时失效
-    'cookie_lifetime' => 7200,
-
-    // Cookie 域名
-    'domain' => null,
-
-    // 默认存储驱动
-    'default' => 'file',
-
-    // 数据打包器
-    'packer' => \Larmias\Codec\Json::class,
-
-    // 存储驱动配置
     'handlers' => [
         'file' => [
             'handler' => \Larmias\Session\Handler\FileHandler::class,
-            'path' => runtime_path('sessions'),
-            'expire' => 1440,
-            'prefix' => '',
+            'path' => null,                        // null 时用运行时临时目录
+            'prefix' => 'larmias_',                // 文件名前缀
+            'expire' => 86400,                     // 秒
             'data_compress' => false,
             'gc_probability' => 1,
             'gc_divisor' => 100,
         ],
         'redis' => [
             'handler' => \Larmias\Session\Handler\RedisHandler::class,
-            'prefix' => 'session:',
-            'expire' => 7200,
+            'prefix' => 'larmias_',
+            'expire' => 86400,
         ],
     ],
 ];
 ```
+
+注意几点：
+
+- `packer` 用的是 `Larmias\Codec\Packer\PhpSerializerPacker`（**不是** `Larmias\Codec\Json`），负责把会话数据序列化为存储字符串；
+- 默认名称是 `PHPSESSID`，前缀是 `larmias_`，过期时间是 `86400`；
+- `default` 可由环境变量 `SESSION_HANDLER` 覆盖；
+- 模板里没有 `domain` 键，如需可自行添加。
+
+## 存储驱动
+
+驱动都继承 `Larmias\Session\Handler\Driver`，构造函数签名为 `__construct(ContainerInterface $container, array $config = [])`：
+
+```php
+use Larmias\Session\Handler\FileHandler;
+use Larmias\Session\Handler\RedisHandler;
+
+// 文件驱动
+$session->setHandler(new FileHandler($container, [
+    'path' => '/path/to/session/files',
+    'prefix' => 'larmias_',
+    'expire' => 86400,
+    'data_compress' => false,
+    'gc_probability' => 1,
+    'gc_divisor' => 100,
+]));
+
+// Redis 驱动（需要 redis 组件提供 RedisFactoryInterface）
+$session->setHandler(new RedisHandler($container, [
+    'prefix' => 'larmias_',
+    'expire' => 86400,
+]));
+```
+
+驱动需实现 PHP 的 `SessionHandlerInterface`（`open` / `close` / `read` / `write` / `destroy` / `gc`）。自定义驱动继承 `Driver` 并实现这些方法，然后传给 `setHandler()` 即可。
+
+## 协程安全
+
+`Larmias\Session\SessionProxy` 提供基于上下文的代理：它把会话方法调用转发到当前协程上下文中解析出的 `SessionInterface` 实例，避免在协程环境下共享同一会话对象。容器默认绑定的是代理还是具体 `Session`，取决于应用的服务提供者配置。

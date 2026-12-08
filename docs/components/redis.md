@@ -1,549 +1,475 @@
 # Redis 组件
 
-Redis 组件提供了对 Redis 数据库的完整支持，包括连接池、代理模式、事件系统和多种配置选项。
+`larmias/redis` 基于 PHP `redis` 扩展（phpredis）提供连接管理、连接池与代理模式。它不重写 Redis 命令，所有原生命令都通过 `__call` 转发到底层连接，方法名与 phpredis 保持一致。
 
-## 安装与配置
+整体调用链：
 
-### 安装
+```text
+Redis（门面式封装）──▶ RedisFactory（按连接名缓存）──▶ RedisProxy（ConnectionInterface 代理）
+                                                              │
+                                                              ├── RedisPool（连接池）
+                                                              └── RedisConnection（包装 phpredis）
+```
+
+## 安装与要求
 
 ```bash
 composer require larmias/redis
 ```
 
-### 配置
+- PHP `>= 8.1`
+- 必须安装并启用 `redis` 扩展（phpredis）
+- 依赖 `larmias/pool` 提供连接池
+- 当前实现只支持**单机 Redis**，没有 Cluster / Sentinel / 多节点分片逻辑
 
-在配置文件中设置 Redis 连接信息：
+## 配置
+
+发布配置 `config/redis.php`（模板见 `src/redis/publish/redis.php`）：
 
 ```php
-// config/redis.php
+use function Larmias\Support\env;
+
 return [
-    'default' => [
-        'host' => '127.0.0.1',
-        'port' => 6379,
-        'password' => '',
-        'database' => 0,
-        'pool' => [
-            'min_connections' => 1,
-            'max_connections' => 10,
-            'connect_timeout' => 10.0,
-            'wait_timeout' => 3.0,
-            'heartbeat' => -1,
-            'max_idle_time' => 60.0,
+    // 默认连接名
+    'default' => env('REDIS_CONNECTION', 'default'),
+    'connections' => [
+        'default' => [
+            'host' => '127.0.0.1',
+            'port' => 6379,
+            // 密码：null 或空字符串表示不认证
+            'auth' => null,
+            // 数据库编号，大于 0 时连接后自动 select
+            'db' => 0,
+            // 连接超时（秒）
+            'timeout' => 0.0,
+            // 透传给 phpredis setOption() 的选项
+            'options' => [],
+            'pool' => [
+                'min_active' => 1,
+                'max_active' => 10,
+                'wait_timeout' => 3.0,
+                'heartbeat' => 60.0,
+                'max_idle_time' => 60.0,
+                'max_lifetime' => 0.0,
+            ],
         ],
-    ],
-    
-    'cache' => [
-        'host' => '127.0.0.1',
-        'port' => 6379,
-        'password' => '',
-        'database' => 1,
-        'pool' => [
-            'min_connections' => 1,
-            'max_connections' => 5,
+        'cache' => [
+            'host' => '127.0.0.1',
+            'port' => 6379,
+            'auth' => null,
+            'db' => 1,
+            'timeout' => 1.0,
+            'options' => [],
+            'pool' => [
+                'min_active' => 1,
+                'max_active' => 10,
+                'wait_timeout' => 3.0,
+                'heartbeat' => 60.0,
+                'max_idle_time' => 60.0,
+                'max_lifetime' => 0.0,
+            ],
         ],
     ],
 ];
 ```
 
-## 基本使用
+`RedisFactory` 读取的是 `redis.default` 与 `redis.connections.<name>`，所以配置文件必须发布为 `config/redis.php`（配置键 `redis`）。
 
-### 获取 Redis 实例
+::: warning 键名是 auth / db / timeout
+不是 `password` / `database` / `connect_timeout` / `min_connections`。连接池键是 `min_active` / `max_active` / `wait_timeout` / `heartbeat` / `max_idle_time` / `max_lifetime`。
+:::
+
+### 连接参数说明
+
+| 参数 | 说明 |
+| --- | --- |
+| `host` | 主机地址 |
+| `port` | 端口，默认 `6379` |
+| `auth` | 密码；`null` 或 `''` 跳过认证；也可传 `[user, password]` 使用 ACL 账号 |
+| `db` | 数据库编号；`RedisConnection::connect()` 仅在 `db > 0` 时执行 `select` |
+| `timeout` | `Redis::connect()` 的连接超时秒数（浮点） |
+| `options` | `[选项常量 => 值]`，逐个调用 `$redis->setOption()` |
+| `pool` | 连接池参数，见下表 |
+
+`options` 常用示例：
 
 ```php
-use Larmias\Redis\Redis;
-
-$redis = $container->get(Redis::class);
-
-// 设置值
-$redis->set('key', 'value');
-
-// 获取值
-$value = $redis->get('key');
-
-// 删除键
-$redis->del('key');
+'options' => [
+    \Redis::OPT_PREFIX => 'app:',
+    \Redis::OPT_SERIALIZER => \Redis::SERIALIZER_JSON,
+    // 读取超时（phpredis 支持时）
+    \Redis::OPT_READ_TIMEOUT => 2.0,
+],
 ```
 
-### 使用指定连接
-
-```php
-use Larmias\Redis\Redis;
-
-$redis = $container->get(Redis::class);
-
-// 使用默认连接
-$redis->set('default_key', 'value');
-
-// 使用 cache 连接
-$redis->name = 'cache';
-$redis->set('cache_key', 'value');
-```
-
-## 连接池配置
+::: tip 前缀与序列化器建议用 options
+phpredis 的 `OPT_PREFIX` 会自动给所有键加前缀，`OPT_SERIALIZER` 负责值的序列化/反序列化；组件本身不做额外包装。
+:::
 
 ### 连接池参数
 
-```php
-return [
-    'default' => [
-        'host' => '127.0.0.1',
-        'port' => 6379,
-        'pool' => [
-            'min_connections' => 1,           // 最小连接数
-            'max_connections' => 10,          // 最大连接数
-            'connect_timeout' => 10.0,         // 连接超时时间（秒）
-            'wait_timeout' => 3.0,             // 等待连接超时时间（秒）
-            'heartbeat' => -1,                // 心跳检测时间（秒），-1 表示不检测
-            'max_idle_time' => 60.0,          // 最大空闲时间（秒）
-        ],
-    ],
-];
-```
+| 参数 | 说明 |
+| --- | --- |
+| `min_active` | 启动时预创建的连接数 |
+| `max_active` | 连接池上限 |
+| `wait_timeout` | 池满时等待空闲连接的秒数，超时抛 `Larmias\Pool\Exceptions\PoolException` |
+| `heartbeat` | 心跳检测间隔（秒），`0` 关闭；开启后执行 `ping()`，清理失效/超龄连接 |
+| `max_idle_time` | 空闲连接最大存活秒数 |
+| `max_lifetime` | 连接最大生命周期秒数，`0` 不限制 |
 
-### 连接池使用
+::: warning 非协程环境只有单连接
+`Larmias\Pool\Pool::initOptions()` 在非协程环境会把 `min_active` / `max_active` 强制设为 `1`。因此连接池参数只在协程运行时生效。
+:::
 
-```php
-use Larmias\Redis\RedisPool;
+## 获取客户端
 
-$pool = $container->get(RedisPool::class);
-
-// 从连接池获取连接
-$connection = $pool->getConnection();
-
-try {
-    // 使用连接执行 Redis 操作
-    $connection->set('key', 'value');
-    $value = $connection->get('key');
-    
-    // 执行事务
-    $connection->multi();
-    $connection->set('key1', 'value1');
-    $connection->set('key2', 'value2');
-    $connection->exec();
-    
-} finally {
-    // 释放连接回连接池
-    $pool->releaseConnection($connection);
-}
-```
-
-## 数据类型操作
-
-### 字符串（String）
+最常用的是从容器解析 `Redis`：
 
 ```php
 use Larmias\Redis\Redis;
 
+/** @var Redis $redis */
 $redis = $container->get(Redis::class);
 
-// 设置值
 $redis->set('name', 'John');
+$redis->get('name');
+```
 
-// 获取值
-$name = $redis->get('name');
+`Redis` 是 `RedisFactory` 的薄封装：
 
-// 设置带过期时间的值
-$redis->set('token', 'abc123', 3600);
+```php
+class Redis
+{
+    protected ?string $name = null;             // 连接名，默认 null（使用 default）
+    public function getConnection(): ConnectionInterface;
+    public function __call(string $name, array $arguments); // 转发到连接
+}
+```
 
-// 批量设置
-$redis->mset([
-    'key1' => 'value1',
-    'key2' => 'value2',
+因此 `$redis->getConnection()` 返回默认连接的 `RedisProxy`，其他方法经 `__call` 转发。
+
+### 切换连接
+
+`Redis` 的 `$name` 是**受保护属性且没有公开 setter**，直接 `$redis->name = 'cache'` 会因访问受保护属性报错。切换连接有两种方式：
+
+```php
+use Larmias\Redis\RedisFactory;
+
+/** @var RedisFactory $factory */
+$factory = $container->get(RedisFactory::class);
+
+$cache = $factory->get('cache');   // RedisProxy，参数为 null 时使用 default
+$cache->set('key', 'value');
+```
+
+或者为连接名定义子类：
+
+```php
+class CacheRedis extends \Larmias\Redis\Redis
+{
+    protected ?string $name = 'cache';
+}
+
+$cache = $container->get(CacheRedis::class); // 容器自动注入 RedisFactory
+```
+
+::: warning 工厂会缓存代理
+`RedisFactory::get($name)` 会按名字缓存 `RedisProxy`，同一个名字返回同一个代理（内部同一个连接池）。首次 `get()` 后配置已固化，之后再修改配置数组不会生效。
+:::
+
+::: warning 未配置的连接名不会报错
+`RedisFactory::get()` 读取不到 `redis.connections.<name>` 时使用空配置，最终以 `RedisConnection` 的默认值（`127.0.0.1:6379`、无密码、db 0）连接。连接名写错时不会像数据库那样抛"未配置"异常，请自行确认配置。
+:::
+
+## 连接对象
+
+`RedisProxy` 与 `RedisConnection` 都实现 `Larmias\Contracts\Redis\ConnectionInterface`（该接口 `@mixin \Redis`）。
+
+### RedisConnection
+
+`Larmias\Redis\Pool\RedisConnection` 是对原生 `\Redis` 的包装，可直接手动使用：
+
+```php
+use Larmias\Redis\Pool\RedisConnection;
+
+$connection = new RedisConnection([
+    'host' => '127.0.0.1',
+    'port' => 6379,
+    'auth' => null,
+    'db' => 0,
+    'timeout' => 1.0,
+    'options' => [],
 ]);
 
-// 批量获取
-$values = $redis->mget(['key1', 'key2']);
+$connection->connect();          // 连接失败抛 RuntimeException，认证/select 失败抛 RedisException
+$connection->set('key', 'value'); // __call 转发到原生 \Redis
+$connection->getRaw()->set('raw', 'value');
 
-// 自增
-$redis->incr('counter');
-
-// 自增指定值
-$redis->incrBy('counter', 5);
-
-// 自减
-$redis->decr('counter');
-
-// 自减指定值
-$redis->decrBy('counter', 3);
-
-// 检查键是否存在
-$exists = $redis->exists('name');
-
-// 设置过期时间
-$redis->expire('name', 3600);
-
-// 获取剩余过期时间
-$ttl = $redis->ttl('name');
+$connection->isConnected();
+$connection->ping();             // 异常时返回 false
+$connection->getDatabase();      // 当前跟踪的 db
+$connection->reset();            // 若当前 db 与配置 db 不一致，重新 select 配置 db
+$connection->close();
 ```
 
-### 哈希（Hash）
+| 方法 | 说明 |
+| --- | --- |
+| `connect(): bool` | 创建原生连接、应用 `options`、`auth`、按 `db > 0` 执行 `select` |
+| `reconnect(): bool` | 先 `close()` 再 `connect()` |
+| `close(): bool` | 关闭原生连接 |
+| `ping(): bool` | 执行 PING，异常返回 `false` |
+| `isConnected(): bool` | 原生连接是否存在且已连接 |
+| `getRaw(): \Redis` | 获取原生 phpredis 对象 |
+| `getConfig(): array` | 当前连接配置 |
+| `getDatabase(): int` | 当前跟踪的数据库编号 |
+| `setDatabase(int $db)` | **只更新跟踪值，不发送 SELECT** |
+| `reset(): bool` | 把数据库恢复到配置的 `db` |
+
+::: warning setDatabase() 不会切换数据库
+`RedisConnection::setDatabase()` 只修改内部 `$database` 标记，不会执行 `SELECT`。真正切换数据库请调用 `select($db)`；代理层会在 `select` 后同步跟踪值。
+:::
+
+### 直接使用连接池
+
+`RedisPool` 由 `RedisProxy` 内部创建，**没有在容器中注册**。从容器解析 `RedisPool` 会得到一个没有连接配置的新池，通常不要这么做。确需直接用池时手动创建：
 
 ```php
-use Larmias\Redis\Redis;
+use Larmias\Redis\Pool\RedisPool;
 
-$redis = $container->get(Redis::class);
-
-// 设置哈希字段
-$redis->hSet('user:1', 'name', 'John');
-$redis->hSet('user:1', 'email', 'john@example.com');
-
-// 获取哈希字段
-$name = $redis->hGet('user:1', 'name');
-
-// 获取所有哈希字段
-$user = $redis->hGetAll('user:1');
-
-// 批量设置哈希字段
-$redis->hMSet('user:2', [
-    'name' => 'Jane',
-    'email' => 'jane@example.com',
-]);
-
-// 批量获取哈希字段
-$fields = $redis->hMGet('user:2', ['name', 'email']);
-
-// 获取所有字段名
-$fields = $redis->hKeys('user:1');
-
-// 获取所有字段值
-$values = $redis->hVals('user:1');
-
-// 删除哈希字段
-$redis->hDel('user:1', 'email');
-
-// 检查字段是否存在
-$exists = $redis->hExists('user:1', 'name');
-
-// 获取哈希字段数量
-$count = $redis->hLen('user:1');
-```
-
-### 列表（List）
-
-```php
-use Larmias\Redis\Redis;
-
-$redis = $container->get(Redis::class);
-
-// 从左侧推入元素
-$redis->lPush('tasks', 'task1');
-$redis->lPush('tasks', 'task2');
-
-// 从右侧推入元素
-$redis->rPush('tasks', 'task3');
-
-// 从左侧弹出元素
-$task = $redis->lPop('tasks');
-
-// 从右侧弹出元素
-$task = $redis->rPop('tasks');
-
-// 获取列表长度
-$length = $redis->lLen('tasks');
-
-// 获取列表范围内的元素
-$tasks = $redis->lRange('tasks', 0, -1);
-
-// 获取指定索引的元素
-$task = $redis->lIndex('tasks', 0);
-
-// 设置指定索引的元素
-$redis->lSet('tasks', 0, 'new_task');
-
-// 删除指定值的元素
-$redis->lRem('tasks', 'task1', 1);
-
-// 阻塞式弹出
-$task = $redis->blPop('tasks', 10);
-```
-
-### 集合（Set）
-
-```php
-use Larmias\Redis\Redis;
-
-$redis = $container->get(Redis::class);
-
-// 添加元素到集合
-$redis->sAdd('tags', 'php');
-$redis->sAdd('tags', 'redis');
-$redis->sAdd('tags', 'mysql');
-
-// 获取集合所有元素
-$tags = $redis->sMembers('tags');
-
-// 检查元素是否在集合中
-$exists = $redis->sIsMember('tags', 'php');
-
-// 获取集合元素数量
-$count = $redis->sCard('tags');
-
-// 移除元素
-$redis->sRem('tags', 'mysql');
-
-// 随机获取元素
-$tag = $redis->sRandMember('tags');
-
-// 随机获取多个元素
-$tags = $redis->sRandMember('tags', 2);
-
-// 集合交集
-$redis->sAdd('set1', 'a', 'b', 'c');
-$redis->sAdd('set2', 'b', 'c', 'd');
-$intersection = $redis->sInter('set1', 'set2');
-
-// 集合并集
-$union = $redis->sUnion('set1', 'set2');
-
-// 集合差集
-$diff = $redis->sDiff('set1', 'set2');
-```
-
-### 有序集合（Sorted Set）
-
-```php
-use Larmias\Redis\Redis;
-
-$redis = $container->get(Redis::class);
-
-// 添加元素到有序集合
-$redis->zAdd('leaderboard', 100, 'player1');
-$redis->zAdd('leaderboard', 200, 'player2');
-$redis->zAdd('leaderboard', 150, 'player3');
-
-// 获取有序集合范围内的元素
-$players = $redis->zRange('leaderboard', 0, -1);
-
-// 获取有序集合范围内的元素（带分数）
-$players = $redis->zRange('leaderboard', 0, -1, true);
-
-// 获取指定分数范围内的元素
-$players = $redis->zRangeByScore('leaderboard', 100, 200);
-
-// 获取元素的排名
-$rank = $redis->zRank('leaderboard', 'player2');
-
-// 获取元素的分数
-$score = $redis->zScore('leaderboard', 'player2');
-
-// 获取有序集合元素数量
-$count = $redis->zCard('leaderboard');
-
-// 获取指定分数范围内的元素数量
-$count = $redis->zCount('leaderboard', 100, 200);
-
-// 增加元素的分数
-$redis->zIncrBy('leaderboard', 50, 'player1');
-
-// 移除元素
-$redis->zRem('leaderboard', 'player3');
-```
-
-## 事务操作
-
-### 基本事务
-
-```php
-use Larmias\Redis\Redis;
-
-$redis = $container->get(Redis::class);
-
-// 开启事务
-$redis->multi();
-
-// 执行多个命令
-$redis->set('key1', 'value1');
-$redis->set('key2', 'value2');
-$redis->incr('counter');
-
-// 执行事务
-$result = $redis->exec();
-
-// 取消事务
-// $redis->discard();
-```
-
-### 监视键
-
-```php
-use Larmias\Redis\Redis;
-
-$redis = $container->get(Redis::class);
-
-// 监视键
-$redis->watch('balance');
+$pool = new RedisPool($container, $poolOptions, $connectionConfig);
+$connection = $pool->get();
 
 try {
-    // 检查余额
-    $balance = $redis->get('balance');
-    
-    // 开启事务
-    $redis->multi();
-    $redis->decrBy('balance', 100);
-    
-    // 执行事务
-    $result = $redis->exec();
-    
-    if ($result === false) {
-        echo "事务执行失败，键已被修改\n";
-    }
+    $connection->set('key', 'value');
 } finally {
-    // 取消监视
-    $redis->unwatch();
+    $pool->release($connection);
 }
 ```
 
-## 发布订阅
+## 原生命令
 
-### 发布消息
+底层就是 phpredis 对象，字符串、哈希、列表、集合、有序集合、Stream、Geo、Bitmap 等命令都可以直接调用，参数与返回值遵循 phpredis：
 
 ```php
-use Larmias\Redis\Redis;
+// 字符串
+$redis->set('name', 'John');
+$redis->get('name');
+$redis->setex('token', 3600, 'abc');
+$redis->mset(['k1' => 'v1', 'k2' => 'v2']);
+$redis->mget(['k1', 'k2']);
+$redis->incr('counter');
+$redis->expire('name', 3600);
+$redis->ttl('name');
 
-$redis = $container->get(Redis::class);
+// 哈希
+$redis->hSet('user:1', 'name', 'John');
+$redis->hMSet('user:2', ['name' => 'Jane', 'age' => 20]);
+$redis->hGetAll('user:1');
+$redis->hIncrBy('user:1', 'age', 1);
 
-// 发布消息到频道
-$redis->publish('channel:news', 'Hello, World!');
+// 列表 / 集合 / 有序集合
+$redis->lPush('queue', 'task');
+$redis->lPop('queue');
+$redis->lRange('queue', 0, -1);
+$redis->sAdd('tags', 'php');
+$redis->sMembers('tags');
+$redis->zAdd('rank', 100, 'player1');
+$redis->zRange('rank', 0, -1, true); // withScores
 
-// 发布消息到多个频道
-$channels = ['channel:news', 'channel:updates'];
-$message = 'New update available';
-foreach ($channels as $channel) {
-    $redis->publish($channel, $message);
-}
+// Stream
+$id = $redis->xAdd('stream:orders', '*', ['order_id' => 1]);
+$redis->xRead(['stream:orders' => '$'], 10, 1000);
 ```
 
-### 订阅频道
+具体参数以 [phpredis 文档](https://github.com/phpredis/phpredis) 为准。组件只负责连接、池化与代理，不改变命令语义。
+
+## 事务、管道与订阅
+
+### MULTI / EXEC
 
 ```php
-use Larmias\Redis\Redis;
-
-$redis = $container->get(Redis::class);
-
-// 订阅频道
-$redis->subscribe(['channel:news', 'channel:updates'], function ($redis, $channel, $message) {
-    echo "Received message from {$channel}: {$message}\n";
-});
-
-// 模式订阅
-$redis->psubscribe(['channel:*'], function ($redis, $pattern, $channel, $message) {
-    echo "Received message from {$channel} (pattern: {$pattern}): {$message}\n";
-});
+$redis->multi();
+$redis->set('a', '1');
+$redis->set('b', '2');
+$result = $redis->exec();
 ```
 
-## 事件系统
-
-### 事件监听
-
-Redis 组件提供了事件系统，可以监听 Redis 命令的执行：
+### WATCH 乐观锁
 
 ```php
-use Larmias\Redis\Events\CommandExecuted;
-
-$eventDispatcher->listen(CommandExecuted::class, function (CommandExecuted $event) {
-    $command = $event->getCommand();
-    $arguments = $event->getArguments();
-    $result = $event->getResult();
-    $connection = $event->getConnection();
-    
-    echo "Redis command executed: {$command}\n";
-    echo "Arguments: " . json_encode($arguments) . "\n";
-});
+$redis->watch('balance');
+$redis->multi();
+$redis->decrBy('balance', 100);
+$result = $redis->exec();   // 被其它客户端修改时返回 false
+$redis->unwatch();
 ```
 
-## 高级用法
-
-### 管道操作
+### 管道
 
 ```php
-use Larmias\Redis\Redis;
-
-$redis = $container->get(Redis::class);
-
-// 开启管道
 $pipe = $redis->pipeline();
-
-// 批量执行命令
-$pipe->set('key1', 'value1');
-$pipe->set('key2', 'value2');
-$pipe->get('key1');
-$pipe->get('key2');
-
-// 执行管道
+$pipe->set('a', '1');
+$pipe->get('a');
 $results = $pipe->exec();
 ```
 
-### Lua 脚本
+### 订阅
 
 ```php
-use Larmias\Redis\Redis;
+$redis->publish('channel:news', 'hello');
 
-$redis = $container->get(Redis::class);
+$redis->subscribe(['channel:news'], function ($redis, $channel, $message) {
+    // 处理消息
+});
 
-// 执行 Lua 脚本
-$script = '
-    local key = KEYS[1]
-    local value = ARGV[1]
-    redis.call("SET", key, value)
-    return redis.call("GET", key)
-';
-
-$result = $redis->eval($script, ['mykey'], ['myvalue']);
-
-// 执行 Lua 脚本（带 SHA）
-$sha = $redis->script('load', $script);
-$result = $redis->evalSha($sha, ['mykey'], ['myvalue']);
+$redis->psubscribe(['channel:*'], function ($redis, $pattern, $channel, $message) {
+    // 模式订阅
+});
 ```
 
-### 位图操作
+::: warning 事务/管道的连接固定机制
+`RedisProxy::__call()` 对 `multi`、`pipeline`、`select` 三个命令会把当前连接写入 Context（键 `redis.connections.<name>`），后续命令复用同一连接，并在协程结束时通过 `defer` 归还：
+
+- 协程环境：事务/管道/`select` 的上下文连接会保持到当前协程结束，其它协程不会拿到它。
+- 非协程环境：没有 `defer`，连接会立即归还；但此时池只有一条连接，后续命令仍会拿到同一物理连接，所以 MULTI/管道可以串行工作。
+
+因此请把 `multi()` 到 `exec()` 放在同一个协程内完成，不要跨协程共享事务状态。
+:::
+
+::: warning WATCH 不在上下文固定名单中
+`shouldUseSameConnection()` 只包含 `multi` / `pipeline` / `select`，`watch` 调用后会立即归还连接。协程多连接池下，`watch()` 与后续 `multi()` 可能落在不同连接，导致乐观锁失效。
+
+需要 WATCH 时，请独占一条连接：
 
 ```php
-use Larmias\Redis\Redis;
+/** @var \Larmias\Redis\RedisProxy $proxy */
+$proxy = $factory->get('default');
+$connection = $proxy->getConnection();   // 从池取出，不自动归还
 
-$redis = $container->get(Redis::class);
-
-// 设置位
-$redis->setBit('bitmap', 0, 1);
-$redis->setBit('bitmap', 1, 0);
-$redis->setBit('bitmap', 2, 1);
-
-// 获取位
-$bit = $redis->getBit('bitmap', 0);
-
-// 统计位数为 1 的数量
-$count = $redis->bitCount('bitmap');
-
-// 位运算
-$redis->setBit('bitmap1', 0, 1);
-$redis->setBit('bitmap1', 1, 1);
-$redis->setBit('bitmap2', 0, 1);
-$redis->setBit('bitmap2', 1, 0);
-
-// 位与运算
-$redis->bitOp('AND', 'result', 'bitmap1', 'bitmap2');
+try {
+    $connection->watch('balance');
+    $connection->multi();
+    $connection->decrBy('balance', 100);
+    return $connection->exec();
+} finally {
+    $connection->release();
+}
 ```
+:::
 
-### 地理位置操作
+::: tip subscribe 是阻塞命令
+`subscribe()` / `psubscribe()` 会阻塞当前执行流直到退订，期间独占连接。消费端建议使用独立连接（例如单独配置一个 `subscriber` 连接），不要与高频业务命令共用。
+:::
+
+### 切换数据库
 
 ```php
-use Larmias\Redis\Redis;
-
-$redis = $container->get(Redis::class);
-
-// 添加地理位置
-$redis->geoAdd('locations', 116.404, 39.915, 'Beijing');
-$redis->geoAdd('locations', 121.474, 31.230, 'Shanghai');
-$redis->geoAdd('locations', 113.264, 23.129, 'Guangzhou');
-
-// 获取地理位置
-$location = $redis->geoPos('locations', 'Beijing');
-
-// 计算距离
-$distance = $redis->geoDist('locations', 'Beijing', 'Shanghai', 'km');
-
-// 获取指定范围内的位置
-$locations = $redis->geoRadius('locations', 116.404, 39.915, 500, 'km');
-
-// 获取指定成员范围内的位置
-$locations = $redis->geoRadiusByMember('locations', 'Beijing', 500, 'km');
+$redis->select(2);
+$redis->set('key', 'value'); // 写入 db 2
 ```
+
+::: warning select 在非协程下不会持久
+`select()` 会把连接固定到当前协程；协程结束后连接归还，池在下次取连接时会调用 `RedisConnection::reset()` 把数据库恢复为配置的 `db`。因此在非协程环境（或跨协程）不要依赖 `select` 的持久效果；需要固定 db 请在配置中为不同连接指定不同 `db`。
+:::
+
+## 代理与连接池
+
+`RedisServiceProvider` 只绑定 `RedisFactoryInterface` → `RedisFactory`，`Redis` 由容器自动装配。
+
+`RedisFactory` 按连接名缓存 `RedisProxy`；每个代理内部持有一个 `RedisPool`：
+
+```text
+RedisFactory
+  └── proxies['default'] = RedisProxy
+          ├── RedisPool（min/max/heartbeat...）
+          └── Context（协程上下文，用于固定连接）
+```
+
+`RedisProxy` 的关键行为：
+
+| 成员 | 说明 |
+| --- | --- |
+| `getConnection(bool $hasContextConnection = false): RedisConnection` | `true` 时取 Context 中固定的连接；`false` 时从池取一条新连接（调用方负责 release 或由 `__call` 归还） |
+| `__call($name, $args)` | 取连接 → 执行命令 → 成功时派发 `CommandExecuted` → 归还或将连接固定到 Context |
+| `shouldUseSameConnection($name)` | 仅 `multi` / `pipeline` / `select` 返回 `true` |
+| `getContextKey()` | `redis.connections.<name>` |
+| `connect/reconnect/close/getRaw/getDatabase/setDatabase` | 显式声明并转发到连接 |
+
+::: tip 连接如何归还
+`__call()` 在 `finally` 中归还连接：
+
+- 如果该命令需要固定连接（`multi` / `pipeline` / `select`），协程下写入 Context 并 `defer` 到协程结束归还；非协程立即归还。
+- 其它命令执行完立即 `release()` 回池。
+- 命令抛异常时也会归还，但不会派发 `CommandExecuted`。
+:::
+
+连接池的行为（预创建 `min_active`、池满等待 `wait_timeout`、心跳 `ping()` 清理失效/超龄连接、`max_lifetime` 等）与通用连接池一致，详见 [连接池](/components/pool)。
+
+## 事件
+
+每条命令成功执行后，`RedisProxy` 会派发 `Larmias\Redis\Events\CommandExecuted`：
+
+```php
+namespace Larmias\Redis\Events;
+
+class CommandExecuted
+{
+    public function __construct(
+        public string $connection, // 连接名（配置里的 name）
+        public string $command,    // 命令名，如 set / get / hGetAll
+        public array $args = []    // 原始参数
+    ) {}
+}
+```
+
+监听器通过 `ListenerProviderInterface::on()` 注册：
+
+```php
+use Larmias\Redis\Events\CommandExecuted;
+use Psr\EventDispatcher\ListenerProviderInterface;
+
+/** @var ListenerProviderInterface $provider */
+$provider = $container->get(ListenerProviderInterface::class);
+
+$provider->on(CommandExecuted::class, function (CommandExecuted $event) {
+    echo $event->connection . ' > ' . $event->command . PHP_EOL;
+});
+```
+
+::: warning 事件只在命令成功后派发
+`RedisProxy::__call()` 先执行命令、再 `dispatch()`。命令抛异常时不会派发事件；被固定的 `multi` / `pipeline` 也只为这些命令本身各派发一次事件，队列中的子命令不会单独触发。
+:::
+
+事件派发依赖容器中已绑定 `Psr\EventDispatcher\EventDispatcherInterface`。`RedisProxy` 构造时通过 `$container->has()` 检查，未绑定则不派发（不会报错）。
+
+## 异常
+
+| 异常 | 触发场景 |
+| --- | --- |
+| `RedisException` | phpredis 原生异常，如认证失败、命令错误、连接中断 |
+| `RuntimeException` | `RedisConnection::connect()` 返回失败时抛出 `Connection connect failed.` |
+| `Larmias\Pool\Exceptions\PoolException` | 连接池耗尽且等待 `wait_timeout` 超时 |
+| `Error` | 访问受保护的 `$name`、对未连接对象执行命令等 PHP 运行时错误 |
+
+```php
+use RedisException;
+
+try {
+    $redis->set('key', 'value');
+} catch (RedisException $e) {
+    // 连接失败、命令错误等
+}
+```
+
+## 与旧文档/常见误解的差异
+
+- `Redis` **有**受保护的 `$name` 属性，但没有公开 setter；不能在外部通过 `$redis->name = 'x'` 切换连接，请用 `RedisFactory::get($name)` 或子类覆写。
+- `setDatabase()` 只更新跟踪值，不会执行 `SELECT`；切换数据库用 `select()`。
+- `RedisPool` 没有注册到容器，直接解析会得到未配置的空池；通常通过 `RedisProxy` 使用。
+- 事件注册用 `ListenerProviderInterface::on()`，不是 `listen()`。
+- 事件只在命令成功后派发。
+- `WATCH` 不在上下文固定名单中，协程多连接下需独占连接。
+- `select()` 在非协程环境会在连接归还时被 `reset()` 恢复为配置的 `db`。
+- 只支持单机 Redis，无 Cluster / Sentinel。
+- `timeout` 是连接超时；读取超时请通过 `options` 设置（如 phpredis 支持的 `OPT_READ_TIMEOUT`）。
+- 未配置的连接名不会报错，会以默认 `127.0.0.1:6379` 连接。

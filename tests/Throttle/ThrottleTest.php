@@ -72,7 +72,10 @@ class ThrottleTest extends TestCase
         $this->assertTrue($driver->allow('key', 1000.0, 2, 10));
         $this->assertTrue($driver->allow('key', 1001.0, 2, 10));
         $this->assertFalse($driver->allow('key', 1002.0, 2, 10));
+        $this->assertGreaterThan(0, $driver->getWaitSeconds());
         $this->assertTrue($driver->allow('key', 1012.0, 2, 10));
+        $this->assertSame(0, $driver->getWaitSeconds());
+        $this->assertSame(1, $driver->getCurRequests());
     }
 
     public function testTokenBucketAndLeakyBucket(): void
@@ -114,8 +117,16 @@ class ThrottleTest extends TestCase
         $throttle = new Throttle($container, $context, new Config());
 
         $this->assertTrue($throttle->allow('user'));
-        $this->assertTrue($throttle->allow('user', [1]));
-        $this->assertSame([], $throttle->getAllowInfo());
+        $this->assertTrue($throttle->allow('user', [1, 10]));
+        foreach ([[1], [0, 1], [1, 0], [-1, 1], [1, -1], ['1', 60], [1, null]] as $rule) {
+            try {
+                $throttle->allow('user', $rule);
+                self::fail('Expected invalid rule to be rejected');
+            } catch (\InvalidArgumentException $e) {
+                self::assertStringContainsString('user', $e->getMessage());
+                self::assertSame([], $throttle->getAllowInfo());
+            }
+        }
     }
 }
 

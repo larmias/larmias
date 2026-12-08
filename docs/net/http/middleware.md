@@ -1,10 +1,10 @@
 # 中间件
 
-Larmias 提供了强大的中间件系统，用于处理 HTTP 请求和响应。中间件可以用于认证、日志记录、CORS 处理等多种场景。
+Larmias 的 HTTP 中间件基于 PSR-15 `MiddlewareInterface`，并通过一个带优先级的「核心中间件」按配置或注解把中间件组装成执行链。
 
-## 基本中间件
+## 创建中间件
 
-### 创建中间件
+实现 PSR-15 接口即可：
 
 ```php
 use Psr\Http\Message\ResponseInterface;
@@ -16,178 +16,117 @@ class ExampleMiddleware implements MiddlewareInterface
 {
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
-        // 请求处理前的逻辑
-        echo "请求处理前\n";
-
-        // 调用下一个中间件或处理器
+        // 请求处理前
         $response = $handler->handle($request);
-
-        // 响应处理后的逻辑
-        echo "请求处理后\n";
-
+        // 响应处理后
         return $response;
     }
 }
 ```
 
+支持 `类名:参数` 形式传参，例如配置里写 `MyMiddleware:foo` 时，`foo` 会作为构造参数传给中间件。
+
 ## 中间件注解
 
-### @Middleware 注解
+注解位于 `Larmias\HttpServer\Annotation`，可标注在控制器类或方法上，且都可重复。
 
-使用 `@Middleware` 注解为控制器或方法添加中间件。
+### @Middleware
+
+`#[Middleware(...$middleware)]` 的可变参数接收多个中间件标识（字符串别名或类名）：
 
 ```php
-use Larmias\HttpServer\Annotation\Middleware;
 use Larmias\HttpServer\Annotation\Controller;
+use Larmias\HttpServer\Annotation\Middleware;
 
 #[Controller]
+#[Middleware('auth', 'cors')]   // 类级：作用于整个控制器
 class UserController
 {
-    // 为整个控制器添加中间件
-    #[Middleware(AuthMiddleware::class)]
-    #[Middleware(CorsMiddleware::class)]
-    public function profile()
-    {
-        return ['user' => 'profile'];
-    }
-
-    // 为特定方法添加中间件
-    #[Middleware(AdminMiddleware::class)]
+    #[Middleware('admin')]       // 方法级：作用于单个方法
     public function adminOnly()
     {
         return ['admin' => 'data'];
     }
-
-    // 多个中间件
-    #[Middleware(AuthMiddleware::class, CorsMiddleware::class)]
-    public function complexAction()
-    {
-        return ['data' => 'complex'];
-    }
 }
 ```
 
-### @PriorityMiddleware 注解
+### @PriorityMiddleware
 
-使用 `@PriorityMiddleware` 注解为中间件设置优先级。
+`#[PriorityMiddleware(mixed $middleware, int $priority = 0)]` 为中间件指定优先级（数字越大越先执行，默认 0）：
 
 ```php
+use Larmias\HttpServer\Annotation\Controller;
 use Larmias\HttpServer\Annotation\PriorityMiddleware;
-use Larmias\Contracts\CoreMiddlewareInterface;
 
 #[Controller]
 class UserController
 {
-    // 高优先级中间件（先执行）
-    #[PriorityMiddleware(LoggingMiddleware::class, 100)]
-    // 中等优先级中间件
-    #[PriorityMiddleware(AuthMiddleware::class, 50)]
-    // 低优先级中间件（后执行）
-    #[PriorityMiddleware(CorsMiddleware::class, 10)]
+    #[PriorityMiddleware('logging', 100)]
+    #[PriorityMiddleware('auth', 50)]
+    #[PriorityMiddleware('cors', 10)]
     public function profile()
     {
         return ['user' => 'profile'];
     }
-
-    // 使用默认优先级
-    #[PriorityMiddleware(DefaultMiddleware::class)]
-    public function default()
-    {
-        return ['data' => 'default'];
-    }
 }
 ```
 
-## 常用中间件示例
+::: warning 注解的处理器
+框架通过 `RouteAnnotationHandler` 收集 `Middleware` / `PriorityMiddleware` 注解，并按类、方法合并到路由的中间件列表。`PriorityMiddleware` 注解在注解类里是 `Larmias\HttpServer\Annotation\PriorityMiddleware`，而底层核心中间件使用的同优先级封装是 `Larmias\Middleware\PriorityMiddleware`——写注解时用前者。
+:::
 
-### CORS 中间件
+## 全局中间件配置
 
-```php
-class CorsMiddleware implements MiddlewareInterface
-{
-    public function __construct(private array $config = []) {}
-
-    public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
-    {
-        // 处理预检请求
-        if ($request->getMethod() === 'OPTIONS') {
-            return $this->createCorsResponse();
-        }
-
-        // 处理实际请求
-        $response = $handler->handle($request);
-
-        // 添加 CORS 头
-        return $this->addCorsHeaders($response);
-    }
-
-    private function createCorsResponse(): ResponseInterface
-    {
-        $response = new Response();
-        return $this->addCorsHeaders($response);
-    }
-
-    private function addCorsHeaders(ResponseInterface $response): ResponseInterface
-    {
-        $config = array_merge([
-            'allow_origin' => '*',
-            'allow_methods' => 'GET, POST, PUT, DELETE, OPTIONS',
-            'allow_headers' => 'Content-Type, Authorization',
-            'max_age' => 86400,
-        ], $this->config);
-
-        return $response
-            ->withHeader('Access-Control-Allow-Origin', $config['allow_origin'])
-            ->withHeader('Access-Control-Allow-Methods', $config['allow_methods'])
-            ->withHeader('Access-Control-Allow-Headers', $config['allow_headers'])
-            ->withHeader('Access-Control-Max-Age', (string)$config['max_age']);
-    }
-}
-```
-
-## 中间件配置
-
-### 全局中间件配置
+全局中间件来自 `config/middleware.php`，按核心中间件类型分组。**值是「中间件标识 => 优先级」的映射**，不是列表：
 
 ```php
 // config/middleware.php
-
 return [
-    // 全局中间件
-    'global' => [
-        CorsMiddleware::class,
-        LoggingMiddleware::class,
+    // HTTP 服务全局中间件
+    'http' => [
+        \App\Middleware\CorsMiddleware::class => 100,
+        'trace' => 50,
     ],
 
-    // 路由中间件
-    'route' => [
-        'auth' => [AuthMiddleware::class],
-        'admin' => [AuthMiddleware::class, AdminMiddleware::class],
-        'api' => [AuthMiddleware::class, RateLimitMiddleware::class],
+    // HTTP 路由核心中间件
+    'http_route' => [
+        \App\Middleware\RouteMiddleware::class => 0,
+    ],
+
+    // 中间件别名：把短名映射到真实类
+    'alias' => [
+        'auth' => [\App\Middleware\AuthMiddleware::class],
+        'cors' => [\App\Middleware\CorsMiddleware::class],
     ],
 ];
 ```
 
-### 中间件参数配置
+三个关键点：
+
+1. **分组键**：`CoreMiddleware::$type` 决定读取 `middleware.{type}`，HTTP 服务用 `http`，路由核心用 `http_route`；
+2. **值即优先级**：数组键是中间件（字符串或类名），值 integers 是优先级；写成列表形式时索引会被当作优先级（不太直观，建议显式写映射）；
+3. **alias 别名**：`middleware.alias.名称` 映射到一个类数组，配置或注解里用短名即可引用。
+
+优先级相同的中间件按注册顺序执行。
+
+## 执行机制
+
+`CoreMiddleware` 在构造时用配置中的全局中间件初始化队列，之后把路由/注解带来的中间件合并进来，按优先级排序，再交给 [Pipeline](/components/pipeline) 以洋葱模型执行。
+
+- 中间件可以是类名、别名或 `Closure`；
+- 类名会经容器解析（可构造注入），`类名:参数` 的参数会传给构造函数；
+- 排序后每个中间件被包装为 `function ($request, $next)` 交给 Pipeline，因此中间件内部必须显式调用 `$handler->handle($request)` 才会继续向下。
+
+## 路由中间件
+
+除了注解与全局配置，路由分组也支持附加中间件：
 
 ```php
-// config/middleware.php
+use Larmias\HttpServer\Routing\Router;
 
-return [
-    'parameters' => [
-        CorsMiddleware::class => [
-            'allow_origin' => 'https://example.com',
-            'allow_methods' => 'GET, POST, PUT, DELETE',
-            'allow_headers' => 'Content-Type, Authorization',
-        ],
-        RateLimitMiddleware::class => [
-            'requests' => 60,
-            'window' => 60,
-        ],
-        CompressionMiddleware::class => [
-            'minLength' => 2048,
-            'allowedTypes' => ['text/html', 'text/css', 'application/javascript', 'application/json'],
-        ],
-    ],
-];
+Router::middleware(['auth', 'cors'])->group(function () {
+    Router::get('/admin/users', 'Admin\UserController@index');
+});
 ```
+
+详见「路由」文档。

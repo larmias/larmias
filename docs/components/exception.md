@@ -1,380 +1,163 @@
 # 异常处理组件
 
-异常处理组件提供了灵活的异常处理机制，支持自定义异常处理器、异常渲染、异常报告等功能。
+`larmias/exception-handler` 提供异常处理器调度、渲染与上报能力。核心是 `ExceptionHandlerDispatcher`：把异常依次交给一组处理器，直到某个处理器停止传播。
 
 ## 安装与配置
-
-### 安装
 
 ```bash
 composer require larmias/exception-handler
 ```
 
-### 配置
-
-在配置文件中设置异常处理：
+发布配置为 `config/exceptions.php`（`ExceptionHandlerServiceProvider::boot()` 中注册发布）：
 
 ```php
-// config/exceptions.php
 return [
-    // 异常处理器
     'handler' => [
         'http' => [
-        // 自定义异常处理器
+            // 该分组下的异常处理器类名
             App\Exceptions\CustomExceptionHandler::class,
-            App\Exceptions\ValidationExceptionHandler::class,
         ],
     ],
-    // 忽略的变量（用于异常报告）
     'ignore_vars' => [
-        'password',
-        'token',
-        'secret',
+        // 渲染异常时不显示的变量名（如 password、token）
     ],
 ];
 ```
 
-## 基本使用
+`handler.http` 是 HTTP 场景默认使用的一组处理器；也可按分组名自定义（见下方注解）。
 
-### 异常处理器调度
+## 核心概念
 
-```php
-use Larmias\ExceptionHandler\ExceptionHandlerDispatcher;
+### 异常处理器
 
-$dispatcher = $container->get(ExceptionHandlerDispatcher::class);
-
-try {
-    // 可能抛出异常的代码
-    $result = someOperation();
-} catch (Throwable $e) {
-    // 调度异常处理器
-    $result = $dispatcher->dispatch($e, [
-        App\Exceptions\CustomExceptionHandler::class,
-        App\Exceptions\AnotherExceptionHandler::class,
-    ]);
-}
-```
-
-### 创建自定义异常处理器
+继承 `Larmias\ExceptionHandler\ExceptionHandler` 并覆写两个方法：
 
 ```php
 use Larmias\ExceptionHandler\ExceptionHandler;
-use Larmias\Contracts\ExceptionHandlerInterface;
 use Throwable;
 
 class CustomExceptionHandler extends ExceptionHandler
 {
-    /**
-     * 处理异常
-     */
-    public function handle(Throwable $e, mixed $result, mixed $args = null): mixed
-    {
-        // 记录异常日志
-        $this->logException($e);
-        
-        // 返回响应
-        return response()->json([
-            'error' => $e->getMessage(),
-            'code' => $e->getCode(),
-        ], 500);
-    }
-    
-    /**
-     * 检查是否可以处理此异常
-     */
+    // 判断本处理器是否处理该异常
     public function isValid(Throwable $e): bool
     {
-        // 只处理特定类型的异常
         return $e instanceof \RuntimeException;
     }
-    
-    /**
-     * 记录异常日志
-     */
-    protected function logException(Throwable $e): void
+
+    // 处理异常；$result 是上一个处理器的返回值，$args 为附加参数
+    public function handle(Throwable $e, mixed $result, mixed $args = null): mixed
     {
-        logger()->error($e->getMessage(), [
-            'file' => $e->getFile(),
-            'line' => $e->getLine(),
-            'trace' => $e->getTraceAsString(),
-        ]);
+        return ['error' => $e->getMessage()];
     }
 }
 ```
 
-### 自定义渲染器
+基类还提供传播控制：
+
+| 方法 | 说明 |
+|---|---|
+| `stopPropagation(): void` | 停止后续处理器调用 |
+| `isPropagationStopped(): bool` | 查询是否已停止传播 |
+
+处理器基类**没有** `logException()` 等日志方法——需要记日志请自行从容器获取日志组件。
+
+### 调度器
+
+```php
+use Larmias\ExceptionHandler\Contracts\ExceptionHandlerDispatcherInterface;
+
+/** @var ExceptionHandlerDispatcherInterface $dispatcher */
+$dispatcher = $container->get(ExceptionHandlerDispatcherInterface::class);
+
+$result = $dispatcher->dispatch($e, [
+    CustomExceptionHandler::class,
+    AnotherExceptionHandler::class,
+], $args);
+```
+
+`dispatch(Throwable $e, array $handlers, mixed $args = null): mixed` 依次实例化并调用每个处理器：只有 `isValid()` 返回 true 的处理器才执行 `handle()`；任一处理器调用 `stopPropagation()` 后立即停止。服务提供者用 `bindIf` 把 `ExceptionHandlerDispatcherInterface` 绑定到 `ExceptionHandlerDispatcher`。
+
+## 注解注册处理器
+
+`#[ExceptionHandler]` 标注在**类**上，可选 `name` 参数指定配置分组：
+
+```php
+use Larmias\ExceptionHandler\Annotation\ExceptionHandler;
+
+#[ExceptionHandler]              // 注册到 exceptions.handler
+class GlobalHandler extends \Larmias\ExceptionHandler\ExceptionHandler
+{
+}
+
+#[ExceptionHandler(name: 'http')] // 注册到 exceptions.handler.http
+class HttpHandler extends \Larmias\ExceptionHandler\ExceptionHandler
+{
+}
+```
+
+`ExceptionHandlerAnnotationHandler::collect()` 会把类名 `push` 到对应配置键（已存在则不重复添加）。注解本身**不关心类里的方法名**，也不需要按 `handleXxx` 命名——异常处理逻辑由 `isValid()` / `handle()` 决定。
+
+## 异常渲染
+
+`Render` 是抽象类，实现 `RenderInterface`（`render(Throwable): string`）。内置两个具体渲染器：
+
+- `Larmias\ExceptionHandler\Render\JsonRender`
+- `Larmias\ExceptionHandler\Render\HtmlRender`
+
+构造参数为 `ConfigInterface|array|null`，可传 `ignore_vars` 等配置。基类提供 `addDataTableCallback(string $name, callable $callback)` 添加额外数据表，以及 `getDataOfTable()`、`getData(Throwable $e)` 收集异常信息。
+
+自定义渲染器继承 `Render` 并实现 `render()`：
 
 ```php
 use Larmias\ExceptionHandler\Render\Render;
-use Larmias\ExceptionHandler\Contracts\RenderInterface;
 use Throwable;
 
-class CustomRender extends Render implements RenderInterface
+class CustomRender extends Render
 {
-    /**
-     * 渲染异常
-     */
     public function render(Throwable $e): string
     {
         $data = [
-            'success' => false,
-            'error' => [
-                'message' => $e->getMessage(),
-                'code' => $e->getCode(),
-                'file' => $e->getFile(),
-                'line' => $e->getLine(),
-            ],
+            'message' => $e->getMessage(),
+            'code' => $e->getCode(),
+            'file' => $e->getFile(),
+            'line' => $e->getLine(),
         ];
-        
         return json_encode($data, JSON_UNESCAPED_UNICODE);
     }
 }
 ```
 
-## 异常报告
+## 异常上报
 
-### 报告异常处理器
+`ReportExceptionHandler` 是一个把异常写入日志的处理器：
 
 ```php
 use Larmias\ExceptionHandler\ReportExceptionHandler;
 
-class MyReportExceptionHandler extends ReportExceptionHandler
+class MyReportHandler extends ReportExceptionHandler
 {
-    /**
-     * 报告异常
-     */
-    protected function report(Throwable $e): void
+    // report() 是 public，可在子类覆写以扩展上报渠道
+    public function report(Throwable $e): void
     {
-        // 发送邮件通知
-        $this->sendEmail($e);
-        
-        // 发送到错误追踪服务
-        $this->sendToSentry($e);
-    }
-    
-    /**
-     * 发送邮件
-     */
-    protected function sendEmail(Throwable $e): void
-    {
-        $subject = "异常报告: {$e->getMessage()}";
-        $body = $this->formatException($e);
-        
-        mail('admin@example.com', $subject, $body);
-    }
-    
-    /**
-     * 发送到 Sentry
-     */
-    protected function sendToSentry(Throwable $e): void
-    {
-        // 使用 Sentry SDK 发送异常
-        \Sentry\captureException($e);
-    }
-    
-    /**
-     * 格式化异常信息
-     */
-    protected function formatException(Throwable $e): string
-    {
-        return sprintf(
-            "异常信息: %s\n文件: %s\n行号: %d\n堆栈跟踪:\n%s",
-            $e->getMessage(),
-            $e->getFile(),
-            $e->getLine(),
-            $e->getTraceAsString()
-        );
+        // 自定义上报（邮件、Sentry 等）
+        parent::report($e);
     }
 }
 ```
 
-## 注解支持
+要点：
 
-### 使用注解定义异常处理器
+- 构造函数接收可选 `LoggerInterface`；`handle()` 调用 `report()` 后原样返回 `$result`（不改变响应）；
+- `report()` 内部先经 `isDontReport()` 判断——`$dontReport` 数组里列出的异常类（含子类）会被跳过；
+- 上报级别取 `$levels[异常类名]`，缺省 `error`，通过 `$logger->log()` 写出；整个过程被 `try/catch` 包裹，上报失败不影响业务。
 
-```php
-use Larmias\ExceptionHandler\Annotation\ExceptionHandler;
+## 常见处理器示例
 
-#[ExceptionHandler]
-class MyExceptionHandler
-{
-    /**
-     * 处理验证异常
-     */
-    public function handleValidationException(\Larmias\Validation\Exceptions\ValidationException $e): void
-    {
-        // 处理验证异常
-    }
-    
-    /**
-     * 处理数据库异常
-     */
-    public function handleDatabaseException(\PDOException $e): void
-    {
-        // 处理数据库异常
-    }
-}
-```
-
-## 异常传播控制
-
-### 停止异常传播
+### HTTP 异常
 
 ```php
 use Larmias\ExceptionHandler\ExceptionHandler;
-use Throwable;
-
-class FirstExceptionHandler extends ExceptionHandler
-{
-    public function handle(Throwable $e, mixed $result, mixed $args = null): mixed
-    {
-        // 处理异常
-        $response = $this->handleException($e);
-        
-        // 停止异常传播，不再调用后续处理器
-        $this->stopPropagation();
-        
-        return $response;
-    }
-    
-    protected function handleException(Throwable $e): mixed
-    {
-        // 异常处理逻辑
-        return response()->json(['error' => $e->getMessage()], 500);
-    }
-}
-```
-
-### 检查传播状态
-
-```php
-class SecondExceptionHandler extends ExceptionHandler
-{
-    public function handle(Throwable $e, mixed $result, mixed $args = null): mixed
-    {
-        // 检查是否停止传播
-        if ($this->isPropagationStopped()) {
-            return $result;
-        }
-        
-        // 处理异常
-        return $this->handleException($e);
-    }
-}
-```
-
-## 高级用法
-
-### 条件异常处理
-
-```php
-use Larmias\ExceptionHandler\ExceptionHandler;
-use Throwable;
-
-class ConditionalExceptionHandler extends ExceptionHandler
-{
-    public function isValid(Throwable $e): bool
-    {
-        // 只在特定条件下处理异常
-        return $this->shouldHandle($e);
-    }
-    
-    protected function shouldHandle(Throwable $e): bool
-    {
-        // 只处理生产环境的异常
-        if (app()->environment('production')) {
-            return true;
-        }
-        
-        // 只处理特定类型的异常
-        return $e instanceof \RuntimeException;
-    }
-}
-```
-
-### 异常链处理
-
-```php
-use Larmias\ExceptionHandler\ExceptionHandler;
-use Throwable;
-
-class ChainExceptionHandler extends ExceptionHandler
-{
-    public function handle(Throwable $e, mixed $result, mixed $args = null): mixed
-    {
-        // 处理当前异常
-        $this->processException($e);
-        
-        // 处理前一个异常
-        $previous = $e->getPrevious();
-        if ($previous) {
-            $this->processException($previous);
-        }
-        
-        return $result;
-    }
-    
-    protected function processException(Throwable $e): void
-    {
-        // 处理异常逻辑
-        logger()->error($e->getMessage());
-    }
-}
-```
-
-### 异常重试
-
-```php
-use Larmias\ExceptionHandler\ExceptionHandler;
-use Throwable;
-
-class RetryExceptionHandler extends ExceptionHandler
-{
-    protected int $maxRetries = 3;
-    
-    public function handle(Throwable $e, mixed $result, mixed $args = null): mixed
-    {
-        if ($this->shouldRetry($e)) {
-            $retries = $args['retries'] ?? 0;
-            
-            if ($retries < $this->maxRetries) {
-                // 重试操作
-                $args['retries'] = $retries + 1;
-                return $this->retryOperation($args);
-            }
-        }
-        
-        // 不重试，返回错误响应
-        return $this->handleError($e);
-    }
-    
-    protected function shouldRetry(Throwable $e): bool
-    {
-        // 只重试特定类型的异常
-        return $e instanceof \RuntimeException;
-    }
-    
-    protected function retryOperation(array $args): mixed
-    {
-        // 重试逻辑
-        return retryOperation($args);
-    }
-    
-    protected function handleError(Throwable $e): mixed
-    {
-        // 错误处理逻辑
-        return response()->json(['error' => $e->getMessage()], 500);
-    }
-}
-```
-
-## 特定场景处理
-
-### HTTP 异常处理
-
-```php
-use Larmias\ExceptionHandler\ExceptionHandler;
-use Larmias\Http\Exceptions\HttpException;
+use Larmias\HttpServer\Exceptions\HttpException;
 use Throwable;
 
 class HttpExceptionHandler extends ExceptionHandler
@@ -383,72 +166,57 @@ class HttpExceptionHandler extends ExceptionHandler
     {
         return $e instanceof HttpException;
     }
-    
+
     public function handle(Throwable $e, mixed $result, mixed $args = null): mixed
     {
-        $statusCode = $e->getStatusCode();
-        $message = $e->getMessage();
-        
-        return response()->json([
-            'error' => $message,
-            'status' => $statusCode,
-        ], $statusCode);
+        // HttpException 提供 getStatusCode()
+        return ['status' => $e->getStatusCode(), 'message' => $e->getMessage()];
     }
 }
 ```
 
-### 验证异常处理
+### 验证异常
 
 ```php
 use Larmias\ExceptionHandler\ExceptionHandler;
-use Larmias\Validation\Exceptions\ValidationException;
+use Larmias\Validation\Exceptions\RuleException;
 use Throwable;
 
 class ValidationExceptionHandler extends ExceptionHandler
 {
     public function isValid(Throwable $e): bool
     {
-        return $e instanceof ValidationException;
+        return $e instanceof RuleException;
     }
-    
+
     public function handle(Throwable $e, mixed $result, mixed $args = null): mixed
     {
-        $errors = $e->getErrors();
-        
-        return response()->json([
-            'error' => '验证失败',
-            'errors' => $errors,
-        ], 422);
+        // RuleException 提供 getRule()，没有 getErrors()
+        return ['message' => $e->getMessage(), 'rule' => $e->getRule()];
     }
 }
 ```
 
-### 数据库异常处理
+::: warning
+验证组件抛出的异常是 `Larmias\Validation\Exceptions\RuleException`（继承 `RuntimeException`），提供 `getRule()` 方法，不存在 `ValidationException::getErrors()`。
+:::
+
+## 传播控制示例
 
 ```php
-use Larmias\ExceptionHandler\ExceptionHandler;
-use PDOException;
-use Throwable;
-
-class DatabaseExceptionHandler extends ExceptionHandler
+class FirstHandler extends ExceptionHandler
 {
     public function isValid(Throwable $e): bool
     {
-        return $e instanceof PDOException;
+        return true;
     }
-    
+
     public function handle(Throwable $e, mixed $result, mixed $args = null): mixed
     {
-        // 记录数据库异常
-        logger()->error('Database error: ' . $e->getMessage(), [
-            'sql' => $args['sql'] ?? 'N/A',
-            'bindings' => $args['bindings'] ?? [],
-        ]);
-        
-        // 返回友好的错误消息
-        return response()->json([
-            'error' => '数据库操作失败',
-        ], 500);
+        $this->stopPropagation();   // 后续处理器不再执行
+        return 'handled by first';
     }
 }
 ```
+
+处理器之间天然构成责任链：每个处理器的 `$result` 入参是链路当前累积的结果，可基于它做二次处理或直接返回新值。

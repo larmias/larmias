@@ -6,6 +6,9 @@ namespace Larmias\AsyncQueue\Message;
 
 use Larmias\AsyncQueue\Contracts\QueueInfoInterface;
 
+/**
+ * @phpstan-consistent-constructor
+ */
 class QueueInfo implements QueueInfoInterface
 {
     /**
@@ -28,18 +31,36 @@ class QueueInfo implements QueueInfoInterface
      */
     public int $timeout = 0;
 
+    public int $processing = 0;
+
+    public function __construct()
+    {
+    }
+
     /**
+     * @param array $data
+     * @return QueueInfoInterface
+     */
+    public static function fromArray(array $data): QueueInfoInterface
+    {
+        $object = new static();
+        foreach ($data as $key => $value) {
+            if (property_exists($object, $key)) {
+                $object->{$key} = (int)$value;
+            }
+        }
+
+        return $object;
+    }
+
+    /**
+     * @deprecated use fromArray() instead.
      * @param array $data
      * @return QueueInfoInterface
      */
     public static function formArray(array $data): QueueInfoInterface
     {
-        $object = new static();
-        foreach ($data as $key => $value) {
-            $object->{$key} = $value;
-        }
-
-        return $object;
+        return static::fromArray($data);
     }
 
     /**

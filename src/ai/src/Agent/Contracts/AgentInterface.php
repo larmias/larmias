@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Larmias\Ai\Agent\Contracts;
 
 use Larmias\Ai\Agent\Tools\ToolResolver;
-use NeuronAI\Agent\AgentInterface;
+use NeuronAI\Agent\AgentInterface as NeuronAgentInterface;
 use NeuronAI\Agent\AgentState;
 use NeuronAI\Workflow\PendingExecution;
 
@@ -15,7 +15,7 @@ use NeuronAI\Workflow\PendingExecution;
  * neuron 的 Agent 与 RAG 是平行继承关系，本接口由两者共同实现，
  * 让装配器与门面能统一返回类型。
  */
-interface LarmiasAgentInterface extends AgentInterface
+interface AgentInterface extends NeuronAgentInterface
 {
     public function setProviderName(?string $name): static;
 

@@ -156,12 +156,17 @@ abstract class QueueDriver implements QueueDriverInterface
      */
     public function handle(): void
     {
-        $message = $this->pop($this->waitTime ?? $this->config['timeout'], $this->queue);
-        if (!$message) {
+        $message = $this->pop($this->waitTime ?? ($this->config['timeout'] ?? 1), $this->queue);
+        if (!$this->handleMessage($message)) {
             $this->timespan();
-            return;
         }
+    }
 
+    protected function handleMessage(?MessageInterface $message): bool
+    {
+        if ($message === null) {
+            return false;
+        }
         try {
             /** @var JobHandlerInterface $handler */
             $handler = $this->container->make($message->getHandler());
@@ -171,19 +176,27 @@ abstract class QueueDriver implements QueueDriverInterface
             $this->eventDispatcher?->dispatch(new AfterHandle($message));
         } catch (Throwable $e) {
             $this->logger?->error(format_exception($e));
+            // maxAttempts 为 0 表示不重试，消息直接进入 failed 队列
             if ($message->getAttempts() >= $message->getMaxAttempts()) {
-                $this->fail($message);
+                if (!$this->fail($message)) {
+                    $this->logger?->error('消息未能移入 failed 队列: ' . $message->getMessageId());
+                    return true;
+                }
                 $this->eventDispatcher?->dispatch(new FailedHandle($message, $e));
             } else {
-                $this->retry($message);
+                if (!$this->retry($message)) {
+                    $this->logger?->error('消息重试入队失败: ' . $message->getMessageId());
+                    return true;
+                }
                 $this->eventDispatcher?->dispatch(new RetryHandle($message, $e));
             }
         }
+        return true;
     }
 
     public function getConfig(?string $key = null, mixed $default = null): mixed
     {
-        return data_get($key, $default);
+        return data_get($this->config, $key, $default);
     }
 
     /**
@@ -192,8 +205,8 @@ abstract class QueueDriver implements QueueDriverInterface
      */
     protected function getQueueKey(?string $name = null): string
     {
-        $name = $name ?: $this->config['name'];
-        return $this->config['prefix'] . $name;
+        $name = $name ?: ($this->config['name'] ?? 'default');
+        return ($this->config['prefix'] ?? '') . $name;
     }
 
     /**
@@ -201,6 +214,9 @@ abstract class QueueDriver implements QueueDriverInterface
      */
     protected function timespan(): void
     {
-        sleep($this->config['timespan']);
+        $timespan = (int)($this->config['timespan'] ?? 1);
+        if ($timespan > 0) {
+            sleep($timespan);
+        }
     }
 }

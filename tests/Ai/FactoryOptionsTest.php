@@ -6,8 +6,8 @@ namespace LarmiasTest\Ai;
 
 use Larmias\Ai\Agent\Memory\StoreFactory;
 use Larmias\Ai\Agent\Persistence\PersistenceFactory;
+use Larmias\Ai\Http\HttpClient;
 use Larmias\Ai\Http\HttpClientFactory;
-use Larmias\Ai\Http\LarmiasHttpClient;
 use Larmias\Cache\CacheManager;
 use Larmias\Cache\Contracts\CacheManagerInterface;
 use Larmias\Cache\Driver\Memory;
@@ -21,6 +21,10 @@ use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use ReflectionProperty;
 
+/**
+ * @internal
+ * @coversNothing
+ */
 class FactoryOptionsTest extends TestCase
 {
     public function testNamedStoresAreIsolatedEvenForSameDriverClass(): void
@@ -52,7 +56,7 @@ class FactoryOptionsTest extends TestCase
             self::assertSame(17.0, (new ReflectionProperty($client, 'timeout'))->getValue($client));
             self::assertSame(2.0, (new ReflectionProperty($client, 'connectTimeout'))->getValue($client));
         }
-        $client = new LarmiasHttpClient($this->createStub(ChannelFactoryInterface::class), [], 17, 2);
+        $client = new HttpClient($this->createStub(ChannelFactoryInterface::class), [], 17, 2);
         $method = new ReflectionMethod($client, 'createClient');
         $request = HttpRequest::post('http://localhost', []);
         self::assertSame(17.0, $method->invoke($client, $request)->getOptions()['timeout']);

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Larmias\Throttle\Driver;
 
-use Psr\SimpleCache\InvalidArgumentException;
 use function floor;
 use function min;
 use function ceil;
@@ -17,7 +16,6 @@ class TokenBucket extends Driver
      * @param int $maxRequests
      * @param int $duration
      * @return bool
-     * @throws InvalidArgumentException
      */
     public function allow(string $key, float $microTime, int $maxRequests, int $duration): bool
     {

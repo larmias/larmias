@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Larmias\Throttle\Driver;
 
-use Psr\SimpleCache\InvalidArgumentException;
 use function array_values;
 use function array_filter;
 use function count;
@@ -22,7 +21,6 @@ class CounterSlider extends Driver
      * @param int $maxRequests
      * @param int $duration
      * @return bool
-     * @throws InvalidArgumentException
      */
     public function allow(string $key, float $microTime, int $maxRequests, int $duration): bool
     {
@@ -36,6 +34,8 @@ class CounterSlider extends Driver
             // 允许访问
             $history[] = $nowTime;
             $this->cache->set($key, $history, $duration);
+            $this->setWaitSeconds(0);
+            $this->setCurRequests(count($history));
             return true;
         }
 

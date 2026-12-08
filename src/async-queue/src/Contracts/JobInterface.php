@@ -13,9 +13,9 @@ interface JobInterface
 
     /**
      * @param int $delay
-     * @return MessageInterface
+     * @return MessageInterface|null
      */
-    public function reload(int $delay = 0): MessageInterface;
+    public function reload(int $delay = 0): ?MessageInterface;
 
     /**
      * @return bool

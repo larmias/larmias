@@ -6,6 +6,7 @@ namespace Larmias\AsyncQueue\Providers;
 
 use Larmias\AsyncQueue\Commands\FlushFailedMessageCommand;
 use Larmias\AsyncQueue\Commands\InfoCommand;
+use Larmias\AsyncQueue\Commands\QueueWork;
 use Larmias\AsyncQueue\Commands\ReloadFailedMessageCommand;
 use Larmias\AsyncQueue\Contracts\QueueInterface;
 use Larmias\Framework\ServiceProvider;
@@ -24,6 +25,7 @@ class QueueServiceProvider extends ServiceProvider
         ]);
 
         $this->serviceDiscover?->commands([
+            QueueWork::class,
             InfoCommand::class,
             FlushFailedMessageCommand::class,
             ReloadFailedMessageCommand::class,

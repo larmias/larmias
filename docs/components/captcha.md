@@ -1,291 +1,142 @@
 # 验证码组件
 
-验证码组件提供了图形验证码生成功能，支持自定义字符集、尺寸、字体等配置。
+验证码组件（`larmias/captcha`）基于 GD 扩展生成 PNG 图片验证码，支持自定义字符集、尺寸、字体，并提供图片内容的 Base64 输出与验证码哈希。
 
 ## 安装与配置
-
-### 安装
 
 ```bash
 composer require larmias/captcha
 ```
 
-### 配置
+该组件依赖 PHP 的 **GD 扩展**（`imagepng` / `imagecreatetruecolor` / `imagettftext` 等函数）。
 
-在配置文件中设置验证码：
+`CaptchaServiceProvider` 在 `boot()` 中注册配置发布：`publish/captcha.php` → `config/captcha.php`。默认配置：
 
 ```php
 // config/captcha.php
 return [
-    // 字符集
     'charset' => 'ABCDEFGHKMNPRSTUVWXYZ23456789',
-    
-    // 宽度
     'width' => 130,
-    
-    // 高度
     'height' => 50,
-    
-    // 验证码长度
     'length' => 4,
-    
-    // 字体大小
     'font_size' => 20,
-    
-    // 字体文件路径
     'font' => null,
 ];
 ```
 
-## 基本使用
+| 配置 | 默认值 | 说明 |
+| --- | --- | --- |
+| `charset` | `ABCDEFGHKMNPRSTUVWXYZ23456789` | 验证码候选字符集（已去掉易混淆的 I/O/0/1） |
+| `width` / `height` | `130` / `50` | 图片像素尺寸 |
+| `length` | `4` | 验证码字符数 |
+| `font_size` | `20` | 字号，仅在无 TTF 字体时的 `imagestring` 分支参与横向间距计算 |
+| `font` | `null` | TTF 字体路径；为 `null` 时使用组件自带的 `resources/fonts/captcha.ttf` |
 
-### 生成验证码
+## 生成验证码
 
-```php
-use Larmias\Captcha\Captcha;
-
-$captcha = new Captcha();
-
-// 生成验证码
-$result = $captcha->generate();
-
-// 获取验证码图片
-$image = $result->getImage();
-
-// 获取验证码文本
-$code = $result->getCode();
-```
-
-### 使用静态方法
+### 静态方法 `create()`
 
 ```php
 use Larmias\Captcha\Captcha;
 
-// 使用静态方法生成验证码
-$result = Captcha::create();
-
-// 获取验证码图片和文本
-$image = $result->getImage();
-$code = $result->getCode();
-```
-
-### 自定义验证码文本
-
-```php
-use Larmias\Captcha\Captcha;
-
-$captcha = new Captcha();
-
-// 使用指定的验证码文本
-$result = $captcha->generate('ABCD');
-
-// 获取验证码图片
-$image = $result->getImage();
-```
-
-## 配置选项
-
-### 字符集配置
-
-```php
-// 使用大写字母
-'charset' => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
-
-// 使用数字
-'charset' => '0123456789',
-
-// 使用字母和数字
-'charset' => 'ABCDEFGHKMNPRSTUVWXYZ23456789',
-
-// 使用自定义字符集
-'charset' => '!@#$%^&*()_+',
-```
-
-### 尺寸配置
-
-```php
-// 小尺寸
-'width' => 100,
-'height' => 40,
-
-// 大尺寸
-'width' => 200,
-'height' => 80,
-
-// 自定义尺寸
-'width' => 150,
-'height' => 60,
-```
-
-### 验证码长度
-
-```php
-// 4 位验证码
-'length' => 4,
-
-// 6 位验证码
-'length' => 6,
-
-// 8 位验证码
-'length' => 8,
-```
-
-### 字体配置
-
-```php
-// 使用默认字体
-'font' => null,
-
-// 使用自定义字体
-'font' => '/path/to/your/font.ttf',
-
-// 使用绝对路径
-'font' => '/var/www/html/fonts/captcha.ttf',
-
-// 使用相对路径
-'font' => 'resources/fonts/captcha.ttf',
-```
-
-## 高级用法
-
-### 动态配置
-
-```php
-use Larmias\Captcha\Captcha;
-
-// 使用数组配置
-$captcha = new Captcha([
-    'charset' => '0123456789',
+$result = Captcha::create();                 // 随机生成
+$result = Captcha::create('ABCD');           // 指定验证码文本
+$result = Captcha::create(null, [            // 临时覆盖配置
     'width' => 150,
-    'height' => 50,
     'length' => 6,
 ]);
-
-$result = $captcha->generate();
 ```
 
-### 使用配置对象
+`create(?string $code = null, ConfigInterface|array|null $config = null): Result` 内部创建实例并调用 `generate()`。
 
-```php
-use Larmias\Captcha\Captcha;
-use Larmias\Contracts\ConfigInterface;
-
-$config = $container->get(ConfigInterface::class);
-
-// 使用配置对象
-$captcha = new Captcha($config);
-
-$result = $captcha->generate();
-```
-
-### 自定义字体
+### 实例方法 `generate()`
 
 ```php
 use Larmias\Captcha\Captcha;
 
-// 使用自定义字体
-$captcha = new Captcha([
-    'font' => '/path/to/custom/font.ttf',
-]);
+$captcha = new Captcha();                    // 使用默认配置
+$captcha = new Captcha(['length' => 6]);     // 传入配置数组
+$captcha = new Captcha($config);             // 传入 ConfigInterface，读取 captcha 键
 
 $result = $captcha->generate();
+$result = $captcha->generate('ABCD');        // 指定文本
 ```
 
-## 输出验证码
+构造函数 `Captcha(ConfigInterface|array|null $config = null)`：数组配置会与默认值合并；`ConfigInterface` 会读取 `captcha` 配置段；`null` 用默认配置。
+
+## Result 对象
+
+`generate()` / `create()` 返回 `Larmias\Captcha\Result`，它实现了 `Stringable`：
+
+| 方法 | 说明 |
+| --- | --- |
+| `getContent(): string` | 图片二进制内容（PNG） |
+| `getCode(): string` | 验证码明文文本 |
+| `getCodeHash(): string` | 验证码哈希（构造时由 `md5(code + time + 随机数)` 截取 16 位），适合作为存储 key |
+| `getMimeType(): string` | `image/png` |
+| `toBase64(): string` | 纯 Base64 字符串 |
+| `toImageBase64(): string` | 带 `data:image/png;base64,` 前缀的完整 data URI |
+| `__toString(): string` | 等价于 `toBase64()` |
+
+::: warning 方法名
+`Result` **没有** `getImage()` 方法。取图片内容用 `getContent()`，取可直接用于 `<img src>` 的文本用 `toImageBase64()`。
+:::
 
 ### 输出到浏览器
 
 ```php
 use Larmias\Captcha\Captcha;
 
-$captcha = new Captcha();
-$result = $captcha->generate();
+$result = Captcha::create();
 
-// 设置响应头
-header('Content-Type: image/png');
+// 直接输出 PNG 二进制（在你的 HTTP 响应对象里设置 Content-Type: image/png）
+$content = $result->getContent();   // 二进制内容
+$mime = $result->getMimeType();     // image/png
 
-// 输出图片
-echo $result->getImage();
+// 或返回 data URI 给前端 <img>
+$imgSrc = $result->toImageBase64();
 ```
 
 ### 保存到文件
 
 ```php
-use Larmias\Captcha\Captcha;
-
-$captcha = new Captcha();
-$result = $captcha->generate();
-
-// 保存到文件
-file_put_contents('captcha.png', $result->getImage());
+$result = Captcha::create();
+file_put_contents('captcha.png', $result->getContent());
 ```
 
-### 返回 Base64
+## 验证码校验
+
+组件本身**只负责生成图片，不做存储与校验**。你需要自行保存验证码并在提交时比对。典型做法是把 `Result::getCodeHash()` 作为 key 存入缓存，前端回传该 key：
 
 ```php
 use Larmias\Captcha\Captcha;
+use Larmias\Contracts\ConfigInterface;
 
-$captcha = new Captcha();
-$result = $captcha->generate();
+// 生成：把验证码存缓存，key 用哈希，返回 key 与图片给前端
+$result = Captcha::create();
+$key = $result->getCodeHash();
+$cache->set('captcha:' . $key, $result->getCode(), 300);   // $cache 为 PSR SimpleCache
 
-// 转换为 Base64
-$base64 = base64_encode($result->getImage());
-$base64Image = 'data:image/png;base64,' . $base64;
-```
+return [
+    'captcha_key' => $key,
+    'image' => $result->toImageBase64(),
+];
 
-## 验证码验证
+// 校验：按前端回传的 key 取出比对，比对后删除防止复用
+$key = $requestBody['captcha_key'] ?? '';
+$input = $requestBody['captcha'] ?? '';
+$stored = $cache->get('captcha:' . $key);
 
-### Session 存储
-
-```php
-use Larmias\Captcha\Captcha;
-
-$captcha = new Captcha();
-$result = $captcha->generate();
-
-// 存储到 Session
-session()->set('captcha', $result->getCode());
-
-// 验证
-$userInput = request()->post('captcha');
-$storedCode = session()->get('captcha');
-
-if (strtoupper($userInput) === strtoupper($storedCode)) {
+if ($stored && strcasecmp($stored, $input) === 0) {
+    $cache->delete('captcha:' . $key);
     // 验证成功
 } else {
     // 验证失败
 }
 ```
 
-### Redis 存储
+校验时注意：验证码通常大小写不敏感（用 `strcasecmp` 或统一转大写比对），且成功/失败后都应使旧验证码失效，避免重复使用。
 
-```php
-use Larmias\Captcha\Captcha;
-
-$captcha = new Captcha();
-$result = $captcha->generate();
-
-// 生成唯一标识
-$token = uniqid();
-
-// 存储到 Redis
-redis()->setex('captcha:' . $token, 300, $result->getCode());
-
-// 返回令牌和图片
-return response()->json([
-    'token' => $token,
-    'image' => 'data:image/png;base64,' . base64_encode($result->getImage()),
-]);
-
-// 验证
-$token = request()->post('token');
-$userInput = request()->post('captcha');
-$storedCode = redis()->get('captcha:' . $token);
-
-if (strtoupper($userInput) === strtoupper($storedCode)) {
-    // 验证成功
-    redis()->del('captcha:' . $token);
-} else {
-    // 验证失败
-}
-```
+::: warning 源码缺陷：字符集未被完整使用
+当前 `Captcha::getCode()` 用 `mt_rand(0, $this->config['length'])` 取字符索引，而 `length` 是验证码长度（默认 4），不是字符集长度。这导致随机索引只落在 `0..length`，验证码实际只会从 `charset` 的**前 `length + 1` 个字符**中选取（默认配置下只有 `ABCDE`）。若依赖完整字符集或需要更好的随机性，需修改该方法为按 `mb_strlen(charset)` 取索引。
+:::

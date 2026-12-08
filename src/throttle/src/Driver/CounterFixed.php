@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Larmias\Throttle\Driver;
 
-use Psr\SimpleCache\InvalidArgumentException;
 
 /**
  * 计数器固定窗口算法
@@ -17,7 +16,6 @@ class CounterFixed extends Driver
      * @param int $maxRequests
      * @param int $duration
      * @return bool
-     * @throws InvalidArgumentException
      */
     public function allow(string $key, float $microTime, int $maxRequests, int $duration): bool
     {

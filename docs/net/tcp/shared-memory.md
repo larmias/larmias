@@ -1,319 +1,146 @@
 # 共享内存服务端
 
-共享内存服务端是一个基于 TCP 协议的高性能内存存储服务，提供队列、频道、字符串等数据结构的存储和操作功能。
+共享内存服务端是一个基于 TCP 的内存存储服务，提供字符串、队列、频道三种数据结构，通过自定义文本协议通信，运行于[运行容器](/core/engine)的 TCP Worker 之上。
 
-## 主要特性
+## 架构组成
 
-- 基于 TCP 协议的内存存储
-- 支持多种数据结构（队列、频道、字符串）
-- 连接管理和认证
-- 定时任务支持
-- 命令执行器
-- 锁机制
-- 日志记录
-- 上下文管理
+- **Server**：服务端主类，提供 `onWorkerStart` / `onConnect` / `onReceive` / `onClose` 四个 Worker 回调；
+- **CommandExecutor**：解析命令报文并分派到具体命令类；
+- **Auth**：认证管理，检查命令是否允许；
+- **StoreManager / Store**：内存存储，`str()` / `queue()` / `channel()` 分别返回 `Store\Str` / `Store\Queue` / `Store\Channel`；
+- **ConnectionManager / Context**：连接与上下文管理；
+- **Locker**：锁机制，序列化命令执行。
 
-## 基本概念
+`SharedMemoryServiceProvider` 注册四个默认绑定（`bindIf`）：`CommandExecutorInterface`、`AuthInterface`、`LoggerInterface`、`LockerInterface`。
 
-### 服务端架构
+## 启动服务器
 
-服务端由以下核心组件组成：
-
-1. **Server**：服务端主类，处理 TCP 连接
-2. **CommandExecutor**：命令执行器，解析和执行客户端命令
-3. **Auth**：认证管理器，处理客户端认证
-4. **Store**：存储管理器，管理队列、频道、字符串等数据结构
-5. **ConnectionManager**：连接管理器，管理客户端连接
-6. **Locker**：锁管理器，提供并发控制
-
-### 数据结构
-
-服务端支持以下数据结构：
-
-- **Queue（队列）**：先进先出的消息队列
-- **Channel（频道）**：发布/订阅模式的频道
-- **Str（字符串）**：键值对存储
-
-## 基本使用
-
-### 创建服务端
+权威写法见 `tests/SharedMemory/server.php`：
 
 ```php
-use Larmias\SharedMemory\Server;
-use Larmias\Contracts\ContainerInterface;
-
-$container = app();
-
-$server = new Server(
-    $container,
-    $commandExecutor,
-    $auth,
-    $timer,
-    $context,
-    $locker,
-);
-```
-
-### 注册 TCP 服务器
-
-```php
-use Larmias\Engine\WorkerConfig;
-use Larmias\Engine\Constants\WorkerType;
 use Larmias\Engine\Constants\Event;
+use Larmias\Engine\Constants\WorkerType;
+use Larmias\Engine\EngineConfig;
+use Larmias\Engine\Kernel;
+use Larmias\SharedMemory\Server as SharedMemoryServer;
 
-$workerConfig = WorkerConfig::build([
-    'name' => 'shared-memory',
-    'type' => WorkerType::TCP_SERVER,
-    'host' => '0.0.0.0',
-    'port' => 2000,
-    'settings' => [
-        'worker_num' => 1,
-        'enable_coroutine' => true,
-    ],
-    'callbacks' => [
-        Event::ON_WORKER_START => [Server::class, 'onWorkerStart'],
-        Event::ON_CONNECT => [Server::class, 'onConnect'],
-        Event::ON_RECEIVE => [Server::class, 'onReceive'],
-        Event::ON_CLOSE => [Server::class, 'onClose'],
-    ],
-]);
-
-$kernel->addWorker($workerConfig);
+$kernel = new Kernel($app->getContainer());
+$kernel->setConfig(EngineConfig::build([
+    'driver' => \Larmias\Engine\WorkerMan\Driver::class,   // 或 Swoole\Driver
+    'workers' => [[
+        'name' => 'tcp',
+        'type' => WorkerType::TCP_SERVER,
+        'host' => '0.0.0.0',
+        'port' => 2000,
+        'settings' => [
+            'worker_num' => 1,
+            'auth_password' => '123456',                    // 客户端需 auth
+            'console_output' => true,
+            \Larmias\Engine\Constants::OPTION_PROTOCOL => \Larmias\Codec\Protocol\FrameProtocol::class,
+        ],
+        'callbacks' => [
+            Event::ON_WORKER_START => [SharedMemoryServer::class, 'onWorkerStart'],
+            Event::ON_CONNECT     => [SharedMemoryServer::class, 'onConnect'],
+            Event::ON_RECEIVE     => [SharedMemoryServer::class, 'onReceive'],
+            Event::ON_CLOSE       => [SharedMemoryServer::class, 'onClose'],
+        ],
+    ]],
+]));
+$kernel->run();
 ```
 
-## 数据存储
+::: warning 必须配置帧协议
+服务端与客户端都必须使用 `FrameProtocol`（`OPTION_PROTOCOL` / 客户端 `protocol` 配置），否则 TCP 粘包会导致报文解析失败。
+:::
 
-### 队列操作
+`Server` 构造函数需要六个依赖：`ContainerInterface`、`CommandExecutorInterface`、`AuthInterface`、`TimerInterface`、`ContextInterface`、`LockerInterface`。框架通过容器自动注入，通常不必手动 `new`。
+
+## 请求处理流程
+
+`onReceive()` 的逻辑：
+
+1. `Context::setConnectId($connection->getId())` 绑定当前连接；
+2. `CommandExecutor::parse($data)` 解析 JSON 报文为 `Message\Command`；
+3. `Auth::check($command)` 校验认证；
+4. `Locker::tryLock()` 内执行 `CommandExecutor::execute()`；
+5. 把 `Message\Result` 序列化后写回连接。异常经 `handleException()` 转成失败结果返回；认证异常还会关闭连接。
+
+`onWorkerStart()` 用 `tick(tick_interval, 默认 1000ms)` 定时触发各命令对象的 `onTick()`（在锁内执行）。`onClose()` 移除连接、清理上下文数据并触发命令对象的 `onClose()`。
+
+## 命令协议
+
+报文是 JSON：`Command::build($name, $args)` 生成 `{"name":"...","args":[...]}`；`Result` 形如 `{"data":...,"success":true}`。
+
+内置命令名（`Message\Command` 常量）：
+
+| 命令 | 值 | 说明 |
+|---|---|---|
+| `COMMAND_PING` | `ping` | 心跳 |
+| `COMMAND_AUTH` | `auth` | 认证 |
+| `COMMAND_SELECT` | `select` | 选择数据库 |
+| `COMMAND_STR` | `str` | 字符串操作 |
+| `COMMAND_CHANNEL` | `channel` | 频道操作 |
+| `COMMAND_QUEUE` | `queue` | 队列操作 |
+
+通过 `CommandExecutor::addCommand($name, $handler)` 可扩展自定义命令。
+
+## 存储结构
+
+以下是服务端 `Store\*` 类的方法（供命令处理器使用，一般业务代码通过客户端操作）。
+
+### 字符串（Store\Str）
 
 ```php
-use Larmias\SharedMemory\Store\Queue;
+$str = \Larmias\SharedMemory\StoreManager::str();
 
-$queue = new Queue();
-
-// 入队
-$queue->enqueue('task_queue', 'task_data');
-
-// 出队
-$data = $queue->dequeue('task_queue');
-
-// 检查是否为空
-$isEmpty = $queue->isEmpty('task_queue');
-
-// 获取队列长度
-$count = $queue->count('task_queue');
-
-// 添加消费者
-$queue->addConsumer('task_queue', $connectionId);
-
-// 删除消费者
-$queue->delConsumer('task_queue', $connectionId);
-
-// 消费者调度
-$consumerId = $queue->dispatchConsumer('task_queue');
+$str->set('key', 'value');       // bool
+$str->get('key');                // mixed
+$str->del('key');                // bool
+$str->exists('key');             // bool
+$str->incr('counter', 1);        // string（注意返回字符串）
+$str->decr('counter', 1);        // string
+$str->clear();                   // bool
+$str->count();                   // int
 ```
 
-### 频道操作
+### 队列（Store\Queue）
 
 ```php
-use Larmias\SharedMemory\Store\Channel;
+$queue = \Larmias\SharedMemory\StoreManager::queue();
 
-$channel = new Channel();
+$queue->enqueue('tasks', 'data');        // bool 入队
+$queue->dequeue('tasks');                // ?string 出队
+$queue->isEmpty('tasks');                // bool
+$queue->count('tasks');                  // int
 
-// 订阅频道
-$channels = $channel->subscribe(['news', 'updates'], $connectionId);
+// 消费者（注意 id 是 int 连接 ID）
+$queue->addConsumer('tasks', $id);
+$queue->delConsumer('tasks', $id);       // id 可空，空则删全部
+$queue->hasConsumer('tasks', $id);
+$queue->dispatchConsumer('tasks');       // int|false 轮询出一个消费者 id
 
-// 取消订阅
-$channels = $channel->unsubscribe(['news'], $connectionId);
-
-// 发布消息
-$subscribers = $channel->publish(['news'], 'message');
-
-// 获取订阅的频道
-$channels = $channel->channels($connectionId);
-
-// 取消所有订阅
-$channel->unsubscribeAll($connectionId);
+// 观察者
+$queue->addWatch($id, 'tasks');
+$queue->hasWatch($id, 'tasks');
+$queue->unWatch($id);
 ```
 
-### 字符串操作
+### 频道（Store\Channel）
 
 ```php
-use Larmias\SharedMemory\Store\Str;
+$channel = \Larmias\SharedMemory\StoreManager::channel();
 
-$str = new Str();
-
-// 设置值
-$str->set('key', 'value');
-
-// 获取值
-$value = $str->get('key');
-
-// 删除键
-$str->del('key');
-
-// 检查键是否存在
-$exists = $str->exists('key');
-
-// 自增
-$value = $str->incr('counter', 1);
-
-// 自减
-$value = $str->decr('counter', 1);
-
-// 清空所有数据
-$str->clear();
-
-// 获取键数量
-$count = $str->count();
+$channel->subscribe(['news', 'updates'], $id);  // array：该 id 订阅的频道
+$channel->unsubscribe(['news'], $id);           // array：剩余频道
+$channel->publish(['news']);                    // array：[['id' => [...订阅者id], 'channel' => 'news'], ...]
+$channel->channels($id);                        // array：该 id 的频道列表
+$channel->unsubscribeAll($id);                  // bool
 ```
 
-## 锁机制
+::: warning `publish()` 只返回订阅者
+`Store\Channel::publish()` 只接收频道参数，返回各频道的订阅者 id 列表，**消息内容由调用方（命令处理器）另行下发给这些连接**。文档旧版写的 `publish(['news'], 'message')` 传第二个参数是错误的。
+:::
 
-### 尝试获取锁
+## 锁与日志
 
-```php
-$this->locker->tryLock(function () {
-    // 执行需要锁保护的操作
-});
-```
-
-## 日志记录
-
-### 记录日志
-
-```php
-$this->logger->trace('#' . $connection->getId() . " Connected", 'info');
-$this->logger->trace($message, 'error');
-```
-
-## 异常处理
-
-### 处理异常
-
-```php
-protected function handleException(ConnectionInterface $connection, Throwable $e): void
-{
-    $message = format_exception($e);
-    $sendMessage = Result::build($e->getMessage(), false);
-    $connection->send($sendMessage);
-    if ($e instanceof AuthenticateException) {
-        $connection->close();
-    }
-    $this->logger->trace($message, 'error');
-}
-```
-
-## 定时任务
-
-### 设置定时器
-
-```php
-$this->timer->tick($worker->getSettings('tick_interval', 1000), function () use ($worker) {
-    $this->locker->tryLock(fn() => $this->triggerCommand('onTick', [$worker]));
-});
-```
-
-### 触发命令
-
-```php
-protected function triggerCommand(string $method, array $args = []): void
-{
-    foreach ($this->executor->getCommands() as $command) {
-        if (method_exists($command, $method)) {
-            call_user_func_array([$command, $method], $args);
-        }
-    }
-}
-```
-
-## 实际应用
-
-### 任务队列服务
-
-```php
-namespace App\Services;
-
-use Larmias\SharedMemory\Server;
-
-class TaskQueueService
-{
-    public function __construct(
-        protected Server $server,
-    ) {
-    }
-
-    public function addTask(string $taskData): bool
-    {
-        $queue = $this->server->getStore()->getQueue();
-        return $queue->enqueue('tasks', $taskData);
-    }
-
-    public function getTask(): ?string
-    {
-        $queue = $this->server->getStore()->getQueue();
-        return $queue->dequeue('tasks');
-    }
-}
-```
-
-### 消息推送服务
-
-```php
-namespace App\Services;
-
-use Larmias\SharedMemory\Server;
-
-class MessagePushService
-{
-    public function __construct(
-        protected Server $server,
-    ) {
-    }
-
-    public function pushMessage(string $channel, string $message): void
-    {
-        $channelStore = $this->server->getStore()->getChannel();
-        $channelStore->publish([$channel], $message);
-    }
-
-    public function subscribe(string $channel, int $connectionId): array
-    {
-        $channelStore = $this->server->getStore()->getChannel();
-        return $channelStore->subscribe($channel, $connectionId);
-    }
-}
-```
-
-### 缓存服务
-
-```php
-namespace App\Services;
-
-use Larmias\SharedMemory\Server;
-
-class CacheService
-{
-    public function __construct(
-        protected Server $server,
-    ) {
-    }
-
-    public function set(string $key, string $value): bool
-    {
-        $str = $this->server->getStore()->getStr();
-        return $str->set($key, $value);
-    }
-
-    public function get(string $key, mixed $default = null): mixed
-    {
-        $str = $this->server->getStore()->getStr();
-        return $str->get($key) ?? $default;
-    }
-
-    public function delete(string $key): bool
-    {
-        $str = $this->server->getStore()->getStr();
-        return $str->del($key);
-    }
-}
-```
+`Locker::tryLock(Closure $fn)` 包裹命令执行，Serializes 并发访问。`Logger::trace(string $message, string $level)` 记录日志，服务端在连接/断开/收命令时都会打点。

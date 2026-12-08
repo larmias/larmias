@@ -5,7 +5,11 @@ declare(strict_types=1);
 namespace Larmias\AsyncQueue\Message;
 
 use Larmias\AsyncQueue\Contracts\MessageInterface;
+use Larmias\AsyncQueue\Exceptions\QueueException;
 use Serializable;
+use function bin2hex;
+use function is_array;
+use function random_bytes;
 use function serialize;
 use function unserialize;
 
@@ -35,7 +39,7 @@ class Message implements MessageInterface, Serializable
     ): MessageInterface
     {
         if (is_null($messageId)) {
-            $messageId = session_create_id();
+            $messageId = bin2hex(random_bytes(16));
         }
 
         return new Message($handler, $data, $messageId, $attempts, $maxAttempts, $queue);
@@ -167,16 +171,15 @@ class Message implements MessageInterface, Serializable
     /**
      * @param string $data
      * @return void
+     * @throws QueueException
      */
     public function unserialize(string $data): void
     {
         $object = unserialize($data);
-        $this->messageId = $object['messageId'];
-        $this->handler = $object['handler'];
-        $this->data = $object['data'];
-        $this->attempts = $object['attempts'];
-        $this->maxAttempts = $object['maxAttempts'];
-        $this->queue = $object['queue'];
+        if (!is_array($object)) {
+            throw new QueueException('消息反序列化失败，负载不是数组。');
+        }
+        $this->assign($object);
     }
 
     public function __serialize(): array
@@ -193,11 +196,20 @@ class Message implements MessageInterface, Serializable
 
     public function __unserialize(array $data): void
     {
-        $this->messageId = $data['messageId'];
-        $this->handler = $data['handler'];
-        $this->data = $data['data'];
-        $this->attempts = $data['attempts'];
-        $this->maxAttempts = $data['maxAttempts'];
-        $this->queue = $data['queue'];
+        $this->assign($data);
+    }
+
+    /**
+     * @param array $data
+     * @return void
+     */
+    protected function assign(array $data): void
+    {
+        $this->messageId = (string)($data['messageId'] ?? '');
+        $this->handler = (string)($data['handler'] ?? '');
+        $this->data = (array)($data['data'] ?? []);
+        $this->attempts = (int)($data['attempts'] ?? 0);
+        $this->maxAttempts = (int)($data['maxAttempts'] ?? 0);
+        $this->queue = isset($data['queue']) ? (string)$data['queue'] : null;
     }
 }

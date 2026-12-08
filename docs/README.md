@@ -4,13 +4,16 @@
 
 ## 环境要求
 
-- Node.js >= 16.14
-- npm >= 8
+- Node.js >= 18
+- npm >= 9
+
+具体版本以 `docs/package.json` 中的 VitePress 版本要求为准。
 
 ## 安装依赖
 
 ```bash
-npm install
+cd docs
+npm ci
 ```
 
 ## 运行开发服务器
@@ -43,13 +46,13 @@ npm run preview
 
 ```
 docs/
-├── docs/                 # 文档内容
-│   ├── .vitepress/      # VitePress 配置
-│   ├── guide/           # 指南文档
-│   ├── components/      # 组件文档
-│   ├── api/             # API 文档
-│   └── index.md         # 首页
-├── .gitignore           # Git 忽略文件
+├── .vitepress/          # VitePress 配置与主题
+│   └── config.js        # 站点与侧边栏配置
+├── guide/               # 快速入门（安装、快速开始）
+├── core/                # 核心架构（运行容器、依赖注入、服务提供者等）
+├── net/                 # 网络服务（HTTP、TCP、WebSocket、客户端）
+├── components/          # 组件文档（含 AI 能力、数据库、缓存等）
+├── index.md             # 首页
 ├── package.json         # npm 配置
 └── package-lock.json    # npm 依赖锁文件
 ```

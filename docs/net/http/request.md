@@ -1,186 +1,121 @@
 # HTTP 请求
 
-## 获取查询参数
+`Larmias\HttpServer\Message\Request` 实现 `Larmias\HttpServer\Contracts\RequestInterface`（继承 PSR-7 `ServerRequestInterface`），提供便捷的参数读取方法。以下假设 `$request` 是从容器解析出的请求对象。
+
+## 输入参数
+
+### 查询参数（GET）
 
 ```php
-<?php
-
-// 获取所有查询参数
-$queryParams = $request->query();
-
-// 获取单个查询参数
-$name = $request->query('name');
-$age = $request->query('age', 18); // 带默认值
+$queryParams = $request->query();          // 全部查询参数
+$name = $request->query('name');           // 单个（支持点号路径）
+$age = $request->query('age', 18);         // 带默认值
 ```
 
-## 获取 POST 数据
+### POST 数据
 
 ```php
-<?php
-
-// 获取所有POST数据
-$postData = $request->post();
-
-// 获取单个POST参数
+$postData = $request->post();              // 全部解析后的请求体
 $username = $request->post('username');
-$password = $request->post('password', ''); // 带默认值
+$password = $request->post('password', '');
 ```
 
-## 获取路由参数
+### 路由参数
 
 ```php
-<?php
-
-// 获取所有路由参数
-$routeParams = $request->route();
-
-// 获取单个路由参数
-$id = $request->route('id');
-$name = $request->route('name', 'guest'); // 带默认值
+$routeParams = $request->route();          // 全部路由参数
+$id = $request->route('id');               // 对应 {id} 占位符
+$name = $request->route('name', 'guest');
 ```
 
-## 获取输入数据
+无路由匹配时 `route()` 返回默认值。
+
+### 统一输入
 
 ```php
-<?php
-
-// 获取所有输入数据（包含GET、POST、路由参数）
-$all = $request->all();
-
-// 获取指定键的值
-$email = $request->input('email');
-
-// 获取多个指定键的值
-$data = $request->inputs(['username', 'email', 'password']);
+$all = $request->all();                    // 全部输入数据
+$email = $request->input('email');         // 单个（支持点号路径）
+$data = $request->inputs(['username', 'email']); // 取多个键
 ```
 
-## 获取上传文件
+`all()` 与 `input()` 读取的数据按以下顺序 `array_merge`：**路由参数 → 查询参数 → 请求体**，后面的覆盖前面的；结果会缓存在上下文中，同一请求内重复读取不会重复计算。`inputs()` 可为每个键指定默认值：`inputs(['a'], ['a' => 'default'])`。
+
+## 上传文件
 
 ```php
-<?php
-
-// 获取所有上传文件
-$files = $request->file();
-
-// 获取单个上传文件
-$avatar = $request->file('avatar');
-
-// 检查文件是否存在
+$avatar = $request->file('avatar');        // 单个文件（UploadedFile 或数组）
 if ($request->hasFile('avatar')) {
     $file = $request->file('avatar');
-    // 处理文件
 }
 ```
 
-## 获取请求头
+::: warning
+`file(string $key, $default = null)` 的键名是**必填**的，没有「取全部文件」的无参调用。要取全部上传文件请用 PSR-7 方法 `$request->getUploadedFiles()`。
+:::
+
+## 请求头与 Cookie
 
 ```php
-<?php
-
-// 获取所有请求头
-$headers = $request->header();
-
-// 获取单个请求头
 $contentType = $request->header('Content-Type');
-$userAgent = $request->header('User-Agent', 'Unknown'); // 带默认值
-```
+$userAgent = $request->header('User-Agent', 'Unknown');
 
-## 获取 Cookie
-
-```php
-<?php
-
-// 获取所有Cookie
-$cookies = $request->cookie();
-
-// 获取单个Cookie
 $sessionId = $request->cookie('session_id');
-$theme = $request->cookie('theme', 'light'); // 带默认值
-
-// 检查Cookie是否存在
+$theme = $request->cookie('theme', 'light');
 if ($request->hasCookie('user_id')) {
     $userId = $request->cookie('user_id');
 }
 ```
 
-## 获取服务器参数
+`header()` / `cookie()` 的键名都是必填的。取全部请求头用 `getHeaders()`，取全部 Cookie 用 `getCookieParams()`。
+
+## 服务器参数与请求方法
 
 ```php
-<?php
-
-// 获取服务器参数
-$serverInfo = $request->server();
-
-// 获取单个服务器参数
 $host = $request->server('HTTP_HOST');
 $method = $request->server('REQUEST_METHOD');
+
+if ($request->isMethod('GET')) { /* ... */ }
+if ($request->isMethod('POST')) { /* ... */ }
 ```
 
-## 请求方法判断
+`server(string $key, $default = null)` 的键名必填；全部服务器参数用 `getServerParams()`。`isMethod()` 内部会转大写后比较。
+
+## 路径与 URL
 
 ```php
-<?php
-
-// 判断请求方法
-if ($request->isMethod('GET')) {
-    // 处理GET请求
-}
-
-if ($request->isMethod('POST')) {
-    // 处理POST请求
-}
-
-if ($request->isMethod('PUT')) {
-    // 处理PUT请求
-}
+$path = $request->path();          // 当前路径，如 /users/profile
+$pathInfo = $request->getPathInfo();
+$url = $request->url();            // 不含查询串
+$fullUrl = $request->fullUrl();    // 含查询串
+$qs = $request->getQueryString();
 ```
 
-## 获取路径信息
+## 判定输入存在
 
 ```php
-<?php
-
-// 获取当前路径
-$path = $request->path(); // 如：/users/profile
-
-// 获取路径信息
-$pathInfo = $request->getPathInfo(); // 如：/users/profile
+if ($request->has('email')) { /* ... */ }
+if ($request->has(['username', 'password'])) { /* 全部存在 */ }
 ```
 
-## 获取 URL 信息
+`has()` 基于统一输入数据（route + query + body），支持点号路径。
+
+## 动态属性
 
 ```php
-<?php
-
-// 获取URL（不含查询字符串）
-$url = $request->url(); // 如：http://example.com/users/profile
-
-// 获取完整URL（含查询字符串）
-$fullUrl = $request->fullUrl(); // 如：http://example.com/users/profile?tab=settings
+$value = $request->foo;   // 读取上下文中设置的属性
+$request->bar = 'baz';    // 写入属性
 ```
 
-## 检查输入是否存在
+::: warning 与输入参数无关
+`__get()` / `__set()` 读写的是请求对象上下文里的「属性」（键为 `...properties.{name}`），用于中间件之间传递数据，**不是** `$request->input()` 的语法糖。要取输入参数请用 `input()` / `query()` / `post()`。
+:::
 
-```php
-<?php
+## PSR-7 接口
 
-// 检查单个输入是否存在
-if ($request->has('email')) {
-    $email = $request->input('email');
-}
+`Request` 完整实现了 PSR-7 `ServerRequestInterface`，因此以下标准方法均可用：
 
-// 检查多个输入是否都存在
-if ($request->has(['username', 'password'])) {
-    // 处理登录
-}
-```
+- 消息：`getProtocolVersion()` / `getHeaders()` / `getHeader()` / `getHeaderLine()` / `getBody()` 及对应的 `with*` 方法；
+- 请求：`getMethod()` / `getUri()` / `getRequestTarget()` 及对应 `with*` 方法；
+- 服务器请求：`getServerParams()` / `getCookieParams()` / `getQueryParams()` / `getUploadedFiles()` / `getParsedBody()` / `getAttributes()` / `getAttribute()` 及对应 `with*` 方法。
 
-## 动态属性访问
-
-```php
-<?php
-
-// 通过属性访问请求参数
-$name = $request->name; // 等同于 $request->input('name')
-$age = $request->age; // 等同于 $request->input('age')
-```
+未在该类显式定义的方法会通过 `__call()` 转发给上下文中的底层 PSR-7 请求对象。

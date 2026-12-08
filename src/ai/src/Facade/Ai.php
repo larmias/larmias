@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Larmias\Ai\Facade;
 
 use Generator;
+use Larmias\Ai\Agent\Contracts\AgentInterface;
 use Larmias\Ai\Agent\Contracts\AgentManagerInterface;
-use Larmias\Ai\Agent\Contracts\LarmiasAgentInterface;
 use Larmias\Ai\Contracts\AiManagerInterface;
 use Larmias\Ai\Exceptions\AiException;
 use Larmias\Ai\Workflow\Contracts\WorkflowManagerInterface;
@@ -34,7 +34,7 @@ class Ai extends AbstractFacade
     /**
      * 装配一个 Agent，$agent 可以是配置别名或 Agent 类名.
      */
-    public static function agent(string $agent, ?string $threadId = null): LarmiasAgentInterface
+    public static function agent(string $agent, ?string $threadId = null): AgentInterface
     {
         return static::agentManager()->make($agent, $threadId);
     }

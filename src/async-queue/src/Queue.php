@@ -6,14 +6,21 @@ namespace Larmias\AsyncQueue;
 
 use Larmias\AsyncQueue\Contracts\QueueDriverInterface;
 use Larmias\AsyncQueue\Contracts\QueueInterface;
+use Larmias\AsyncQueue\Exceptions\QueueException;
 use Larmias\AsyncQueue\Message\Message;
 use Larmias\Contracts\ConfigInterface;
 use Larmias\Contracts\ContainerInterface;
 use Larmias\AsyncQueue\Contracts\MessageInterface;
+use function is_array;
 use function is_null;
+use function sprintf;
+use function Larmias\Support\throw_unless;
 
 class Queue implements QueueInterface
 {
+    /** @var array<string, QueueDriverInterface> */
+    protected array $drivers = [];
+
     /**
      * @param ContainerInterface $container
      * @param ConfigInterface $config
@@ -26,11 +33,13 @@ class Queue implements QueueInterface
      * @param string $handler
      * @param array $data
      * @param int $delay
+     * @param string|null $queue
+     * @param int $maxAttempts 最大尝试次数，0 表示不重试，处理失败直接进入 failed 队列
      * @return MessageInterface
      */
-    public function push(string $handler, array $data = [], int $delay = 0): MessageInterface
+    public function push(string $handler, array $data = [], int $delay = 0, ?string $queue = null, int $maxAttempts = 0): MessageInterface
     {
-        $message = new Message($handler, $data);
+        $message = new Message($handler, $data, queue: $queue, maxAttempts: $maxAttempts);
         return $this->driver()->push($message, $delay);
     }
 
@@ -41,10 +50,14 @@ class Queue implements QueueInterface
     public function driver(?string $name = null): QueueDriverInterface
     {
         $name = $name ?: $this->getConfig('default');
+        if (isset($this->drivers[$name])) {
+            return $this->drivers[$name];
+        }
         $config = $this->getConfig('queues.' . $name);
-        /** @var QueueDriverInterface $store */
-        $store = $this->container->make($config['driver'], ['config' => $config]);
-        return $store;
+        throw_unless(is_array($config) && !empty($config['driver']), QueueException::class, sprintf('Queue [%s] is not configured.', (string)$name));
+        $store = $this->container->make($config['driver'], ['config' => $config], true);
+        throw_unless($store instanceof QueueDriverInterface, QueueException::class, sprintf('Queue driver [%s] must implement %s.', (string)$config['driver'], QueueDriverInterface::class));
+        return $this->drivers[$name] = $store;
     }
 
     /**

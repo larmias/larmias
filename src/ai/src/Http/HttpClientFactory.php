@@ -73,7 +73,7 @@ class HttpClientFactory
             throw new AiException('The larmias http client requires an event loop and channel support.');
         }
 
-        return new LarmiasHttpClient(
+        return new HttpClient(
             $this->container->get(ChannelFactoryInterface::class),
             (array) $this->getConfig('http.headers', []),
             (float) $this->getConfig('http.timeout', 120),

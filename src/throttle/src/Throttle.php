@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larmias\Throttle;
 
+use InvalidArgumentException;
 use Larmias\Contracts\ConfigInterface;
 use Larmias\Contracts\ContainerInterface;
 use Larmias\Contracts\ContextInterface;
@@ -50,8 +51,16 @@ class Throttle implements ThrottleInterface
      */
     public function allow(string $key, array $rateLimit = []): bool
     {
-        if (!$key || !$rateLimit) {
+        if ($key === '' || $rateLimit === []) {
+            $this->context->destroy(__CLASS__ . '.allow');
             return true;
+        }
+        foreach ([0 => 'maxRequests', 1 => 'duration'] as $index => $field) {
+            $value = $rateLimit[$index] ?? null;
+            if (!is_int($value) || $value <= 0) {
+                $this->context->destroy(__CLASS__ . '.allow');
+                throw new InvalidArgumentException(sprintf('Throttle rule [%s]: %s must be a positive integer.', $key, $field));
+            }
         }
         $key = $this->getKey($key);
         $microTime = microtime(true);

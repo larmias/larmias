@@ -35,7 +35,7 @@ class RedisProxy implements ConnectionInterface
     /**
      * @var EventDispatcherInterface|null
      */
-    protected ?EventDispatcherInterface $eventDispatcher;
+    protected ?EventDispatcherInterface $eventDispatcher = null;
 
     /**
      * @param ContainerInterface $container

@@ -1,228 +1,165 @@
 # 日志
 
-Larmias 提供了强大的日志系统，支持多种日志处理器和格式化器，提供了灵活的日志记录和管理功能。
+`larmias/log` 提供 PSR-3 兼容的日志系统：多通道、多处理器、可配置格式化器，写入时触发事件。
 
 ## 安装与配置
-
-### 安装
 
 ```bash
 composer require larmias/log
 ```
 
-### 配置日志
+发布配置为 `config/logger.php`（`LogServiceProvider::boot()` 注册发布），模板如下：
 
 ```php
-// config/logger.php
+use function Larmias\Support\env;
 
 return [
-    // 默认日志通道
-    'default' => 'file',
-
-    // 默认日志级别
-    'level' => ['info', 'warning', 'error'],
-    
-    // 日志通道配置
+    'default' => env('LOG_CHANNEL', 'stdout'),   // 默认通道名
+    'level_channels' => [],                      // 级别 → 通道名映射
+    'level' => [],                               // 全局允许的级别
     'channels' => [
-        'file' => [
-            'handler' => ['file'],
-            'formatter' => 'line',
-            'level' => ['debug', 'info', 'warning', 'error'],
-        ],
-
         'stdout' => [
-            'handler' => ['stdout'],
-            'formatter' => 'line',
-            'level' => ['info', 'warning', 'error'],
+            'handler' => 'stdout',               // handlers 中的键，可为数组
+            'formatter' => 'default',            // formatters 中的键
         ],
-
-        'sql' => [
-            'handler' => ['sql_file'],
-            'formatter' => 'line',
-            'level' => ['sql'],
-        ],
-    ],
-
-    // 日志级别通道映射
-    'level_channels' => [
-        'emergency' => 'file',
-        'alert' => 'file',
-        'critical' => 'file',
-        'error' => 'file',
-        'warning' => 'file',
-        'notice' => 'file',
-        'info' => 'file',
-        'debug' => 'file',
-        'sql' => 'sql',
-    ],
-
-    // 日志处理器配置
-    'handlers' => [
         'file' => [
-            'handler' => \Larmias\Log\Handler\FileHandler::class,
-            'path' => runtime_path('logs'),
-            'file_size' => 10485760, // 10MB
-            'single' => false,
-            'max_files' => 30,
-            'apart_level' => [],
+            'handler' => 'file',
+            'formatter' => 'default',
         ],
-
-        'sql_file' => [
-            'handler' => \Larmias\Log\Handler\FileHandler::class,
-            'path' => runtime_path('logs/sql'),
-            'file_size' => 10485760, // 10MB
-            'single' => 'sql',
-            'max_files' => 30,
-            'apart_level' => [],
-        ],
-
+    ],
+    'handlers' => [
         'stdout' => [
             'handler' => \Larmias\Log\Handler\StdoutHandler::class,
         ],
+        'file' => [
+            'handler' => \Larmias\Log\Handler\FileHandler::class,
+        ],
     ],
-
-    // 日志格式化器配置
     'formatters' => [
-        'line' => [
+        'default' => [
             'handler' => \Larmias\Log\Formatter\LineFormatter::class,
-            'format' => '[{datetime}] {channel}.{level}: {message} {context}',
-            'datetime_format' => 'Y-m-d H:i:s',
         ],
     ],
 ];
 ```
 
-## 日志级别
+配置结构要点：
 
-### PSR-3 标准日志级别
+- `channels.{name}.handler` 存的是 **`handlers` 里的键名**（如 `stdout`），不是类名；可传数组指定多个处理器；
+- `channels.{name}.formatter` 同理指向 `formatters` 里的键；
+- `handlers.{key}.handler` / `formatters.{key}.handler` 才是具体的类名，构造时按 `['config' => 该项配置]` 注入；
+- `LoggerManager::getConfig()` 读取的前缀是 `logger.`，即所有配置都在 `config('logger.*')` 下；
+- `level_channels` 把级别映射到通道：`record()` 时按 `level_channels.{level}` 选通道，未配置则通道名为 `null`（回落到 `default`）。
+
+`FileHandler` 支持 `path`、`file_size`、`single`、`max_files`、`apart_level` 等配置。
+
+## 记录日志
+
+### 通过 Facade
 
 ```php
 use Larmias\Log\Facade\Logger;
 
-// 紧急情况：系统不可用
-Logger::emergency('系统紧急错误', ['error_code' => 500]);
+Logger::emergency('系统不可用');
+Logger::alert('需立即处理');
+Logger::critical('组件不可用');
+Logger::error('运行错误', ['user_id' => 123]);
+Logger::warning('警告', ['method' => 'oldApi']);
+Logger::notice('重要事件');
+Logger::info('注册成功', ['email' => 'a@b.com']);
+Logger::debug('调试信息');
+Logger::sql('SELECT * FROM users', ['bindings' => [1]]);
 
-// 警报情况：必须立即采取行动
-Logger::alert('数据库连接失败', ['host' => 'db.example.com']);
-
-// 严重情况：应用组件不可用
-Logger::critical('内存不足', ['available' => '128MB', 'required' => '256MB']);
-
-// 错误情况：运行时错误，不需要立即行动
-Logger::error('用户登录失败', ['user_id' => 123, 'ip' => '192.168.1.1']);
-
-// 警告情况：异常情况，但不一定是错误
-Logger::warning('使用了已废弃的API', ['method' => 'oldMethod', 'replacement' => 'newMethod']);
-
-// 通知情况：正常但重要的事件
-Logger::notice('用户登录', ['user_id' => 123, 'ip' => '192.168.1.1']);
-
-// 信息情况：有趣的事件
-Logger::info('用户注册', ['user_id' => 123, 'email' => 'user@example.com']);
-
-// 调试情况：详细的调试信息
-Logger::debug('SQL查询', ['sql' => 'SELECT * FROM users WHERE id = 1', 'time' => '0.05s']);
-
-// SQL查询日志
-Logger::sql('SELECT * FROM users WHERE id = 1', ['bindings' => [1]]);
+Logger::log('custom', '自定义级别', ['data' => 'value']);
 ```
 
-### 自定义日志级别
+`Facade\Logger` 继承 `AbstractFacade`，`getFacadeAccessor()` 返回 `LoggerInterface`（容器绑定见下），所有级别方法经 `__callStatic` 转发。未定义的级别方法（如 `Logger::custom(...)`）会走 `LoggerManager::__call()` → `log()`。
+
+### 通过容器
 
 ```php
-// 使用自定义日志级别
-Logger::log('custom', '自定义日志级别', ['data' => 'value']);
+use Larmias\Contracts\LoggerInterface;
+use Psr\Log\LoggerInterface as PsrLoggerInterface;
 
-// 通过魔术方法调用
-Logger::custom('自定义日志级别', ['data' => 'value']);
+/** @var LoggerInterface $logger */
+$logger = $container->get(LoggerInterface::class);
+$logger->info('hello');
 ```
 
-## 日志通道
+服务提供者把 `LoggerInterface` 绑定到 `LoggerFactory::make()` 的结果，并把 PSR-3 的 `Psr\Log\LoggerInterface` 也指向它。`LoggerManager` 实现了 `LoggerInterface`，是实际入口。
 
-### 使用不同通道
+### 通道
 
 ```php
-use Larmias\Log\LoggerManager;
+use Larmias\Contracts\LoggerInterface;
 
-$loggerManager = new LoggerManager($container, $config, $eventDispatcher);
+/** @var \Larmias\Log\LoggerManager $logger */
+$logger = $container->get(LoggerInterface::class);
 
-// 使用默认通道
-$loggerManager->info('默认通道日志');
+$logger->info('默认通道');
+$logger->channel('file')->info('写文件');
+$logger->channel('stdout')->info('写标准输出');
 
-// 使用文件通道
-$fileLogger = $loggerManager->channel('file');
-$fileLogger->info('文件通道日志');
-
-// 使用标准输出通道
-$stdoutLogger = $loggerManager->channel('stdout');
-$stdoutLogger->info('标准输出通道日志');
-
-// 使用SQL通道
-$sqlLogger = $loggerManager->channel('sql');
-$sqlLogger->sql('SELECT * FROM users');
+$logger->save();          // 保存所有已创建的通道
+$logger->save('file');    // 只保存指定通道
 ```
 
-## 日志处理器
+`channel(?string $name = null): Channel` 按配置懒加载通道并缓存。
 
-### 自定义处理器
+### 写入流程
+
+- `record(message, level, context)` 把日志追加到通道内存缓冲（返回 bool）；`write()` 与之类似但立即落盘；
+- `save()` 触发处理器持久化；
+- 通道配置了 `level` 时，不在允许列表中的级别会被忽略。
+
+## 日志级别
+
+`Larmias\Log\LoggerLevel` 定义 PSR-3 之外的一个常量：`SQL = 'sql'`。`Logger::sql()` / `LoggerManager::sql()` 是便捷方法。
+
+## 自定义处理器
+
+实现 `Larmias\Log\Contracts\LoggerHandlerInterface`：
 
 ```php
 use Larmias\Log\Contracts\LoggerHandlerInterface;
 
-class CustomHandler implements LoggerHandlerInterface
+class RemoteHandler implements LoggerHandlerInterface
 {
     public function __construct(array $config = [])
     {
-        // 初始化处理器
+        // $config 来自 handlers.{key} 配置
     }
 
     public function save(array $logs): bool
     {
-        // 处理日志
+        // $logs 是按级别分组的日志条目
         foreach ($logs as $level => $entries) {
             foreach ($entries as $entry) {
-                // 自定义处理逻辑
-                $this->sendToRemoteService($entry['message'], $level, $entry['context']);
+                // $entry['message'] / $entry['context'] ...
             }
         }
-
         return true;
     }
-
-    protected function sendToRemoteService(string $message, string $level, array $context): void
-    {
-        // 发送到远程服务
-        $data = [
-            'message' => $message,
-            'level' => $level,
-            'context' => $context,
-            'timestamp' => time(),
-        ];
-
-        // 使用HTTP API发送日志
-        file_get_contents('https://log-service.example.com/api/logs', false, stream_context_create([
-            'http' => [
-                'method' => 'POST',
-                'header' => 'Content-Type: application/json',
-                'content' => json_encode($data),
-            ],
-        ]));
-    }
 }
+```
 
-// 在配置中使用自定义处理器
+然后注册到配置：
+
+```php
 'handlers' => [
-    'custom' => [
-        'handler' => CustomHandler::class,
+    'remote' => [
+        'handler' => RemoteHandler::class,
         'api_url' => 'https://log-service.example.com/api/logs',
-        'api_key' => 'your-api-key',
     ],
+],
+'channels' => [
+    'remote' => ['handler' => 'remote', 'formatter' => 'default'],
 ],
 ```
 
-## 日志格式化器
+## 自定义格式化器
 
-### 自定义格式化器
+实现 `Larmias\Log\Contracts\FormatterInterface`：
 
 ```php
 use Larmias\Log\Contracts\FormatterInterface;
@@ -231,45 +168,41 @@ class JsonFormatter implements FormatterInterface
 {
     public function __construct(array $config = [])
     {
-        // 初始化格式化器
     }
 
-    public function format(string|Stringable $message, string $channel, string $level, array $context): string
-    {
-        $data = [
-            'timestamp' => date('c'),
+    public function format(
+        string|\Stringable $message,
+        string $channel,
+        string $level,
+        array $context = []
+    ): string {
+        return json_encode([
+            'message' => (string)$message,
             'channel' => $channel,
             'level' => $level,
-            'message' => $message,
             'context' => $context,
-        ];
-
-        return json_encode($data, JSON_UNESCAPED_UNICODE) . PHP_EOL;
+            'datetime' => date('c'),
+        ], JSON_UNESCAPED_UNICODE) . PHP_EOL;
     }
 }
-
-// 在配置中使用自定义格式化器
-'formatters' => [
-    'json' => [
-        'handler' => JsonFormatter::class,
-        'pretty_print' => true,
-    ],
-],
 ```
+
+内置的 `LineFormatter` 支持 `format` 与 `date_format` 配置（默认 `Y-m-d H:i:s`），默认模板为 `[{datetime}][{channel}.{level}] {message} {context}`。
 
 ## 日志事件
 
-### 监听日志事件
+通道写入日志时会派发 `Larmias\Log\Events\LogWrite`，其公开属性为：
+
+- `name`：通道名；
+- `logs`：按级别分组的日志数组。
 
 ```php
 use Larmias\Log\Events\LogWrite;
 
-// 监听日志写入事件
-$eventDispatcher->addListener(LogWrite::class, function (LogWrite $event) {
-    echo "日志写入: {$event->channel}, 日志数量: " . count($event->logs);
-
-    foreach ($event->logs as $level => $entries) {
-        echo "级别: {$level}, 条数: " . count($entries);
-    }
+// 事件由 EventDispatcherInterface::dispatch() 派发，监听器通过 ListenerProvider 注册
+$listenerProvider->listen(LogWrite::class, function (LogWrite $event) {
+    // $event->name、$event->logs
 });
 ```
+
+`Channel::save()` 在有日志时调用 `$eventDispatcher->dispatch(new LogWrite(...))`，再逐个调用处理器 `save()`。`LoggerManager` 构造函数的第三个参数是 PSR-3 的 `Psr\EventDispatcher\EventDispatcherInterface`，未注入时不派发事件。

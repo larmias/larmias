@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Larmias\Throttle\Driver;
 
-use Psr\SimpleCache\InvalidArgumentException;
 use function ceil;
 
 /**
@@ -18,7 +17,6 @@ class LeakyBucket extends Driver
      * @param int $maxRequests
      * @param int $duration
      * @return bool
-     * @throws InvalidArgumentException
      */
     public function allow(string $key, float $microTime, int $maxRequests, int $duration): bool
     {
@@ -32,6 +30,8 @@ class LeakyBucket extends Driver
             return false;
         }
 
+        $this->setWaitSeconds(0);
+        $this->setCurRequests(1);
         $this->cache->set($key, $microTime, $duration);
         return true;
     }

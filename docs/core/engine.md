@@ -50,13 +50,110 @@ return [
 ];
 ```
 
+## 运行模式
+
+运行模式决定内核如何调度工作进程：是以**多进程**方式常驻运行，还是以**单进程 + 协程**方式运行到任务结束。通过 `settings.mode` 配置，取值为 `Larmias\Engine\Constants` 中的常量。
+
+### 模式常量
+
+| 常量 | 值 | 含义 |
+| --- | --- | --- |
+| `Constants::MODE_BASE` | `1` | 基础模式，多进程常驻运行 |
+| `Constants::MODE_WORKER` | `2` | Worker 模式，单进程协程运行 |
+
+### 调度器映射
+
+驱动的 `Driver::makeScheduler()` 根据运行模式选择调度器：
+
+| 驱动 | MODE_BASE | MODE_WORKER |
+| --- | --- | --- |
+| Swoole | `WorkerPoolScheduler`（Windows 下退化为 `CoWorkerScheduler`） | `CoWorkerScheduler` |
+| Workerman | `WorkerPoolScheduler` | `WorkerScheduler` |
+
+- **WorkerPoolScheduler**：按 `worker_num` 把每个 worker 展开成多个独立进程，由 master 进程统一管理（fork、信号、pid 文件、异常自动拉起）。Workerman 驱动通过该调度器调用 `Worker::runAll()`，走 Workerman 原生多进程模型。
+- **CoWorkerScheduler**：用 `Swoole\Coroutine\Scheduler` 在单个进程内为每个 worker 创建一个协程，并开启 `SWOOLE_HOOK_ALL`；每个 worker **只运行一次**，`worker_num` 对其不生效。
+- **WorkerScheduler**（Workerman）：在单进程内依次执行各 worker 的 `process()`，通常配合 Fiber 事件循环（如 `Workerman\Events\Fiber`）实现协程调度。
+
+### 行为差异
+
+| 行为 | MODE_BASE | MODE_WORKER |
+| --- | --- | --- |
+| 进程模型 | 多进程（master + N 个 worker 进程） | 单进程 + 协程，worker 间共享内存 |
+| `worker_num` | 生效，按数量展开进程 | 不生效，每个 worker 只执行一次 |
+| `reload()` | 支持，平滑重启 worker | 不支持，抛出 `RuntimeException: Cannot support reloading.` |
+| `stop()` | 由 master 进程结合 pid 文件发送停止信号并等待 | 停止当前进程的事件循环 / 取消全部协程 |
+| 热更新 `hotUpdate` | 支持 | 自动禁用 |
+| 退出条件 | worker 常驻，master 等待子进程 | 任务执行完且无运行中的工作时退出 |
+| 异常处理 | 打印异常后 kill 父进程，交由 master 决定是否拉起 | 仅打印异常，协程正常结束 |
+| 适用场景 | HTTP / TCP / WebSocket 等常驻服务 | 命令行任务、一次性脚本、Windows 环境 |
+
+### 默认值
+
+不同启动入口的默认模式并不相同，需要留意：
+
+- `run()` 辅助函数**强制**使用 `MODE_WORKER`，配置中传入的 `mode` 会被覆盖。
+- `Larmias\Engine\Run` 类在未显式指定 `mode` 时默认 `MODE_WORKER`，可以通过 `settings.mode` 改为 `MODE_BASE`（见下方示例）。
+- 直接使用 `Kernel` + `EngineConfig`（例如 `config/engine.php` 方式）时，驱动层在 `mode` 缺省的情况下按 `MODE_BASE` 处理。
+
+### 配置示例
+
+基础模式（常驻服务）：
+
+```php
+// config/engine.php
+return [
+    'driver' => \Larmias\Engine\Swoole\Driver::class,
+    'settings' => [
+        'mode' => \Larmias\Engine\Constants::MODE_BASE,
+        'worker_num' => 4,
+        'daemonize' => true,
+    ],
+];
+```
+
+Worker 模式（一次性任务，执行完毕自动退出）：
+
+```php
+use Larmias\Engine\Constants;
+use Larmias\Engine\Run;
+
+$run = new Run($container);
+$run->set([
+    'driver' => \Larmias\Engine\Swoole\Driver::class,
+    'settings' => [
+        Constants::OPTION_MODE => Constants::MODE_WORKER,
+    ],
+]);
+
+$run(function ($worker, $kernel) {
+    // 任务逻辑，完成后进程退出
+});
+```
+
+### 判断当前模式
+
+Swoole 驱动的 Worker 提供 `isInWorkerMode()`，可在回调中判断当前是否处于 Worker 模式：
+
+```php
+public function onWorkerStart(): void
+{
+    if ($this->isInWorkerMode()) {
+        // 单进程协程环境，注意不要依赖进程隔离
+    }
+}
+```
+
+::: warning
+`MODE_WORKER` 不支持 `reload()` 与热更新，且 worker 之间共享进程内存。构建常驻服务时请优先使用 `MODE_BASE`，并合理规划 `worker_num`。
+:::
+
 ## 引擎配置
 
 ### 配置选项
 
 ```php
 'settings' => [
-    // 运行模式
+    // 运行模式：MODE_BASE（多进程常驻）或 MODE_WORKER（单进程协程），详见「运行模式」
     'mode' => \Larmias\Engine\Constants::MODE_WORKER,
 
     // 进程所属用户

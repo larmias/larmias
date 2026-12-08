@@ -1,0 +1,261 @@
+# TCP 客户端
+
+`Larmias\Client\TcpClient` 是通用 TCP 客户端，提供连接管理、收发数据、心跳保活、断线重连、自定义分包协议和协程异步支持。
+
+## 主要特性
+
+- 同步 `send()` / `recv()` / `sendAndRecv()`，超时可控制
+- `connect` / `data` / `close` / `reconnect` 事件
+- 心跳探测与自动重连
+- 自定义协议处理粘包/拆包
+- 事件循环下的异步收发与协程挂起
+- SSL 连接与连接池代理
+
+## 基本使用
+
+```php
+use Larmias\Client\TcpClient;
+
+$client = new TcpClient([
+    'host' => '127.0.0.1',
+    'port' => 2000,
+    'timeout' => 3,
+]);
+
+$client->connect();
+
+$client->send('hello');
+$response = $client->recv(['timeout' => 3]);
+echo $response;
+
+// 发送并等待响应
+$response = $client->sendAndRecv('ping');
+
+$client->close();
+```
+
+`connect()` 在已连接时不会重复建连；`send()` 返回写入字节数，`false` 表示发送失败；`recv()` 返回解包后的数据，超时或未连接返回 `false`。
+
+## 配置项
+
+| 选项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `host` | `127.0.0.1` | 服务端地址 |
+| `port` | `2000` | 服务端端口 |
+| `timeout` | `3` | 连接超时（秒），也是默认发送超时 |
+| `send_timeout` | `0` | 发送超时（秒），0 表示使用 `timeout` |
+| `recv_timeout` | `0` | 接收超时（秒），0 表示不超时 |
+| `rw_timeout` | 由 Socket 决定 | 底层 socket 读写超时 |
+| `auto_connect` | `false` | 构造时自动连接 |
+| `protocol` | `null` | 协议类，用于打包/解包 |
+| `max_package_size` | `0` | 单包最大字节数，0 表示不限制 |
+| `ping_interval` | `0` | 心跳间隔（毫秒），0 表示关闭；需要 Timer |
+| `ping_data` | `PING` | 心跳数据，可为闭包 |
+| `pong_data` | `PONG` | 期望的响应数据，可为闭包 |
+| `ping_handler` | `null` | 自定义心跳回调，设置后覆盖默认逻辑 |
+| `ping_timeout` | `1.0` | 心跳等待超时（秒） |
+| `break_reconnect` | `false` | 被动断开后是否自动重连 |
+| `async` | `false` | 启用异步模式，需要事件循环 |
+| `sync_notify` | `true` | 异步发送时等待写缓冲排空 |
+| `event` | `[]` | 事件名到回调的映射 |
+| `ssl` | `false` | 是否使用 SSL 连接 |
+| `wait_sleep` | `0.01` | 同步空读时的等待间隔（秒） |
+
+可通过 `setOptions()` / `getOptions()` 在运行时调整，`getSocket()` 可获取底层 socket。
+
+## 自定义协议
+
+设置 `protocol` 后，`send()` 会自动调用协议的 `pack()`，`recv()` 会按协议切分完整数据包：
+
+```php
+use Larmias\Client\TcpClient;
+use Larmias\Codec\Protocol\FrameProtocol;
+
+$client = new TcpClient([
+    'host' => '127.0.0.1',
+    'port' => 2000,
+    'protocol' => FrameProtocol::class,
+    'max_package_size' => 2 * 1024 * 1024,
+]);
+```
+
+自定义文本协议只需指定结束符：
+
+```php
+use Larmias\Codec\Protocol\TextProtocol;
+
+class PipeProtocol extends TextProtocol
+{
+    protected string $eof = '|';
+}
+
+$client = new TcpClient([
+    'host' => '127.0.0.1',
+    'port' => 2000,
+    'protocol' => PipeProtocol::class,
+]);
+```
+
+发送原始字节时传 `rawData` 选项，跳过协议打包：
+
+```php
+$client->send($binary, ['rawData' => true]);
+```
+
+## 事件
+
+```php
+use Larmias\Client\Constants;
+use Larmias\Client\TcpClient;
+
+$client = new TcpClient(['host' => '127.0.0.1', 'port' => 2000]);
+
+$client->on(Constants::EVENT_CONNECT, function (TcpClient $client) {
+    echo "connected\n";
+});
+
+$client->on(Constants::EVENT_DATA, function (mixed $data) {
+    echo "received: {$data}\n";
+});
+
+$client->on(Constants::EVENT_CLOSE, function () {
+    echo "closed\n";
+});
+
+$client->on(Constants::EVENT_RECONNECT, function () {
+    echo "reconnected\n";
+});
+
+$client->connect();
+```
+
+也可以在构造时通过 `event` 传入：
+
+```php
+$client = new TcpClient([
+    'host' => '127.0.0.1',
+    'port' => 2000,
+    'event' => [
+        Constants::EVENT_DATA => fn(mixed $data) => print($data),
+    ],
+]);
+```
+
+## 心跳与重连
+
+```php
+$client = new TcpClient([
+    'host' => '127.0.0.1',
+    'port' => 2000,
+    'ping_interval' => 30000,     // 每 30 秒发一次心跳（需 Timer）
+    'ping_data' => 'PING',
+    'pong_data' => 'PONG',
+    'ping_timeout' => 1.0,
+    'break_reconnect' => true,    // 被动断开后自动重连
+]);
+
+// 手动探测
+if ($client->ping()) {
+    echo "alive\n";
+}
+echo $client->isLastPongMatched() ? 'pong matched' : 'pong mismatched';
+
+// 手动重连（仅成功时触发 reconnect 事件）
+$client->reconnect();
+```
+
+`close()` 只关闭连接；`destroy()` 关闭并释放资源，当 `break_reconnect` 为 `true` 时 `destroy(false)` 会触发重连。
+
+## 异步与协程
+
+异步模式需要事件循环（由 `ClientServiceProvider` 从容器注入）。回调风格示例：
+
+```php
+use Larmias\Client\Constants;
+use Larmias\Client\TcpClient;
+
+$client = new TcpClient([
+    'host' => '127.0.0.1',
+    'port' => 2000,
+    'async' => true,
+    'event' => [
+        Constants::EVENT_DATA => function (mixed $data) {
+            echo "push: {$data}\n";
+        },
+    ],
+]);
+
+$client->connect();
+$client->send('hello');
+
+// 单次读取走回调
+$client->recv([
+    'timeout' => 3,
+    'success' => function (mixed $data) {
+        echo "recv: {$data}\n";
+    },
+]);
+```
+
+在协程环境中可直接 `recv()`，当前协程会挂起等待数据或超时；超时会抛出 `RuntimeException`。`buffered_recv` 选项用于把数据缓冲到队列，避免协程尚未注册等待者时丢包。
+
+## SSL 连接
+
+```php
+$client = new TcpClient([
+    'host' => 'example.com',
+    'port' => 443,
+    'ssl' => true,
+    'context' => [
+        'ssl' => [
+            'cafile' => '/path/to/ca.pem',
+            'peer_name' => 'example.com',
+        ],
+    ],
+]);
+```
+
+`context` 会作为 stream context 创建 socket；`ssl`、`rw_timeout`、`blocking`、`read_buffer_size`、`write_buffer_size` 等选项由 `TcpClient` 透传给底层 socket。
+
+## 连接池代理
+
+`Larmias\Client\Proxy\TcpClient` 通过 `TcpClientPool` 复用连接。协程内同一上下文使用同一连接，普通调用会从池中获取并在结束时归还。
+
+```php
+use Larmias\Client\Proxy\TcpClient as TcpClientProxy;
+
+/** @var TcpClientProxy $client */
+$client = app()->make(TcpClientProxy::class, [
+    'config' => [
+        'host' => '127.0.0.1',
+        'port' => 2000,
+        'timeout' => 3,
+        'pool' => [
+            'min_active' => 1,
+            'max_active' => 10,
+            'wait_timeout' => 3.0,
+            'max_idle_time' => 60.0,
+        ],
+    ],
+]);
+
+$client->sendAndRecv('hello');
+```
+
+连接池选项包括 `min_active`、`max_active`、`wait_timeout`、`max_idle_time`、`max_lifetime`、`heartbeat`、`close_on_destruct`。池内连接会强制关闭自动连接、心跳和事件回调，避免与池管理冲突。
+
+## API 速查
+
+| 方法 | 说明 |
+| --- | --- |
+| `connect()` | 建立连接并触发 `connect` 事件 |
+| `send(string $data, array $options = [])` | 发送数据，返回字节数或 `false` |
+| `recv(array $options = [])` | 接收一个完整数据包，可传 `timeout` / `length` / `success` |
+| `sendAndRecv(string $data, array $options = [])` | 发送后等待响应 |
+| `isConnected()` | 是否处于连接状态 |
+| `ping()` / `isLastPongMatched()` | 心跳探测与结果检查 |
+| `close()` / `destroy(bool $destroy = true)` | 关闭连接 / 释放资源 |
+| `reconnect()` | 断开后重连 |
+| `pushData(string $data)` | 把外部已读数据喂给协议处理器 |
+| `getSocket()` | 获取底层 socket |
+| `setOptions()` / `getOptions()` | 运行时调整选项 |

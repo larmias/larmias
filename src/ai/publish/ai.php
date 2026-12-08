@@ -47,6 +47,31 @@ return [
         'connect_timeout' => (float) env('AI_HTTP_CONNECT_TIMEOUT', '10'),
     ],
 
+    // 对外机器人：目前支持企业微信智能机器人（WebSocket 长连接）
+    // 同一机器人只能保持一条有效连接，多副本部署请使用主备切换而非同时多连接
+    'bot' => [
+        'default' => env('AI_BOT', ''),
+
+        'bots' => [
+            // 'wecom' => [
+            //     'driver' => 'wecom',
+            //     'bot_id' => env('WECOM_BOT_ID', ''),
+            //     'secret' => env('WECOM_BOT_SECRET', ''),
+            //     'ws_url' => env('WECOM_BOT_WS_URL', 'wss://openws.work.weixin.qq.com'),
+            //     'heartbeat_interval' => 30000,   // 毫秒，官方建议 30 秒
+            //     'heartbeat_miss_limit' => 2,     // 连续未收到回执多少次判定断线
+            //     'reconnect_interval' => 1000,    // 毫秒，指数退避基数
+            //     'reconnect_max_delay' => 30000,
+            //     'max_reconnect_attempts' => 10,  // -1 表示无限重连
+            //     'request_timeout' => 10,         // 秒，认证与命令回执等待时间
+            //     'ack_timeout' => 5,              // 秒，超时取消该请求的排队回复并触发 error
+            //     'max_expired_replies' => 1024,   // 单连接最多保留的超时请求 ID 数
+            //     'max_reply_queue' => 500,        // 同一 req_id 的回复队列上限
+            //     'transport' => [],               // 透传给 WebSocket 客户端，如 ssl 上下文
+            // ],
+        ],
+    ],
+
     // Agent 别名 => 类与装配参数，也可以直接把类名传给 Ai::agent()
     'agents' => [
         // 'support' => [

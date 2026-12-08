@@ -1,184 +1,136 @@
 # HTTP 响应
 
-## JSON 响应
+`Larmias\HttpServer\Message\Response` 实现 `Larmias\HttpServer\Contracts\ResponseInterface`，提供快捷的响应输出方法，同时兼容 PSR-7 `ResponseInterface`。以下假设 `$response` 是从容器解析出的响应对象。
+
+## 快捷输出方法
+
+这些方法都会设置相应的 `Content-Type` 并写入响应体，返回 **PSR-7 响应对象**：
 
 ```php
-<?php
-
-// 返回JSON数据
+// JSON（数据可为数组/对象/字符串）
 return $response->json(['message' => 'Hello World']);
-
-// 带字符集的JSON响应
 return $response->json(['status' => 'success'], 'utf-8');
+return $response->json('{"name": "John"}');
 
-// 返回字符串作为JSON
-return $response->json('{"name": "John", "age": 30}');
-```
-
-## XML 响应
-
-```php
-<?php
-
-// 返回XML数据
-return $response->xml(['user' => ['name' => 'John', 'age' => 30]]);
-
-// 指定根节点的XML响应
+// XML（第二参数为根节点名，第三参数为字符集）
+return $response->xml(['user' => ['name' => 'John']]);
 return $response->xml(['users' => $userList], 'data');
-
-// 带字符集的XML响应
 return $response->xml($data, 'root', 'utf-8');
-```
 
-## 文本响应
-
-```php
-<?php
-
-// 返回纯文本
+// 纯文本
 return $response->raw('Hello World');
-
-// 带字符集的文本响应
 return $response->raw('Hello World', 'utf-8');
-```
 
-## HTML 响应
-
-```php
-<?php
-
-// 返回HTML
+// HTML（data 可接受字符串或 Stringable 对象）
 return $response->html('<h1>Hello World</h1>');
-
-// 带字符集的HTML响应
-return $response->html('<h1>Hello World</h1>', 'utf-8');
-
-// 返回视图内容
-return $response->html(view('welcome', ['name' => 'John']));
 ```
 
-## 文件响应
+## 文件与下载
 
 ```php
-<?php
-
-// 返回文件内容
+// 返回文件内容（用 FileStream 写入响应体）
 return $response->file('/path/to/file.pdf');
-
-// 返回文件对象
 return $response->file(new SplFileInfo('/path/to/image.jpg'));
-```
 
-## 文件下载
-
-```php
-<?php
-
-// 下载文件
+// 下载（自动设置 Content-Disposition，不可读时抛 FileException）
 return $response->download('/path/to/file.pdf');
-
-// 指定下载文件名
 return $response->download('/path/to/file.pdf', 'document.pdf');
-
-// 下载文件对象
-return $response->download(new SplFileInfo('/path/to/report.xlsx'), 'monthly-report.xlsx');
 ```
+
+`download()` 会设置 `content-description`、`content-type`、`content-disposition`、`content-transfer-encoding`、`pragma` 等头，并从文件扩展名推断 MIME 类型。
 
 ## 重定向
 
 ```php
-<?php
-
-// 默认302重定向
-return $response->redirect('/login');
-
-// 指定状态码的重定向
+return $response->redirect('/login');        // 默认 302
 return $response->redirect('/dashboard', 301);
-
-// 外部URL重定向
 return $response->redirect('https://example.com');
 ```
 
 ## 设置 Cookie
 
 ```php
-<?php
+use Larmias\Http\Message\Cookie;
 
-// 设置Cookie
-$cookie = new Cookie('theme', 'dark', 3600);
+$cookie = new Cookie('theme', 'dark', 3600);   // 名称、值、过期时间戳（秒）
 return $response->withCookie($cookie);
-
-// 设置多个Cookie
-$response = $response->withCookie($cookie1);
-return $response->withCookie($cookie2);
 ```
 
-## 设置响应头
+`withCookie()` 返回 `ResponseInterface`（可链式）。Cookie 构造签名为：
 
 ```php
-<?php
+new Cookie(
+    string $name,
+    string $value = '',
+    DateTimeInterface|int|string $expire = 0,
+    string $path = '/',
+    string $domain = '',
+    bool $secure = false,
+    bool $httpOnly = true,
+    bool $raw = false,
+    ?string $sameSite = null
+)
+```
 
-// 设置单个响应头
+`int` 类型的 `$expire` 视为 Unix 时间戳；字符串会经 `strtotime()` 解析。
+
+## 响应头与状态码
+
+PSR-7 风格方法通过 `__call()` 代理到上下文中的底层响应对象，并把结果包装回 `Response` 实例，可继续链式调用：
+
+```php
 return $response->withHeader('X-Custom-Header', 'value');
-
-// 添加响应头（不覆盖已存在的）
-return $response->withAddedHeader('X-Custom-Header', 'value');
-
-// 移除响应头
+return $response->withAddedHeader('X-Custom-Header', 'value');  // 不覆盖同名头
 return $response->withoutHeader('X-Custom-Header');
-```
 
-## 设置状态码
-
-```php
-<?php
-
-// 设置状态码
 return $response->withStatus(404);
-
-// 设置状态码和原因短语
 return $response->withStatus(404, 'Not Found');
-
-// 常用状态码示例
-return $response->withStatus(200); // OK
-return $response->withStatus(201); // Created
-return $response->withStatus(400); // Bad Request
-return $response->withStatus(401); // Unauthorized
-return $response->withStatus(403); // Forbidden
-return $response->withStatus(404); // Not Found
-return $response->withStatus(500); // Internal Server Error
 ```
 
-## 服务器发送事件
+## 分块写入与 SSE
 
 ```php
-<?php
+// 分块写入：返回 bool，仅当底层响应实现 Chunkable 时成功
+$ok = $response->write('data chunk');
 
-// 发送服务器发送事件
-return $response->write('data chunk');
-
-// 使用SSE（Server-Sent Events）
+// Server-Sent Events
 return $response->sse(function ($emitter) {
     $emitter->send(['event' => 'message', 'data' => 'Hello']);
     $emitter->send(['event' => 'update', 'data' => ['time' => time()]]);
 });
 ```
 
+::: warning
+`write()` 返回 `bool`（是否成功写入），不是响应对象——不要 `return $response->write(...)` 当作响应。`sse()` 返回带 `SseEmitter` 的响应对象，可通过 `getSseEmitter()` 取回发射器。
+:::
+
 ## 组合使用
 
-```php
-<?php
+`with*` 系列方法通过 `__call()` 返回 `Response` 实例（可继续链式），而 `json()` / `xml()` 等快捷方法返回 PSR-7 响应对象（链终点）：
 
-// 组合多个响应方法
+```php
 return $response
     ->withStatus(200)
     ->withHeader('Content-Type', 'application/json')
     ->json(['message' => 'Success']);
 
-// 复杂响应示例
 return $response
     ->withStatus(201)
     ->withHeader('Location', '/users/123')
-    ->withCookie(new Cookie('user_id', '123', 3600))
     ->json(['id' => 123, 'name' => 'John']);
 ```
+
+## 方法速查
+
+| 方法 | 返回 | 说明 |
+|---|---|---|
+| `json` / `xml` / `raw` / `html` | PSR-7 响应 | 按类型输出内容 |
+| `file` / `download` | PSR-7 响应 | 文件输出/下载 |
+| `redirect` | PSR-7 响应 | 重定向 |
+| `sse` | PSR-7 响应 | Server-Sent Events |
+| `write` | `bool` | 分块写入 |
+| `withCookie` | `ResponseInterface` | 附加 Cookie |
+| `getCookies` | `array` | 已附加的 Cookie |
+| `withHeader` / `withStatus` 等 `with*` | `Response`（链式） | PSR-7 不可变风格设置 |
+
+未显式定义的方法通过 `__call()` 转发给底层 PSR-7 响应对象。

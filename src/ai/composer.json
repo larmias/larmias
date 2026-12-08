@@ -19,11 +19,10 @@
     "require": {
         "php": ">=8.1",
         "larmias/contracts": "^1.0",
+        "larmias/client": "^1.0",
         "neuron-core/neuron-ai": "^4.1"
     },
     "autoload": {
-        "files": [
-        ],
         "psr-4": {
             "Larmias\\Ai\\": "src/"
         }

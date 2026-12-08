@@ -6,7 +6,7 @@ namespace Larmias\Ai\Http;
 
 use Larmias\Client\Http\Response as ClientResponse;
 use Larmias\Client\Http\SseEvent;
-use Larmias\Client\HttpClient;
+use Larmias\Client\HttpClient as Client;
 use Larmias\Contracts\Coroutine\ChannelInterface;
 use NeuronAI\Exceptions\HttpException;
 use NeuronAI\HttpClient\HttpRequest;
@@ -23,7 +23,7 @@ use function substr;
  * 事件循环回调只负责写入缓冲区并向通道投递唤醒信号，
  * 真正的读取发生在消费者协程中，避免回调里阻塞事件循环。
  */
-class LarmiasStream implements StreamInterface
+class Stream implements StreamInterface
 {
     /**
      * 等待数据的单次超时时间（秒），同时决定传输层关闭的发现延迟
@@ -47,7 +47,7 @@ class LarmiasStream implements StreamInterface
 
     public function __construct(
         protected HttpRequest $request,
-        protected HttpClient $client,
+        protected Client $client,
         protected ChannelInterface $channel,
     ) {
     }

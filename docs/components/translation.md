@@ -1,360 +1,159 @@
 # 国际化组件
 
-国际化组件提供了多语言支持，支持多种语言文件格式（PHP、JSON、YAML），包括语言包加载、翻译、回退语言等功能。
+`larmias/translation` 提供多语言翻译，支持 PHP / JSON / YAML 语言文件、变量替换、回退语言，以及按请求自动探测语言的中间件。
 
 ## 安装与配置
-
-### 安装
 
 ```bash
 composer require larmias/translation
 ```
 
-### 配置
-
-在配置文件中设置国际化：
+发布配置为 `config/translation.php`：
 
 ```php
-// config/translation.php
 return [
-    // 默认语言
-    'locale' => 'zh_CN',
-    
-    // 回退语言
-    'fallback_locale' => 'zh_CN',
-    
-    // 语言包路径
-    'path' => resource_path('lang'),
+    'locale' => 'zh_CN',          // 默认语言
+    'fallback_locale' => 'zh_CN', // 回退语言
+    'path' => null,               // 语言文件目录，null 表示不自动加载
 ];
-```
-
-## 基本使用
-
-### 翻译文本
-
-```php
-use Larmias\Contracts\TranslatorInterface;
-
-$translator = $container->get(TranslatorInterface::class);
-
-// 翻译文本
-$message = $translator->trans('messages.welcome');
-
-// 带变量的翻译
-$message = $translator->trans('messages.hello', ['name' => 'John']);
-
-// 指定语言翻译
-$message = $translator->trans('messages.welcome', [], 'en_US');
-```
-
-### 切换语言
-
-```php
-use Larmias\Contracts\TranslatorInterface;
-
-$translator = $container->get(TranslatorInterface::class);
-
-// 设置当前语言
-$translator->setLocale('en_US');
-
-// 获取当前语言
-$locale = $translator->getLocale();
-
-// 设置回退语言
-$translator->setFallbackLocale('zh_CN');
-
-// 获取回退语言
-$fallbackLocale = $translator->getFallbackLocale();
 ```
 
 ## 语言文件
 
-### PHP 语言文件
+### 目录结构
+
+与常见「按语言建子目录」不同，`path` 目录下直接放以语言命名的文件：
+
+```
+resources/lang/
+├── en_US.php        # en_US 语言的键值对
+├── zh_CN.php
+├── validation.php   # 额外分组（见下）
+└── errors.php
+```
+
+`Translator::loadLocale()` 首次用到某语言时，会：
+
+1. 加载 `path/{locale}` 这个文件（如果存在）；
+2. 把 `path/` 下所有文件都加载一遍——文件名不等于语言名的，作为**分组名**加载（例如 `errors.php` 加载为 `errors` 组）。
+
+两种定位方式：
 
 ```php
-// resources/lang/zh_CN/messages.php
+// 语言文件 en_US.php 中直接是键值对
 return [
-    'welcome' => '欢迎',
-    'hello' => '你好，:name',
-    'goodbye' => '再见',
+    'hello' => 'Hello',
+    'greeting' => 'Hello, {name}!',
 ];
 
-// resources/lang/en_US/messages.php
+// 分组文件 errors.php
 return [
-    'welcome' => 'Welcome',
-    'hello' => 'Hello, :name',
-    'goodbye' => 'Goodbye',
+    'not_found' => 'Not Found',
+    'server_error' => 'Server Error',
 ];
 ```
 
-### JSON 语言文件
+对应 key：`hello`、`greeting`、`errors.not_found`。
 
-```json
-// zh_CN/validation.json
-{
-    "required": ":attribute 是必填的",
-    "email": ":attribute 必须是有效的邮箱地址",
-    "min": ":attribute 不能小于 :min"
-}
-```
+### 文件格式
 
-```json
-// en_US/validation.json
-{
-    "required": "The :attribute field is required",
-    "email": "The :attribute must be a valid email address",
-    "min": "The :attribute must be at least :min"
-}
-```
+`parse()` 按扩展名处理三种格式：
 
-### YAML 语言文件
+- **PHP**（`php`）：`require` 文件并返回数组；
+- **JSON**（`json`）：`json_decode(..., true)`；
+- **YAML**（`yml` / `yaml`）：调用 `yaml_parse_file()`，需要安装 YAML 扩展，否则视为空数组。
 
-```yaml
-# zh_CN/errors.yml
-not_found: "未找到"
-server_error: "服务器错误"
-unauthorized: "未授权"
-```
+::: warning
+YAML 支持依赖 PHP 的 `yaml` 扩展（`yaml_parse_file`）。未安装时 YAML 文件会被忽略，不会报错。文档旧版把 YAML 当成开箱即用，需注意这一点。
+:::
 
-```yaml
-# en_US/errors.yml
-not_found: "Not Found"
-server_error: "Server Error"
-unauthorized: "Unauthorized"
-```
-
-## 语言包分组
-
-### 分组语言包
-
-```php
-// zh_CN/user.php
-return [
-    'profile' => '用户资料',
-    'settings' => '设置',
-    'logout' => '退出登录',
-];
-
-// zh_CN/product.php
-return [
-    'list' => '商品列表',
-    'detail' => '商品详情',
-    'price' => '价格',
-];
-```
-
-### 使用分组翻译
+## 基本使用
 
 ```php
 use Larmias\Contracts\TranslatorInterface;
 
+/** @var TranslatorInterface $translator */
 $translator = $container->get(TranslatorInterface::class);
 
-// 使用分组翻译
-$profile = $translator->trans('user.profile');
-$list = $translator->trans('product.list');
+$translator->trans('hello');                       // 当前语言
+$translator->trans('greeting', ['name' => 'John']); // 带变量
+$translator->trans('hello', [], 'en_US');           // 指定语言
+$translator->trans('errors.not_found');             // 分组 key
 ```
 
-## 变量替换
+`trans(string $key, array $vars = [], ?string $locale = null): string` 的流程：
 
-### 基本变量替换
+1. 确定语言（显式参数 > 当前上下文语言 > 配置默认）；
+2. 加载该语言的语言包；
+3. 当前语言无此 key 但回退语言有时，递归用回退语言翻译；
+4. 用 `Arr::get()` 按点号取 key，取不到时**返回 key 本身**；
+5. 用 `Str::template()` 替换变量。
+
+### 变量替换语法
+
+变量用**花括号** `{name}`，不是冒号 `:name`：
 
 ```php
-// 语言文件
+// en_US.php
 return [
-    'hello' => '你好，:name',
-    'welcome' => '欢迎，:name！今天是 :date',
+    'welcome' => 'Welcome, {name}! Today is {date}.',
 ];
 
-// 使用翻译
-$message = $translator->trans('messages.hello', ['name' => 'John']);
-// 输出：你好，John
-
-$message = $translator->trans('messages.welcome', [
-    'name' => 'John',
-    'date' => '2024-01-01'
-]);
-// 输出：欢迎，John！今天是 2024-01-01
+$translator->trans('welcome', ['name' => 'John', 'date' => '2024-01-01']);
+// 'Welcome, John! Today is 2024-01-01.'
 ```
 
-### 复杂变量替换
+这与 `Larmias\Stringable\Str::template()` 的默认分隔符一致；占位符名仅限 `\w+`，缺失变量替换为空串。
+
+## 语言切换
 
 ```php
-// 语言文件
-return [
-    'order_info' => '订单号：:order，金额：:amount 元',
-    'user_info' => '用户：:user，年龄：:age 岁，城市：:city',
-];
-
-// 使用翻译
-$message = $translator->trans('messages.order_info', [
-    'order' => 'ORD-2024-001',
-    'amount' => '99.99'
-]);
+$translator->setLocale('en_US');   // 写入上下文（ContextInterface）
+$translator->getLocale();          // 当前语言
+$translator->setFallbackLocale('zh_CN');
+$translator->getFallbackLocale();
 ```
 
-## 检查翻译是否存在
+`setLocale()` 把语言存入上下文（键 `TranslatorInterface::class::locale`），因此同一请求/协程内的切换互不影响；`getLocale()` 取不到时返回配置的 `locale`。`setLocale()` / `setFallbackLocale()` 返回 `self`，可链式调用。
+
+## 检查与手动加载
 
 ```php
-use Larmias\Contracts\TranslatorInterface;
+$translator->has('hello');              // 当前语言是否有该 key
+$translator->has('hello', 'en_US');     // 指定语言
 
-$translator = $container->get(TranslatorInterface::class);
-
-// 检查翻译是否存在
-if ($translator->has('messages.welcome')) {
-    $message = $translator->trans('messages.welcome');
-}
-
-// 检查指定语言的翻译是否存在
-if ($translator->has('messages.welcome', 'en_US')) {
-    $message = $translator->trans('messages.welcome', [], 'en_US');
-}
+// 手动加载语言文件
+$translator->load('/path/to/en_US.php', 'en_US');
+$translator->load('/path/to/errors.php', 'en_US', 'errors');  // 指定分组名
+$translator->load(['/path/to/a.php', '/path/to/b.php'], 'en_US', 'common');
 ```
 
-## 中间件支持
+`load(string|array $file, string $locale, ?string $groupName = null): array` 返回该语言当前已加载的全部数据。传 `$groupName` 时合并到该分组下。
 
-### 语言切换中间件
+## 中间件
+
+`Larmias\Translation\Middleware\TranslateMiddleware` 从请求中探测语言并调用 `setLocale()`：
 
 ```php
-use Larmias\Contracts\TranslatorInterface;
 use Larmias\Translation\Middleware\TranslateMiddleware;
 
-// 在路由中使用
-$router->get('/', function () {
-    return view('welcome');
-})->middleware(TranslateMiddleware::class);
-
-// 手动设置语言
-$translator = $container->get(TranslatorInterface::class);
-$translator->setLocale('en_US');
+// 作为路由/全局中间件注册（见「路由」「中间件」文档）
 ```
 
-## 动态加载语言包
+探测顺序（取第一个非空值）：
 
-```php
-use Larmias\Contracts\TranslatorInterface;
+1. 查询参数 `lang`（键名来自 `translation.request_var`，默认 `lang`）；
+2. 请求体参数 `lang`；
+3. 请求头 `larmias_lang`（`translation.header_var`，默认 `larmias_lang`）；
+4. Cookie `larmias-lang`（`translation.cookie_var`，默认 `larmias-lang`）；
+5. `Accept-Language` 头部（取第一段并转小写）。
 
-$translator = $container->get(TranslatorInterface::class);
-
-// 加载语言文件
-$translator->load('/path/to/lang.php', 'zh_CN');
-
-// 加载语言文件到分组
-$translator->load('/path/to/user.php', 'zh_CN', 'user');
-
-// 加载多个语言文件
-$translator->load([
-    '/path/to/user.php',
-    '/path/to/product.php'
-], 'zh_CN', 'common');
-```
+三个键名均可在 `config/translation.php` 中用 `header_var` / `cookie_var` / `request_var` 覆盖。
 
 ## 回退语言
 
-### 自动回退
+`trans()` 在当前语言找不到 key 时，若回退语言有该 key 则自动递归使用回退语言（保持同一组变量）。找到即停，不做多级语言链——`fallback_locale` 只有一个。
 
-当当前语言中找不到翻译时，会自动使用回退语言：
+## 与验证组件配合
 
-```php
-// 设置回退语言
-$translator->setFallbackLocale('zh_CN');
-
-// 如果 en_US 中没有 'messages.welcome'，会自动使用 zh_CN 中的翻译
-$message = $translator->trans('messages.welcome', [], 'en_US');
-```
-
-### 多级回退
-
-```php
-// 设置主要语言和回退语言
-$translator->setLocale('fr_FR');
-$translator->setFallbackLocale('en_US');
-
-// 如果 fr_FR 中没有翻译，会尝试 en_US
-$message = $translator->trans('messages.welcome');
-```
-
-## 语言文件组织
-
-### 推荐的目录结构
-
-```
-resources/
-└── lang/
-    ├── zh_CN/
-    │   ├── messages.php
-    │   ├── validation.php
-    │   ├── errors.php
-    │   ├── user.php
-    │   └── product.php
-    ├── en_US/
-    │   ├── messages.php
-    │   ├── validation.php
-    │   ├── errors.php
-    │   ├── user.php
-    │   └── product.php
-    └── ja_JP/
-        ├── messages.php
-        ├── validation.php
-        └── errors.php
-```
-
-### 语言文件命名规范
-
-- 使用语言代码作为目录名（如 `zh_CN`、`en_US`）
-- 使用有意义的文件名（如 `messages.php`、`validation.php`）
-- 使用点号分隔命名空间（如 `user.profile`）
-
-## 常见用法
-
-### 表单验证翻译
-
-```php
-// zh_CN/validation.php
-return [
-    'required' => ':attribute 是必填的',
-    'email' => ':attribute 必须是有效的邮箱地址',
-    'min' => ':attribute 不能小于 :min',
-    'max' => ':attribute 不能大于 :max',
-    'confirmed' => ':attribute 两次输入不一致',
-];
-
-// 使用验证翻译
-$validator->make($data, [
-    'email' => 'required|email',
-    'password' => 'required|min:6|confirmed',
-], $translator->trans('validation'));
-```
-
-### 错误消息翻译
-
-```php
-// zh_CN/errors.php
-return [
-    'not_found' => '未找到资源',
-    'server_error' => '服务器错误',
-    'unauthorized' => '未授权',
-    'forbidden' => '禁止访问',
-];
-
-// 使用错误翻译
-$error = $translator->trans('errors.not_found');
-```
-
-### 界面文本翻译
-
-```php
-// zh_CN/ui.php
-return [
-    'login' => '登录',
-    'register' => '注册',
-    'logout' => '退出',
-    'submit' => '提交',
-    'cancel' => '取消',
-    'save' => '保存',
-    'delete' => '删除',
-];
-
-// 使用界面翻译
-$buttonText = $translator->trans('ui.login');
-```
+`ValidatorServiceProvider` 在容器有 `TranslatorInterface` 时给验证器注入翻译器，验证消息会经翻译处理。把验证错误文案放进 `validation.php` 之类的分组文件，用 `trans('validation.required')` 即可。

@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Larmias\Ai\Agent;
 
 use Generator;
+use Larmias\Ai\Agent\Contracts\AgentInterface;
 use Larmias\Ai\Agent\Contracts\AgentManagerInterface;
-use Larmias\Ai\Agent\Contracts\LarmiasAgentInterface;
 use Larmias\Ai\Agent\Memory\StoreFactory;
 use Larmias\Ai\Agent\Persistence\PersistenceFactory;
 use Larmias\Ai\Agent\RAG\Embeddings\EmbeddingsFactory;
@@ -59,7 +59,7 @@ class AgentManager implements AgentManagerInterface
     /**
      * @throws AiException
      */
-    public function make(string $name, ?string $threadId = null): LarmiasAgentInterface
+    public function make(string $name, ?string $threadId = null): AgentInterface
     {
         $settings = (array) $this->config->get('ai.agents.' . $name, []);
         $class = (string) ($settings['class'] ?? $name);
@@ -71,7 +71,7 @@ class AgentManager implements AgentManagerInterface
         // Agent 持有一次执行的状态，必须每次新建，不能由容器复用
         $agent = $this->container->make($class, [], true);
 
-        if (! $agent instanceof NeuronAgent || ! $agent instanceof LarmiasAgentInterface) {
+        if (! $agent instanceof NeuronAgent || ! $agent instanceof AgentInterface) {
             throw new AiException(sprintf(
                 'AI agent [%s] must extend %s or %s.',
                 $class,
@@ -80,7 +80,7 @@ class AgentManager implements AgentManagerInterface
             ));
         }
 
-        /* @var NeuronAgent&LarmiasAgentInterface $agent */
+        /* @var NeuronAgent&AgentInterface $agent */
 
         // 容器会为构造函数的 WorkflowState 参数自动注入通用状态，这里纠正为 Agent 状态
         $agent->setState(new AgentState());

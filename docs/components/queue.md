@@ -1,63 +1,100 @@
 # 队列组件
 
-队列组件提供了强大的异步任务处理功能，支持多种队列驱动、任务重试、延迟执行和失败处理。
+队列组件（`larmias/async-queue`）提供异步任务队列，内置 Redis（List）与 Redis Stream 两种驱动，支持延迟任务、失败/超时任务重载与并发消费。
 
 ## 安装与配置
-
-### 安装
 
 ```bash
 composer require larmias/async-queue
 ```
 
-### 配置
-```php
-// 配置文件 config/async_queue.php
-return [
-    // 默认队列驱动
-    'default' => env('QUEUE_DRIVER', 'redis'),
+发布配置 `config/async_queue.php`（`QueueServiceProvider::boot()` 注册发布）：
 
-    // 队列配置
+```php
+use function Larmias\Support\env;
+
+return [
+    'default' => env('QUEUE_DRIVER', 'redis'),
     'queues' => [
         'redis' => [
             'driver' => \Larmias\AsyncQueue\Driver\Redis::class,
-            // Redis 连接名称
-            'redis_name' => 'default',
-            // 键前缀
-            'prefix' => 'queue:',
-            // 默认队列名称
-            'name' => 'default',
-            // 任务处理超时时间（秒）
-            'handle_timeout' => 0,
-            // pop超时时间（秒）
-            'timeout' => 1,
-            // 消费间隔（秒）
-            'timespan' => 3,
+            'redis_name' => 'default',   // Redis 连接名
+            'prefix' => 'queue:',        // 键前缀
+            'name' => 'default',         // 默认队列名
+            'handle_timeout' => 60,      // 任务处理超时（秒），>0 时进入 reserved 集合做超时检测
+            'timeout' => 1,              // pop 超时（秒）
+            'timespan' => 3,             // 消费间隔（秒）
         ],
         'redisStream' => [
             'driver' => \Larmias\AsyncQueue\Driver\RedisStream::class,
-            // Redis 连接名称
             'redis_name' => 'default',
-            // 键前缀
             'prefix' => 'queue:',
-            // 默认队列名称
             'name' => 'default',
-            // 任务处理超时时间（秒）
-            'handle_timeout' => 0,
-            // pop超时时间（秒）
+            'maxlength' => 0,            // 队列最大长度，0 表示不限制
+            'approximate' => false,      // 最大长度是否用近似模式
             'timeout' => 1,
-            // 消费间隔（秒）
             'timespan' => 3,
         ],
     ],
 ];
 ```
 
-## 基本使用
+`default` 指定默认驱动名（`queues` 的键名）；每个驱动通过 `redis_name` 取 Redis 组件的连接。
 
-### 创建任务处理器
+## 核心概念
 
-任务处理器是处理队列任务的具体类，需要实现 `JobHandlerInterface` 接口：
+| 对象 | 说明 |
+| --- | --- |
+| `QueueInterface` / `Queue` | 生产端入口，`push()` 投递任务、`driver()` 取驱动 |
+| `MessageInterface` / `Message` | 消息体，含 handler、data、queue、attempts、maxAttempts |
+| `QueueDriverInterface` | 驱动契约，`push`/`pop`/`ack`/`fail`/`retry`/`delete`/`flush`/`info` 等 |
+| `JobInterface` / `Job` | 消费端拿到的任务封装，提供 `ack()`/`fail()`/`reload()`/`getData()` 等 |
+| `JobHandlerInterface` | 任务处理器契约，只有一个 `handle(JobInterface $job): void` |
+| `Worker` | 消费者，按驱动 `consumer()` 循环处理 |
+
+## 生产任务
+
+### 获取队列并投递
+
+从容器取 `QueueInterface`（服务提供者已 `bindIf`），也可用 Facade `Larmias\AsyncQueue\Facade\Queue`：
+
+```php
+use Larmias\AsyncQueue\Contracts\QueueInterface;
+use Larmias\AsyncQueue\Facade\Queue as QueueFacade;
+
+/** @var QueueInterface $queue */
+$queue = $container->get(QueueInterface::class);
+
+$message = $queue->push(
+    EmailJob::class,                 // handler：处理器类名（字符串）
+    ['to' => 'user@example.com', 'subject' => '通知', 'content' => '任务已完成'],    // data
+    0,                               // delay 秒
+    'emails',                        // 队列名（null 用配置 name）
+    3,                               // maxAttempts 最大尝试次数（0 表示失败后进入 failed）
+);
+
+echo $message->getMessageId();
+// 等价：QueueFacade::push(...)
+```
+
+`push(string $handler, array $data = [], int $delay = 0, ?string $queue = null, int $maxAttempts = 0): MessageInterface`。第五个参数 `maxAttempts` 用于限制重试次数，可被任务处理器通过 `$job->getMaxAttempts()` 读取。设为 `0` 时任务失败后直接进入 `failed` 队列。
+
+### 延迟任务
+
+```php
+$queue->push(EmailJob::class, $data, 60);   // 60 秒后执行
+```
+
+### 切换驱动
+
+```php
+$driver = $queue->driver();             // 默认驱动
+$driver = $queue->driver('redisStream'); // 指定驱动
+```
+
+## 编写任务处理器
+
+实现 `JobHandlerInterface`，在 `handle()` 中处理任务：
 
 ```php
 use Larmias\AsyncQueue\Contracts\JobHandlerInterface;
@@ -65,382 +102,176 @@ use Larmias\AsyncQueue\Contracts\JobInterface;
 
 class EmailJob implements JobHandlerInterface
 {
-    /**
-     * 处理队列任务
-     */
     public function handle(JobInterface $job): void
     {
-        // 获取任务数据
         $data = $job->getData();
 
-        // 处理邮件发送逻辑
+        // 发送成功后确认；处理器抛出的异常由驱动按 maxAttempts 处理。
         $this->sendEmail($data['to'], $data['subject'], $data['content']);
-
-        // 任务处理成功，确认任务
         $job->ack();
-
-        echo "邮件发送成功: " . $data['to'] . PHP_EOL;
-    }
-
-    protected function sendEmail(string $to, string $subject, string $content): void
-    {
-        // 实际的邮件发送逻辑
-        // ...
     }
 }
 ```
 
-### 推送任务到队列
+`JobInterface` 提供的方法：
 
-```php
-use Larmias\AsyncQueue\Queue;
+| 方法 | 说明 |
+| --- | --- |
+| `getData(): array` | 任务数据 |
+| `ack(): bool` | 确认成功，移除任务 |
+| `fail(): bool` | 标记为失败 |
+| `reload(int $delay = 0): ?MessageInterface` | 重新投递（可延迟） |
+| `delete(): bool` | 删除任务 |
+| `getAttempts(): int` / `getMaxAttempts(): int` | 当前尝试次数 / 最大尝试次数 |
+| `getMessage(): MessageInterface` | 底层消息对象 |
 
-// 获取队列实例
-$queue = new Queue($container, $config);
+## 消费任务
 
-// 推送任务到队列
-$message = $queue->push(EmailJob::class, [
-    'to' => 'user@example.com',
-    'subject' => 'Welcome',
-    'content' => 'Thank you for registering!',
-]);
+### 命令行启动
 
-echo "任务ID: " . $message->getMessageId() . PHP_EOL;
+`QueueServiceProvider` 通过服务发现注册了四个命令（入口脚本以你的应用骨架为准，例如 `php bin/larmias`）：
+
+```bash
+# 消费（name 为可选位置参数，指驱动名；--queue/-q 指定队列频道）
+php bin/larmias queue:work
+php bin/larmias queue:work redis --queue=emails
+
+# 查看队列信息
+php bin/larmias queue:info redis
+
+# 清空失败任务
+php bin/larmias queue:flush redis --queue=emails
+
+# 重新加载失败任务
+php bin/larmias queue:reload redis --queue=emails
 ```
 
-### 延迟任务
+`queue:info` 接受驱动名。其余三个命令支持`name`（可选位置参数，驱动名）与 `--queue`（`-q`，队列频道名）。
+
+### 编程方式
 
 ```php
-// 延迟60秒后执行任务
-$queue->push(EmailJob::class, [
-    'to' => 'user@example.com',
-    'subject' => 'Welcome',
-    'content' => 'Thank you for registering!',
-], 60);
+use Larmias\AsyncQueue\Worker;
+
+/** @var Worker $worker */
+$worker = $container->get(Worker::class);
+$worker->run('redis', 'emails');   // run(?name, ?queue)
 ```
 
-### 使用不同的队列
+`QueueInterface` 的自定义实现需要在 `push()` 签名中接收可选的 `$queue` 和 `$maxAttempts`。实现 `WorkerInterface` 时需提供 `run()` 和 `stop()`。
 
-```php
-// 推送到指定队列
-$message = $queue->push(EmailJob::class, $data, 0, 'emails');
-
-// 使用不同的队列驱动
-$redisQueue = $queue->driver('redis');
-$redisStreamQueue = $queue->driver('redisStream');
-```
-
-## 队列驱动
-
-### Redis 驱动
-
-Redis 驱动使用 Redis 的列表和有序集合来实现队列功能：
-
-```php
-// 配置 Redis 驱动
-'redis' => [
-    'driver' => \Larmias\AsyncQueue\Driver\Redis::class,
-    'redis_name' => 'default',
-    'prefix' => 'queue:',
-    'name' => 'default',
-    'handle_timeout' => 0,
-    'timeout' => 1,
-    'timespan' => 3,
-],
-```
-
-Redis 驱动使用以下键结构：
-
-- `{prefix}{name}:waiting` - 等待处理的任务列表
-- `{prefix}{name}:reserved` - 正在处理的任务（有序集合）
-- `{prefix}{name}:delayed` - 延迟执行的任务（有序集合）
-- `{prefix}{name}:failed` - 失败的任务列表
-- `{prefix}{name}:timeout` - 超时的任务列表
-
-### Redis Stream 驱动
-
-Redis Stream 驱动使用 Redis 5.0+ 的 Stream 数据结构实现队列功能：
-
-```php
-// 配置 Redis Stream 驱动
-'redisStream' => [
-    'driver' => \Larmias\AsyncQueue\Driver\RedisStream::class,
-    'redis_name' => 'default',
-    'prefix' => 'queue:',
-    'name' => 'default',
-    'handle_timeout' => 0,
-    'timeout' => 1,
-    'timespan' => 3,
-],
-```
-
-## 任务状态管理
-
-### 任务确认
-
-任务处理成功后，需要调用 `ack()` 方法确认任务：
-
-```php
-public function handle(JobInterface $job): void
-{
-    try {
-        // 处理任务逻辑
-        $this->processTask($job->getData());
-
-        // 任务处理成功，确认任务
-        $job->ack();
-    } catch (\Exception $e) {
-        // 任务处理失败，标记为失败
-        $job->fail();
-        throw $e;
-    }
-}
-```
-
-### 任务重试
-
-```php
-public function handle(JobInterface $job): void
-{
-    try {
-        // 处理任务逻辑
-        $this->processTask($job->getData());
-
-        // 任务处理成功，确认任务
-        $job->ack();
-    } catch (\Exception $e) {
-        // 检查重试次数
-        if ($job->getAttempts() < $job->getMaxAttempts()) {
-            // 重新加载任务，延迟10秒后重试
-            $job->reload(10);
-        } else {
-            // 超过最大重试次数，标记为失败
-            $job->fail();
-        }
-        throw $e;
-    }
-}
-```
-
-### 任务删除
-
-```php
-// 手动删除任务
-$job->delete();
-```
+`Worker::run()` 会调用驱动的 `consumer()` 持续消费；`stop()` 停止，`isRunning()` 查询状态。定时器模式下，内置驱动每轮最多处理 64 条，空闲后等待 1 秒。驱动内部在协程环境（`isTrueAsync()`）下会用 `Concurrent` 并发处理任务。
 
 ## 队列管理
 
-### 获取队列信息
+通过驱动的 `info()`、`flush()`、`reloadFailMessage()`、`reloadTimeoutMessage()` 管理队列：
 
 ```php
-use Larmias\AsyncQueue\Driver\Redis;
+$driver = $container->get(QueueInterface::class)->driver('redis');
 
-$driver = new Redis($config);
-$info = $driver->info('emails');
+$info = $driver->info('emails');      // QueueInfoInterface
+$info->getWaiting();                  // 等待投递的任务数
+$info->toArray()['processing'];       // 已投递、正在处理的任务数
+$info->getDelayed();                  // 延迟任务数
+$info->getFailed();                   // 失败任务数
+$info->getTimeout();                  // 超时任务数
 
-echo "等待任务数: " . $info->getWaiting() . PHP_EOL;
-echo "延迟任务数: " . $info->getDelayed() . PHP_EOL;
-echo "失败任务数: " . $info->getFailed() . PHP_EOL;
-echo "超时任务数: " . $info->getTimeout() . PHP_EOL;
+$driver->reloadFailMessage('emails');    // 重载失败任务，返回数量
+$driver->reloadTimeoutMessage('emails'); // 重载超时任务，返回数量
+
+$driver->flush('emails', 'failed');   // 清空指定类型
+$driver->flush('emails');             // 清空失败任务
 ```
 
-### 重新加载失败任务
+## 事件
+
+消费过程会派发四个事件，均继承自 `Larmias\AsyncQueue\Events\Event`，公共只读属性 `$message` 为消息对象：
+
+| 事件 | 说明 |
+| --- | --- |
+| `BeforeHandle` | 任务处理前 |
+| `AfterHandle` | 任务成功后 |
+| `RetryHandle` | 任务重试，额外属性 `$throwable` |
+| `FailedHandle` | 任务失败，额外属性 `$throwable` |
+
+监听示例（监听器实现 `ListenerInterface`，与 [事件](../core/event.md) 一致）：
 
 ```php
-// 重新加载所有失败任务
-$count = $driver->reloadFailMessage('emails');
-echo "重新加载了 {$count} 个失败任务" . PHP_EOL;
+use Larmias\AsyncQueue\Events\BeforeHandle;
+use Larmias\Event\Contracts\ListenerInterface;
 
-// 重新加载所有超时任务
-$count = $driver->reloadTimeoutMessage('emails');
-echo "重新加载了 {$count} 个超时任务" . PHP_EOL;
+class MyQueueListener implements ListenerInterface
+{
+    public function listen(): array
+    {
+        return [BeforeHandle::class];
+    }
+
+    public function process(object $event): void
+    {
+        // $event->message 是 MessageInterface
+        echo $event->message->getHandler();
+    }
+}
 ```
 
-### 清空队列
+组件自带 `QueueHandleListener`，默认监听这四个事件并记录 `queue` 通道日志。
 
-```php
-// 清空指定类型的队列
-$driver->flush('emails', 'failed');
-$driver->flush('emails', 'timeout');
+::: warning 事件字段
+事件对象提供的是公共属性 `$message`（以及 `$throwable`），**没有** `getMessage()` / `getThrowable()` 方法。
+:::
 
-// 清空所有失败任务
-$driver->flush('emails');
-```
+## 驱动键结构
 
-## 命令行工具
+### Redis 驱动
 
-队列组件提供了几个有用的命令行工具：
+使用 List + Sorted Set 实现，键格式（`{prefix}{name}` 后接后缀）：
 
-### queue:info
+| 后缀 | 用途 |
+| --- | --- |
+| `:waiting` | 待处理任务列表 |
+| `:processing` | 阻塞读取后等待领取的任务，进程退出后由后续消费者接管 |
+| `:reserved` | 处理中的任务（`handle_timeout > 0` 时用于超时检测） |
+| `:delayed` | 延迟任务（有序集合） |
+| `:failed` | 失败任务 |
+| `:timeout` | 超时任务 |
 
-查看队列信息：
+### Redis Stream 驱动
 
-```bash
-# 查看默认队列信息
-php bin/larmias.php queue:info
+基于 Redis 5.0+ Stream 与消费组（`prepareGroup()` 初始化），配置多一个 `maxlength` / `approximate` 控制流长度。提前读到的延迟任务保留原 Stream ID，消费组以有序集合记录到期时间。到期前反复轮询不会追加 Stream 条目。
 
-# 查看指定队列信息
-php bin/larmias.php queue:info redis --queue=emails
-```
+## 自定义驱动
 
-### queue:flush-failed
-
-清空失败任务：
-
-```bash
-# 清空默认队列的失败任务
-php bin/larmias.php queue:flush-failed
-
-# 清空指定队列的失败任务
-php bin/larmias.php queue:flush-failed redis --queue=emails
-```
-
-### queue:reload-failed
-
-重新加载失败任务：
-
-```bash
-# 重新加载默认队列的失败任务
-php bin/larmias.php queue:reload-failed
-
-# 重新加载指定队列的失败任务
-php bin/larmias.php queue:reload-failed redis --queue=emails
-```
-
-## 事件系统
-
-队列组件提供了多个事件，可以在任务处理的不同阶段执行自定义逻辑：
-
-```php
-use Larmias\Event\EventDispatcher;
-
-// 注册事件监听器
-$eventDispatcher = new EventDispatcher();
-
-// 任务处理前事件
-$eventDispatcher->listen(BeforeHandle::class, function (BeforeHandle $event) {
-    echo "任务开始处理: " . $event->getMessage()->getMessageId() . PHP_EOL;
-});
-
-// 任务处理后事件
-$eventDispatcher->listen(AfterHandle::class, function (AfterHandle $event) {
-    echo "任务处理完成: " . $event->getMessage()->getMessageId() . PHP_EOL;
-});
-
-// 任务重试事件
-$eventDispatcher->listen(RetryHandle::class, function (RetryHandle $event) {
-    echo "任务重试: " . $event->getMessage()->getMessageId() .
-         ", 第 " . $event->getMessage()->getAttempts() . " 次重试" . PHP_EOL;
-});
-
-// 任务失败事件
-$eventDispatcher->listen(FailedHandle::class, function (FailedHandle $event) {
-    echo "任务失败: " . $event->getMessage()->getMessageId() . PHP_EOL;
-});
-```
-
-## 高级用法
-
-### 自定义队列驱动
-
-可以通过实现 `QueueDriverInterface` 接口来创建自定义队列驱动：
+实现 `QueueDriverInterface` 或使用基类 `Larmias\AsyncQueue\Driver\QueueDriver`。主要方法：
 
 ```php
 use Larmias\AsyncQueue\Contracts\QueueDriverInterface;
 use Larmias\AsyncQueue\Contracts\MessageInterface;
 
-class CustomQueueDriver implements QueueDriverInterface
+interface QueueDriverInterface
 {
-    public function push(MessageInterface $message, int $delay = 0): MessageInterface
-    {
-        // 实现推送任务逻辑
-    }
-
-    public function pop(float $timeout = 0, ?string $queue = null): ?MessageInterface
-    {
-        // 实现获取任务逻辑
-    }
-
-    public function ack(MessageInterface $message): bool
-    {
-        // 实现确认任务逻辑
-    }
-
-    public function fail(MessageInterface $message): bool
-    {
-        // 实现任务失败逻辑
-    }
-
-    public function delete(MessageInterface $message): bool
-    {
-        // 实现删除任务逻辑
-    }
-
-    // 实现其他必要方法...
+    public function push(MessageInterface $message, int $delay = 0): MessageInterface;
+    public function pop(float $timeout = 0, ?string $queue = null): ?MessageInterface;
+    public function ack(MessageInterface $message): bool;
+    public function fail(MessageInterface $message): bool;
+    public function retry(MessageInterface $message, int $delay = 0): ?MessageInterface;
+    public function delete(MessageInterface $message): bool;
+    public function consumer(?string $queue = null, ?float $waitTime = null): void;
+    public function flush(?string $queue = null, ?string $type = null): bool;
+    public function info(?string $queue = null): QueueInfoInterface;
+    public function reloadFailMessage(?string $queue = null): int;
+    public function reloadTimeoutMessage(?string $queue = null): int;
+    public function getConfig(?string $key = null, mixed $default = null): mixed;
 }
 ```
 
-### 任务中间件
+::: warning
+组件**没有**内置的 `JobMiddleware` 抽象类或任务中间件机制。原文中的「任务中间件」示例属于通用设想，并非本组件 API。如需在任务处理前后插入逻辑，请使用上面的事件系统，或在自己的 `JobHandlerInterface` 实现中包装。
+:::
 
-可以使用中间件模式处理任务：
+## 服务提供者
 
-```php
-abstract class JobMiddleware
-{
-    abstract public function handle(JobInterface $job, callable $next): void;
-}
+`QueueServiceProvider`：
 
-class LoggingMiddleware extends JobMiddleware
-{
-    public function handle(JobInterface $job, callable $next): void
-    {
-        $startTime = microtime(true);
-
-        // 记录任务开始
-        echo "任务开始: " . $job->getMessage()->getMessageId() . PHP_EOL;
-
-        try {
-            // 执行下一个中间件或任务处理器
-            $next($job);
-
-            // 记录任务完成
-            $endTime = microtime(true);
-            echo "任务完成: " . $job->getMessage()->getMessageId() .
-                 ", 耗时: " . ($endTime - $startTime) . " 秒" . PHP_EOL;
-        } catch (\Exception $e) {
-            // 记录任务失败
-            echo "任务失败: " . $job->getMessage()->getMessageId() .
-                 ", 错误: " . $e->getMessage() . PHP_EOL;
-            throw $e;
-        }
-    }
-}
-```
-
-### 任务序列化
-
-任务数据会被序列化存储，确保数据可序列化：
-
-```php
-class ComplexJob implements JobHandlerInterface
-{
-    public function handle(JobInterface $job): void
-    {
-        $data = $job->getData();
-
-        // 确保对象可序列化
-        $user = unserialize($data['user']);
-
-        // 处理任务
-        $this->processUser($user);
-
-        $job->ack();
-    }
-}
-
-// 推送任务时确保数据可序列化
-$queue->push(ComplexJob::class, [
-    'user' => serialize($user),
-]);
-```
+- `register()`：`bindIf` 注册 `QueueInterface` → `Queue`，并通过服务发现注册四个命令；
+- `boot()`：注册配置发布 `publish/async_queue.php` → `config/async_queue.php`。

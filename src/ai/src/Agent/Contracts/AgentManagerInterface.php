@@ -15,7 +15,7 @@ interface AgentManagerInterface
      * 装配一个 Agent 实例，线程未指定时自动解析.
      * @param string $name 配置别名或 Agent 类名
      */
-    public function make(string $name, ?string $threadId = null): LarmiasAgentInterface;
+    public function make(string $name, ?string $threadId = null): AgentInterface;
 
     /**
      * 执行一次对话并返回助手消息.
