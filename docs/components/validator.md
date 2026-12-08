@@ -1,18 +1,6 @@
 # 验证
 
-`larmias/validation` 用于校验数组数据与 HTTP 请求数据，包含三层能力：
-
-```text
-Validator           规则执行器：passes / fails / validated / errors / scene / batch
- ├── RuleSet        一条字段的规则集合，解析 'a|b:1,2' 或数组写法
- │     └── Rule    单个规则（名称 + 参数），负责别名归一化
- ├── Concerns\ValidateRules   55 个内置规则的实现（validateXxx）
- └── ValidateUtils  类型/格式/尺寸判定的原子函数
-
-ValidatorFactory    Validator 的创建入口（可替换实现）
-Request\FormRequest 把请求验证封装成类（ValidatesWhenResolved）
-Middleware\ValidationMiddleware  执行注解验证与 FormRequest
-Provider\ValidatorServiceProvider  绑定契约 + 注入翻译器
+`larmias/validation` 用于校验数组数据与 HTTP 请求数据。
 ```
 
 ## 安装与注册
@@ -20,20 +8,6 @@ Provider\ValidatorServiceProvider  绑定契约 + 注入翻译器
 ```bash
 composer require larmias/validation
 ```
-
-包通过 `extra.larmias.providers` 自动注册 `ValidatorServiceProvider`，它在 `register()` 里做三件事：
-
-```php
-$this->container->bind(ValidatorInterface::class, Validator::class);
-$this->container->bind(ValidatorFactoryInterface::class, ValidatorFactory::class);
-Validator::maker(function (Validator $validator) {
-    if ($this->container->has(TranslatorInterface::class)) {
-        $validator->setTranslator($this->container->get(TranslatorInterface::class));
-    }
-});
-```
-
-需要注意 `Validator::maker()` 是**静态**注册：注册后创建的所有 `Validator` 都会执行这些回调；注册之前已经创建的实例不受影响。
 
 ## 快速开始
 

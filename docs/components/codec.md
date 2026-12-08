@@ -10,7 +10,7 @@ composer require larmias/codec
 
 ## JSON
 
-`Larmias\Codec\Json` 提供静态方法，编码/解码失败统一抛 `InvalidArgumentException`（把底层异常包装后重新抛出）。
+`Larmias\Codec\Json` 提供静态方法，编码/解码失败统一抛 `InvalidArgumentException`（底层 `JSON_THROW_ON_ERROR` 抛出的异常会被包装）。
 
 ```php
 use Larmias\Codec\Json;
@@ -22,20 +22,12 @@ $data = Json::decode($json);        // 默认转关联数组
 $obj  = Json::decode($json, false); // 第二个参数 false 返回对象
 ```
 
-方法签名：
-
 ```php
 Json::encode(mixed $data, int $flags = JSON_UNESCAPED_UNICODE, int $depth = 512): string
 Json::decode(string $json, bool $assoc = true, int $depth = 512, int $flags = 0): mixed
 ```
 
-::: tip 与接口对象协作
-`encode()` 会检查两个契约：
-- 实现 `Jsonable` → 调用其 `toJson($flags)`；
-- 实现 `Arrayable` → 调用其 `toArray()` 后再编码。
-
-编码时底层强制加上 `JSON_THROW_ON_ERROR`，因此非法数据（如 `INF`）会抛 `InvalidArgumentException` 而不是返回 `false`。
-:::
+`encode()` 支持契约对象：实现 `Jsonable` 时调用其 `toJson($flags)`，实现 `Arrayable` 时先 `toArray()` 再编码。
 
 ## XML
 
@@ -47,11 +39,11 @@ $array = Xml::toArray($xml);
 ```
 
 - `toXml(mixed $data, ?SimpleXMLElement $parentNode = null, string $root = 'root'): string`
-- `toArray(string $xml): array`
+- `toArray(string $xml): array`：非法 XML 抛 `InvalidArgumentException: Syntax error.`
 
 ## SecureBase64
 
-URL 安全的 Base64 变体：编码时把 `+` → `-`、`/` → `_`，并去掉尾部 `=`；解码时反向还原并补齐 padding。
+URL 安全的 Base64 变体：编码时把 `+` → `-`、`/` → `_` 并去掉尾部 `=`，解码时反向还原并补齐 padding。
 
 ```php
 use Larmias\Codec\SecureBase64;
@@ -70,8 +62,8 @@ $decoded = SecureBase64::decode($encoded); // string|false
 
 | 实现 | 说明 |
 | --- | --- |
-| `JsonPacker` | 底层调用 `Json::encode()` / `Json::decode()`，unpack 返回数组 |
-| `PhpSerializerPacker` | 使用 `serialize()` / `unserialize()`，可保留 PHP 类型 |
+| `JsonPacker` | 调用 `Json::encode()` / `Json::decode()`，unpack 返回数组 |
+| `PhpSerializerPacker` | 使用 `serialize()` / `unserialize()`，可保留 PHP 类型；纯数字字符串直接原样返回（兼容旧格式）；非法数据返回 `false` |
 | `SecureBase64Packer` | 使用 `SecureBase64` 编解码，`unpack()` 返回 `string\|false` |
 
 ```php
@@ -88,11 +80,11 @@ $data = $packer->unpack($payload);
 
 ## 帧协议（Protocol）
 
-协议实现 `Larmias\Contracts\ProtocolInterface`，它继承 `PackerInterface` 并额外定义 `input(mixed $data): int`（用于判断一帧的长度）。
+协议实现 `Larmias\Contracts\ProtocolInterface`，它继承 `PackerInterface` 并额外定义 `input(mixed $data): int`（返回当前帧长度，数据不足返回 `0`）。
 
 ### FrameProtocol
 
-定长头 + 长度前缀协议，用 4 字节大端序（`N`）表示整帧长度（含头部）：
+定长头 + 长度前缀协议，用 4 字节大端序（`N`）表示**整帧长度（含头部）**：
 
 ```php
 use Larmias\Codec\Protocol\FrameProtocol;
@@ -102,12 +94,12 @@ FrameProtocol::HEADER_SIZE;   // 4
 FrameProtocol::HEADER_STRUCT; // 'Nlength'
 FrameProtocol::HEADER_PACK;   // 'N'
 
-$packet = $protocol->pack('hello');      // 4 字节长度 + 数据
-$length = $protocol->input($packet);     // 整帧长度，数据不足 4 字节时返回 0
-$body   = $protocol->unpack($packet);    // 去掉 4 字节头后的内容
+$packet = $protocol->pack('hello');      // 4 字节长度 + 数据，共 9 字节
+$length = $protocol->input($packet);     // 9；数据不足 4 字节时返回 0
+$body   = $protocol->unpack($packet);    // 'hello'（去掉 4 字节头）
 ```
 
-`input()` 用于 TCP 服务的粘包处理：数据不足 4 字节返回 0，头部非法抛 `RuntimeException('Invalid Header')`。JSON-RPC 组件默认使用此协议。
+JSON-RPC 组件默认使用此协议。
 
 ### TextProtocol
 
@@ -121,9 +113,13 @@ $protocol->setEof("\r\n");
 $protocol->getEof();             // "\r\n"
 
 $packet = $protocol->pack('hi'); // "hi\r\n"
-$length = $protocol->input($packet); // 分隔符位置 + 1，找不到返回 0
-$body   = $protocol->unpack($packet); // rtrim 掉分隔符
+$length = $protocol->input($packet); // 分隔符位置 + 1
+$body   = $protocol->unpack($packet); // 去掉尾部分隔符字符
 ```
+
+::: warning 多字节分隔符的限制
+`input()` 固定返回「分隔符位置 + 1」，`unpack()` 用 `rtrim()` 按**字符集合**去除尾部字符。对 `\r\n` 等**多字节分隔符**，两者都不精确：`input()` 返回的长度偏小，`unpack()` 会移除尾部所有 `\r` / `\n` 字符。建议使用默认的单字节 `\n`，或避免依赖多字节分隔符的精确帧长。
+:::
 
 ## 自定义打包器 / 协议
 

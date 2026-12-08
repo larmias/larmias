@@ -8,12 +8,12 @@
 composer require larmias/view
 ```
 
-`ViewServiceProvider` 注册配置发布。发布后的 `config/view.php`：
+`ViewServiceProvider` 用 `bindIf` 绑定 `ViewInterface` → `View`，并注册配置发布。发布后的 `config/view.php`：
 
 ```php
 return [
     'driver' => \Larmias\View\Driver\Blade::class,
-    'view_path' => null,        // 模板路径，字符串或数组；构造时会统一为数组
+    'view_path' => null,        // 模板路径，字符串或数组；构造时统一为数组
     'tpl_cache' => true,        // 是否启用编译缓存
     'tpl_begin' => '{{',
     'tpl_end' => '}}',
@@ -26,25 +26,25 @@ return [
 
 | 配置 | 说明 |
 | --- | --- |
-| `driver` | 视图驱动类，需实现驱动契约；默认 `Blade` |
-| `view_path` | 模板搜索路径。`View` 构造时若是字符串会转为数组，可再用 `addLocation()` 追加 |
+| `driver` | 视图驱动类，需实现 `ViewInterface`；默认 `Blade` |
+| `view_path` | 模板搜索路径，可用 `addLocation()` 追加 |
 | `view_suffix` | 模板后缀，同样在构造时统一为数组 |
-| `tpl_cache` / `view_cache_path` | 编译缓存开关与目录；依赖 `view_cache_path` 可写 |
-| `tpl_*` | 输出标签定界符，交给 Blade 编译器 |
+| `tpl_cache` / `view_cache_path` | 编译缓存开关与目录；为 `null` 时不写缓存文件 |
+| `tpl_begin` / `tpl_end` | 普通输出标签定界符（**转义输出**） |
+| `tpl_raw_begin` / `tpl_raw_end` | 原样输出标签定界符 |
 
-命名空间不带在默认配置里，需运行时通过 `addNamespace()` 添加。
+命名空间默认不在配置里，需运行时通过 `addNamespace()` 添加。
 
 ## 基本使用
 
-从容器取 `Larmias\View\View`：
+从容器取 `ViewInterface`（或 `View`）：
 
 ```php
-use Larmias\View\View;
+use Larmias\Contracts\ViewInterface;
 
-/** @var View $view */
-$view = $container->get(View::class);
+/** @var ViewInterface $view */
+$view = $container->get(ViewInterface::class);
 
-// 渲染模板，第二参传入变量
 $html = $view->render('welcome', ['name' => 'World']);
 $html = $view->render('user.profile', ['user' => $user, 'title' => '用户资料']);
 ```
@@ -54,12 +54,12 @@ $html = $view->render('user.profile', ['user' => $user, 'title' => '用户资料
 | 方法 | 说明 |
 | --- | --- |
 | `render(string $path, array $vars = []): string` | 渲染模板，转发到当前驱动 |
-| `with(array|string $name, mixed $value = null): ViewInterface` | 绑定变量（可传数组或键值对），转发到驱动 |
+| `with(array|string $name, mixed $value = null): ViewInterface` | 绑定变量（数组或键值对），转发到驱动 |
 | `addLocation(string $location): void` | 追加模板搜索路径 |
 | `addNamespace(string $namespace, array|string $hints): void` | 注册命名空间 |
-| `driver(): ViewInterface` | 取当前驱动实例（按 driver 类缓存在上下文中） |
+| `driver(): ViewInterface` | 取当前驱动实例（按驱动类缓存在上下文中） |
 
-`with()` 可链式调用；`__call()` 会把未知方法转发到驱动，并处理 `withXxx()` 形式的调用（如 `$view->withName('John')`）。
+`with()` 可链式调用；未知方法转发到驱动，`withXxx()` 形式会转成 `with('xxx', 值)`。渲染后驱动会清空已绑定变量，因此每次 `render()` 需重新 `with()` 或通过第二参数传入：
 
 ```php
 $html = $view->with('name', 'John')->with('age', 25)->render('profile');
@@ -69,18 +69,19 @@ $html = $view->render('profile', ['name' => 'John']);
 
 ## Blade 模板语法
 
-Blade 驱动支持以下核心指令（编译在 `BladeCompiler` 中）：
-
 ### 输出
 
 ```blade
-{{ $name }}              {{-- 转义输出 --}}
-{!! $content !!}         {{-- 不转义原样输出 --}}
-{{{ $value }}}           {{-- 显式转义输出 --}}
-{{ $name ?? 'Guest' }}   {{-- 默认值 --}}
+{{ $name }}              {{-- 转义输出：经 e() 处理 --}}
+{!! $content !!}         {{-- 原样输出，不转义 --}}
+{{ $name or 'Guest' }}   {{-- 默认值：变量未设置时用右侧值 --}}
 ```
 
-转义使用组件自带的 `e()` 函数。
+转义使用组件自带的 `e()` 函数（`htmlentities`，`ENT_QUOTES`、`UTF-8`、不重复转义已有实体）。
+
+::: warning 三花括号不可用
+Laravel 的三花括号写法在本组件**无法正确编译**：默认 `tpl_begin/tpl_end` 被注册为转义标签后，三花括号会被解析成错误的 PHP。需要转义就用双花括号标签，原样输出用原样输出标签（`{!! !!}`）。
+:::
 
 ### 控制结构
 
@@ -94,18 +95,19 @@ Blade 驱动支持以下核心指令（编译在 `BladeCompiler` 中）：
 @endif
 
 @unless($condition) ... @endunless
-@empty($records) ... @endempty
 
 @for ($i = 0; $i < 10; $i++) ... @endfor
 @foreach ($users as $user) ... @endforeach
 @forelse ($users as $user) ... @empty ... @endforelse
 @while ($condition) ... @endwhile
-
-@break
-@continue
 ```
 
-`@foreach` 内可用 `$loop` 变量（`first` / `last` / `iteration` 等，由 `Factory::addLoop()` 提供）。
+`@foreach` 内可用 `$loop` 变量（`first` / `last` / `iteration` 等）。
+
+::: warning `@break` / `@continue` 与独立 `@empty` 不可用
+- `@break` / `@continue` 当前编译结果有误（生成非法 PHP），请勿使用；可用普通 PHP 语句 `<?php break; ?>` 代替。
+- `@empty` 只是 `@forelse` 的空分支，**没有**独立的 `@empty($records) ... @endempty` 写法，`@endempty` 不会被编译。
+:::
 
 ### 模板继承与区块
 
@@ -133,7 +135,7 @@ Blade 驱动支持以下核心指令（编译在 `BladeCompiler` 中）：
 
 其他区块指令：`@show`、`@append`、`@overwrite`、`@stop`。
 
-### 组件与插槽
+### 组件、包含与注释
 
 ```blade
 {{-- components/alert.blade.php --}}
@@ -142,23 +144,16 @@ Blade 驱动支持以下核心指令（编译在 `BladeCompiler` 中）：
 {{-- 使用 --}}
 @component('components.alert', ['type' => 'success'])
     操作成功！
+@slot('title') 标题 @endslot
 @endcomponent
 
-@slot('title') 标题 @endslot
-```
-
-### 包含子视图
-
-```blade
 @include('header')
 @include('user.profile', ['user' => $user])
-```
 
-### 注释
-
-```blade
 {{-- 这段不会输出到页面 --}}
 ```
+
+另有 `@each('view', $items, 'item')` 用于循环渲染子视图。
 
 ### 自定义指令
 
@@ -180,7 +175,7 @@ $blade->directive('datetime', function ($expression) {
 ```
 
 ::: warning 指令范围
-本驱动是 Laravel Blade 的**精简移植**：支持上面的核心指令，**不支持** `@auth` / `@guest` / `@csrf` / `@method` / `@error` 等 Laravel 框架专属指令，也没有 `BladeCompiler::if()`（自定义条件指令）方法。需要类似功能请用自定义指令或直接写 PHP 表达式。
+本驱动是 Laravel Blade 的**精简移植**，不支持 `@auth` / `@guest` / `@csrf` / `@method` / `@error` 等框架专属指令（未识别的指令会原样输出），也没有 `BladeCompiler::if()` 自定义条件指令方法。
 :::
 
 ## 命名空间
@@ -196,19 +191,13 @@ $html = $view->render('admin::dashboard');
 
 ## 自定义驱动
 
-视图驱动需实现 `ViewInterface`（`render()` / `with()` / `addLocation()` / `addNamespace()`）。参考 `Driver\Blade`：
-
-- 通过 `initialize()` 或构造参数接收配置；
-- `render(string $path, array $vars = []): string` 返回渲染后的字符串；
-- 在配置 `driver` 中替换为自定义类。
+视图驱动需实现 `ViewInterface`（`render()` / `with()` / `addLocation()` / `addNamespace()`）。可继承 `Larmias\View\Driver\Driver` 基类，它提供 `with()` 的变量保存与 `initialize()` 注入钩子；然后修改配置中的 `driver` 为自定义类。
 
 ## 辅助函数
 
-组件自带的辅助函数定义在 `Larmias\View\Driver\Blade\helpers.php`，只有两个：
+组件通过 Composer `files` 自动加载 `Larmias\View\Driver\Blade\helpers.php`，只提供两个函数：
 
 - `e(string $value): string` —— HTML 转义；
 - `array_except(array $array, array|string $keys): array` —— 排除指定键。
 
-::: warning
-模板中不存在 Laravel 的 `url()` / `route()` / `asset()` / `csrf_field()` / `old()` / `auth()` / `session()` / `request()` / `__()` 等全局辅助函数。原文「辅助函数」整段属于 Laravel 文档内容，在本组件中不可用。需要时在应用里自行定义函数并注入模板变量。
-:::
+模板中不存在 Laravel 的 `url()` / `route()` / `asset()` / `csrf_field()` / `old()` / `auth()` / `session()` / `request()` / `__()` 等全局函数；需要时请在应用中自行定义并注入模板变量。

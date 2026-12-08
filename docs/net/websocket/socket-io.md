@@ -2,16 +2,16 @@
 
 `larmias/websocket-server` 提供 WebSocket 服务与 Socket.IO 协议支持：命名空间、房间、事件系统与消息推送。它依赖[运行容器](/core/engine)提供底层 Worker。
 
-## 安装
+## 安装与注册
 
 ```bash
 composer require larmias/websocket-server
 ```
 
-服务提供者 `WebSocketServerServiceProvider` 会注册这些默认绑定（均用 `bindIf`，可覆盖）：
+`WebSocketServerServiceProvider` 用 `bindIf` 注册以下默认绑定（均可覆盖）：
 
 | 契约 | 默认实现 |
-|---|---|
+| --- | --- |
 | `ConnectionManagerInterface` | `ConnectionManager` |
 | `RoomInterface` | `Room\Memory`（内存房间） |
 | `PusherInterface` | `Emitter\Pusher` |
@@ -20,11 +20,11 @@ composer require larmias/websocket-server
 | `SidProviderInterface` | `SidProvider\LocalSidProvider` |
 | `EncoderInterface` | `SocketIO\Parser\Encoder` |
 
-若容器中有注解组件，还会注册 `#[IONamespace]`、`#[Event]` 两个注解到 `EventHandler`。
+若容器中有注解组件，还会注册 `#[IONamespace]`、`#[Event]` 两个注解，由 `EventHandler` 处理。
 
 ## 启动服务器
 
-把 WebSocket Worker 加入运行容器（`tests/WebSocketServer/server.php` 的权威写法）：
+把 WebSocket Worker 加入运行容器（见 `tests/WebSocketServer/server.php`）：
 
 ```php
 use Larmias\Engine\Constants\Event;
@@ -62,17 +62,15 @@ Kernel::make($app->getContainer())
     ->run();
 ```
 
-要点：
+- Worker 类型用 `WorkerType::WEBSOCKET_SERVER`；
+- 事件在 `ON_WORKER_START` 回调中通过 `IO::of()` 注册；
+- `EventInterface::ON_CONNECT` = `'connect'`、`ON_DISCONNECT` = `'disconnect'` 是内置事件；**没有 `connection` 事件**。
 
-- Worker 类型是 `WorkerType::WEBSOCKET_SERVER`；
-- 回调由 `EventBuilder::fromClass(WebSocketServer::class)` 生成，事件路由在 `ON_WORKER_START` 中注册；
-- `EventInterface::ON_CONNECT` = `'connect'`、`ON_DISCONNECT` = `'disconnect'`，是框架内置事件。**没有 `connection` 事件**，别照搬其它 Socket.IO 实现的写法。
+心跳间隔与超时读取 `config('websocket.ping_interval')` / `config('websocket.ping_timeout')`（毫秒），默认 `2500` / `6000`。
 
-心跳配置读取 `config('websocket.ping_interval')` / `config('websocket.ping_timeout')`（毫秒），源码默认 `2500` / `6000`。
+## 事件监听
 
-## IO 与命名空间
-
-`IO::of(string $nsp = '/')` 返回一个 `IO` 实例（每次都是新实例，共享底层的房间与事件注册表）：
+`IO::of(string $nsp = '/')` 返回指定命名空间的 `IO` 实例：
 
 ```php
 use Larmias\WebSocketServer\SocketIO\IO;
@@ -89,7 +87,9 @@ $io->on('message', function (Socket $socket, mixed $data) {
 });
 ```
 
-`IO` 提供 `on(name, handler)`、`getNamespace()`，并通过 `Emitter` trait 提供 `to()` / `in()` / `emit()` / `getSid()`。
+::: warning 同名事件只保留一个处理器
+`on()` 以「命名空间 + 事件名」为键保存处理器，重复注册同一事件会覆盖先前处理器。
+:::
 
 ### 注解方式
 
@@ -97,10 +97,10 @@ $io->on('message', function (Socket $socket, mixed $data) {
 use Larmias\WebSocketServer\Annotation\IONamespace;
 use Larmias\WebSocketServer\Annotation\Event;
 
-#[IONamespace('/chat')]          // 构造参数是 nsp
+#[IONamespace('/chat')]          // 构造参数为命名空间
 class ChatHandler
 {
-    #[Event]                     // 不传参时事件名取方法名
+    #[Event]                     // 不传参时事件名取方法名 onConnect
     public function onConnect(Socket $socket) { /* ... */ }
 
     #[Event('message')]          // 显式指定事件名
@@ -108,17 +108,17 @@ class ChatHandler
 }
 ```
 
-`EventHandler` 会把注解方法注册为对应命名空间的事件处理器；方法名作为默认事件名。
+未标注 `#[IONamespace]` 的类，其事件注册到默认命名空间 `/`。
 
 ## Socket 连接
 
-事件回调第一个参数是 `Socket` 实例（由 `SocketIOHandler` 在触发事件时注入），其后是客户端发送的数据：
+事件回调的第一个参数是 `Socket` 实例，其后是客户端发送的数据：
 
 ```php
 use Larmias\WebSocketServer\SocketIO\Socket;
 
 $io->on('joinRoom', function (Socket $socket, mixed $data) {
-    $socket->getSid();        // Socket.IO 会话 ID（由 SidProvider 提供）
+    $socket->getSid();        // Socket.IO 会话 ID
     $socket->getId();         // 底层连接 ID（int）
     $socket->getNamespace();  // 当前命名空间
     $socket->getConnection(); // 底层 ConnectionInterface
@@ -127,39 +127,39 @@ $io->on('joinRoom', function (Socket $socket, mixed $data) {
     $socket->isClosed();      // 是否已关闭
     $socket->close(): bool;   // 关闭连接
 
-    $socket->join('room1');                 // 加入房间（可传数组）
+    $socket->join('room1');                 // 加入房间，可传字符串或数组
     $socket->leave(['room1', 'room2']);     // 离开房间
 });
 ```
 
-`Socket` 同样 `use Emitter`，因此也能直接 `to()` / `in()` / `emit()` 推送消息。
+默认的 `LocalSidProvider` 中，sid 就是连接 ID 的字符串形式。`Socket` 也可直接用 `to()` / `in()` / `emit()` 推送消息。
 
 ## 房间
 
-房间由 `RoomInterface` 管理，默认 `Room\Memory` 实现 `join(id, rooms)` / `leave(id, rooms)` / `getClients(room)`。加入房间后，推送时 `Pusher` 会把房间名解析为该房间内的所有 sid。
+房间由 `RoomInterface` 管理，提供 `join(id, rooms)` / `leave(id, rooms)` / `getClients(room)`。默认 `Room\Memory` 为内存实现；另有基于 Redis 的 `Room\Redis`（需容器提供 `RedisFactoryInterface`）。内存实现中字符串房间名按逗号分隔。
 
 ```php
 $io->on('joinRoom', function (Socket $socket, mixed $data) {
-    $socket->join($data);   // data 可为房间名字符串或数组
+    $socket->join($data);
 });
 
 // 向房间广播
 $io->in('room1')->emit('message', 'Hello room');
 ```
 
-## 消息推送（Emitter）
+## 消息推送
 
-`IO` 与 `Socket` 都通过 `Emitter` trait 获得推送能力，内部会创建一个 `PusherInterface` 实例：
+`IO` 与 `Socket` 都提供以下推送方法：
 
 | 方法 | 行为 |
-|---|---|
-| `to(...$values): PusherInterface` | 添加目标 sid/房间，并**自动排除当前 sid**（`except($this->getSid())`） |
-| `in(...$values): PusherInterface` | 添加目标 sid/房间，**不排除**当前 sid |
-| `emit(string $event, ...$data): void` | 向**当前 sid** 发送事件（IO 的 sid 为 -1，一般用于 Socket 回调内） |
-| `getSid(): string` | 当前 sid（IO 为 -1 对应的值，Socket 为真实会话 ID） |
+| --- | --- |
+| `to(...$values): PusherInterface` | 指定目标 sid/房间，并**排除当前连接** |
+| `in(...$values): PusherInterface` | 指定目标 sid/房间，**不排除**当前连接 |
+| `emit(string $event, ...$data): void` | 向**当前连接**发送事件 |
+| `getSid(): string` | 当前 sid |
 
 ```php
-// Socket 回调内：向房间其他人广播（to 自动排除自己）
+// 向房间其他人广播（to 自动排除自己）
 $socket->to('room1')->emit('message', 'Hello others');
 
 // 向房间所有人（包括自己）
@@ -170,45 +170,10 @@ $socket->emit('reply', 'ok');
 ```
 
 ::: warning `to()` 与 `in()` 的区别
-`Emitter::to()` 会额外调用 `except($this->getSid())` 排除当前连接，`in()` 不会。想「广播给除我之外的人」用 `to()`，想「连我也收到」用 `in()`。
+`to()` 会额外排除当前连接，`in()` 不会。想「广播给除我之外的人」用 `to()`，想「连我也收到」用 `in()`。
 :::
 
-### Pusher
-
-需要更精细控制时，可直接从容器解析 `PusherInterface`（默认 `Emitter\Pusher`）：
-
-```php
-use Larmias\WebSocketServer\Contracts\PusherInterface;
-
-/** @var PusherInterface $pusher */
-$pusher = $container->make(PusherInterface::class);
-$pusher->to('sid-1', ['sid-2', 'room1']);  // 支持可变参数与数组
-$pusher->in('room1');                       // in() 等价于 to()
-$pusher->except('sid-3');                   // 排除（同样支持数组）
-$pusher->emit('message', 'Hello');          // 发送事件消息
-$pusher->push(['type' => 'custom']);        // 推送任意数据
-$pusher->sendMessage('sid-4', $data);       // 直接发给指定 sid
-```
-
-`push()` 的解析规则：遍历目标，若房间中能查到客户端则用房间成员列表，否则把目标当作 sid；去重后逐个跳过 `except` 列表并发送。找不到连接时静默跳过。
-
-## 数据包协议
-
-Socket.IO 基于 Engine.IO 传输层，两层各有自己的包类型：
-
-**Engine.IO（`EnginePacket`）**：`OPEN(0)` / `CLOSE(1)` / `PING(2)` / `PONG(3)` / `MESSAGE(4)` / `UPGRADE(5)` / `NOOP(6)`。
-
-**Socket.IO（`Packet`）**：`OPEN(0)` / `CLOSE(1)` / `EVENT(2)` / `ACK(3)` / `CONNECT_ERROR(4)` / `BINARY_EVENT(5)` / `BINARY_ACK(6)`。
-
-客户端发来 `EVENT` 包且带 `id` 时，服务端处理完会回一个 `ACK` 包（带相同 `id` 与返回值）。
-
-## 心跳
-
-`SocketIOHandler` 在 `onOpen()` 时把 `pingInterval` / `pingTimeout` 随 OPEN 包下发给客户端，并用定时器维护：
-
-1. 每次收到 PING 重置超时定时器并回 PONG；
-2. 超时未活动则 `close()`；
-3. 连接关闭时清除 PING 相关定时器，并在所有命名空间触发 `disconnect`。
+`PusherInterface` 还提供 `except(...$values)` 用于排除指定 sid；`to()` / `in()` 的多个目标会去重，房间名会被解析为房间内的所有成员。客户端发送带 `id` 的 `EVENT` 包时，服务端处理器返回值会作为 `ACK` 包回传。
 
 ## 客户端
 

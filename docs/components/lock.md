@@ -1,6 +1,6 @@
 # 锁组件
 
-锁组件（`larmias/lock`）提供分布式锁能力，目前内置 Redis 驱动（基于 Lua 脚本保证加锁/解锁原子性），可用于防止并发重复处理。
+锁组件（`larmias/lock`）提供基于 Redis 的分布式锁，可用于防止并发重复处理。内置 Redis 驱动保证加锁 / 解锁的原子性与持有者校验。
 
 ## 安装与配置
 
@@ -8,7 +8,7 @@
 composer require larmias/lock
 ```
 
-`LockerServiceProvider` 在 `register()` 中绑定 `LockerInterface` → `Locker`、`LockerFactoryInterface` → `LockerFactory`，并在 `boot()` 中注册配置发布。发布后的 `config/lock.php`：
+`LockerServiceProvider` 用 `bindIf` 注册 `LockerInterface` → `Locker`、`LockerFactoryInterface` → `LockerFactory`，并注册配置发布。发布后的 `config/lock.php`：
 
 ```php
 use function Larmias\Support\env;
@@ -25,16 +25,14 @@ return [
 | 配置 | 默认值 | 说明 |
 | --- | --- | --- |
 | `driver` | `Redis::class` | 锁驱动类，需实现 `LockerInterface` |
-| `prefix` | `larmias_` | 锁键前缀（可通过 `LOCK_PREFIX` 环境变量覆盖） |
+| `prefix` | `larmias_` | 锁键前缀（可用 `LOCK_PREFIX` 覆盖） |
 | `expire` | `30000` | 未显式指定 TTL 时的默认锁过期时间，**毫秒** |
-| `wait_sleep_time` | `30` | `block()` 轮询重试间隔，**毫秒** |
-| `wait_timeout` | `10000` | `block()` 未传超时时的默认等待上限，**毫秒** |
+| `wait_sleep_time` | `30` | 阻塞轮询间隔，**毫秒** |
+| `wait_timeout` | `10000` | 阻塞等待上限，**毫秒**；设为 `0` 表示无限等待 |
 
-Redis 驱动通过 `initialize(RedisFactoryInterface $factory)` 注入 Redis 工厂，因此依赖 Redis 组件配置。
+Redis 驱动依赖 Redis 组件配置（通过 `RedisFactoryInterface` 获取连接）。
 
-## 核心对象
-
-### Key（锁键）
+## 锁键 Key
 
 `Larmias\Lock\Key` 封装锁名与 TTL：
 
@@ -50,21 +48,19 @@ $key->getKey();     // 'app:lock:my_lock' —— 带前缀的完整键
 ```
 
 ::: warning 方法名
-`Key` 没有 `getExpire()` 方法（`ttl` 的 getter 是 `getTtl()`）；`getName()` 返回的是**原始名称**，`getKey()` 才是拼接前缀后的完整键。
+`Key` 没有 `getExpire()`（`ttl` 的 getter 是 `getTtl()`）；`getName()` 返回原始名称，`getKey()` 才是拼接前缀后的完整键。
 :::
 
-### Locker（锁）
-
-`Locker` 是 `LockerInterface` 的实现，构造时接收 `Key|string`、`ConfigInterface`，内部再创建具体驱动。它把 `acquire()` / `block()` / `release()` 转发给驱动，其他方法经 `__call` 一并转发。
+## 创建锁
 
 ```php
 use Larmias\Contracts\LockerInterface;
 use Larmias\Lock\Key;
 
-// 通过容器创建，传入字符串键名（TTL 取配置 expire）
+// 传字符串键名：TTL 取配置 expire
 $locker = $container->make(LockerInterface::class, ['key' => 'my_lock']);
 
-// 或传入 Key 对象指定 TTL
+// 传 Key 对象：指定 TTL
 $locker = $container->make(LockerInterface::class, ['key' => new Key('my_lock', 60000)]);
 ```
 
@@ -72,9 +68,13 @@ $locker = $container->make(LockerInterface::class, ['key' => new Key('my_lock', 
 
 | 方法 | 说明 |
 | --- | --- |
-| `acquire(): bool` | 尝试加锁一次，失败立即返回 `false` |
+| `acquire(): bool` | 尝试加锁一次，失败立即返回 `false`；同一持有者重复加锁会续期并返回 `true` |
 | `block(?int $waitTimeout = null): bool` | 阻塞加锁，按 `wait_sleep_time` 轮询直到成功或超时；超时单位毫秒，`null` 用配置 `wait_timeout` |
-| `release(): bool` | 释放锁 |
+| `release(): bool` | 释放锁，仅持有者可删除 |
+
+::: warning `block()` 的超时参数
+`block(0)` 与 `block(null)` 都会回落到配置的 `wait_timeout`，**不会**无限等待。只有把配置 `wait_timeout` 设为 `0` 才是无限重试直到成功（原型为 `block(?int $waitTimeout = null)`）。
+:::
 
 ## 基本使用
 
@@ -108,7 +108,7 @@ if ($locker->block(5000)) {             // 自定义等待上限 5000 毫秒
 
 ## LockUtils 静态工具（推荐）
 
-`Larmias\Lock\LockUtils` 提供静态方法，从应用容器（`ApplicationContext`）自动取 `LockerFactoryInterface`，是日常最简洁的用法：
+`Larmias\Lock\LockUtils` 从应用容器取 `LockerFactoryInterface`，是日常最简洁的用法：
 
 ```php
 use Larmias\Lock\LockUtils;
@@ -118,12 +118,14 @@ use Larmias\Lock\Key;
 $locker = LockUtils::create('my_lock');
 $locker = LockUtils::create(new Key('my_lock', 60000));
 
-// acquire / block：加锁后自动执行回调，并在回调结束或异常时自动释放
-LockUtils::acquire('my_lock', function () {
-    // 拿到锁后执行；回调返回 false 时 acquire() 返回 false，否则 true
+// acquire：加锁后执行回调，自动释放
+$ok = LockUtils::acquire('my_lock', function () {
+    // 拿到锁后执行
+    return true;
 });
 
-LockUtils::block('my_lock', 5000, function () {   // 第二参为等待超时（毫秒）
+// block：阻塞加锁，第二参为等待超时（毫秒）
+LockUtils::block('my_lock', 5000, function () {
     // 阻塞拿到锁后执行
 });
 
@@ -131,30 +133,18 @@ LockUtils::block('my_lock', 5000, function () {   // 第二参为等待超时（
 LockUtils::release('my_lock');
 ```
 
-`acquire()` / `block()` 的回调机制：
+`acquire()` / `block()` 的第一个参数支持 `LockerInterface` 实例、`Key` 或字符串键名。传字符串时 TTL 取配置 `expire`。
 
-- 回调存在时：加锁成功后调用回调，**无论回调正常返回还是抛异常都会执行 `release()`**；异常会向外抛出。
-- 回调返回 `false` 时，`acquire()` / `block()` 返回 `false`，其余返回 `true`。
-- 不传回调时：只负责加锁并返回 `bool`，需要自行 `release()`。
-- 第一个参数也支持直接传入已有的 `LockerInterface` 实例。
+回调机制：
 
-这比手写 `try/finally` 更不易遗漏释放，推荐优先使用。
+- **传回调**：加锁成功后执行回调，并自动 `release()`；回调抛异常时也会释放，然后向外抛出。
+- **返回值**：回调返回 `false` 时方法返回 `false`，其余（含 `null`、非布尔值、无回调）返回 `true`；加锁失败返回 `false`。
+- **不传回调**：只负责加锁并返回 `bool`，需自行 `release()`（不会自动释放）。
+
+相比手写 `try/finally`，传回调更不易遗漏释放，推荐优先使用。
 
 ## 自定义驱动
 
-锁驱动需实现 `LockerInterface`（`acquire()` / `block()` / `release()`）。可参考内置 `Redis` 驱动：
+锁驱动需实现 `LockerInterface`（`acquire()` / `block()` / `release()`）。可继承 `Larmias\Lock\Driver\Driver` 基类，它已提供 `block()` 的轮询实现；若需容器注入依赖，定义 `initialize()` 方法即可（如内置 Redis 驱动注入 `RedisFactoryInterface`）。
 
-- 构造函数 `__construct(ContainerInterface $container, Key $key, array $config = [])`；
-- 若需容器注入依赖，定义 `initialize()` 方法，基类/工厂会通过容器调用（Redis 驱动即如此注入 `RedisFactoryInterface`）；
-- 用 Lua 脚本保证「判断 + 加锁」和「校验持有者 + 删除」的原子性（见 `Driver\Redis::getLockScript()` / `getUnLockScript()`）。
-
-`LockerFactory::create(string $name, int $ttl): LockerInterface` 负责按配置创建驱动实例。
-
-## 与服务提供者的关系
-
-`LockerServiceProvider`：
-
-- `register()`：`bindIf` 注册 `LockerInterface`、`LockerFactoryInterface`；
-- `boot()`：注册配置发布 `publish/lock.php` → `config/lock.php`。
-
-`LockUtils` 依赖 `ApplicationContext::getContainer()`，需在应用容器已初始化后使用。
+`LockerFactory::create(string $name, int $ttl): LockerInterface` 按配置创建驱动实例。

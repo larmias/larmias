@@ -17,7 +17,6 @@ class GreetCommand extends Command
     protected string $description = '向用户打招呼';
     protected string $help = '这个命令会向指定的用户打招呼';
 
-    // 定义参数与选项（configure() 会读取这两个方法并注册到 Symfony Command）
     protected function getArguments(): array
     {
         return [
@@ -41,11 +40,9 @@ class GreetCommand extends Command
 }
 ```
 
-`handle()` 的返回类型是 **`void`**，返回结果用输出方法或异常表达；不能 `return self::FAILURE`（那是 Symfony `execute()` 的返回值语义，由基类封装）。
+`handle()` 的返回类型固定为 `void`、且**不能声明参数**（基类抽象方法签名如此，子类加参数会导致 PHP 签名不兼容错误）。依赖请通过 `getContainer()` 获取。
 
-### 注册命令
-
-用 `Command\Application` 注册并运行，注意 `addCommand()` 接收**类名字符串**：
+## 注册命令
 
 ```php
 use Larmias\Command\Application;
@@ -56,24 +53,19 @@ $application->addCommand(GreetCommand::class, 'hi');  // 运行时改名
 $application->run();
 ```
 
-`addCommand(string $commandClass, string $name = '')` 会由容器 `make()` 创建命令实例、注入容器与事件派发器，再交给 Symfony Application。
+`addCommand(string $commandClass, string $name = ''): ConsoleInterface` 由容器创建命令实例，注入容器与事件派发器后交给 Symfony Application。构造 `Application` 时不传事件派发器，命令事件将不会派发。
 
-实际框架应用中，命令通常由服务发现（service discover）通过 `#[Larmias\Command\Annotation\Command]` 类注解自动收集注册，无需手动 `addCommand`。该注解是空标记（`TARGET_CLASS`），只用于被扫描识别。
+实际框架应用中，命令通常由服务发现通过 `#[Larmias\Command\Annotation\Command]` 类注解自动收集注册，无需手动 `addCommand`。该注解是空标记（`TARGET_CLASS`）。
 
-### 配置文件
+发布配置（发布后为 `config/commands.php`，默认空数组）不参与命令注册，只是占位文件：
 
-发布后为 `config/commands.php`，默认是一个空数组：
-
-```php
-return [
-];
+```bash
+php bin/larmias vendor:publish -p Larmias\Command\Providers\CommandServiceProvider
 ```
-
-命令注册不依赖这个数组（靠注解/服务发现），它只是发布出来的占位文件。
 
 ## 参数与选项
 
-`getArguments()` / `getOptions()` 返回定义数组，元素会被 `call_user_func_array([$this, 'addArgument'/'addOption'], $item)` 注册，格式与 Symfony Console 的 `addArgument` / `addOption` 一致：
+`getArguments()` / `getOptions()` 返回定义数组，格式与 Symfony Console 的 `addArgument` / `addOption` 参数一致：
 
 ```php
 protected function getArguments(): array
@@ -96,7 +88,7 @@ protected function getOptions(): array
 }
 ```
 
-读取（`Symfony\Component\Console\Input\InputInterface`）：
+读取通过 `$this->input`（`InputInterface`）：
 
 ```php
 $file = $this->input->getArgument('file');
@@ -113,7 +105,7 @@ $this->input->hasOption('verbose');
 
 ## 交互式输入
 
-`Command` 提供这些交互方法（底层是 SymfonyStyle）：
+`Command` 提供以下方法（基于 SymfonyStyle）：
 
 | 方法 | 说明 |
 | --- | --- |
@@ -153,7 +145,7 @@ $this->alert('重要提示：此操作不可撤销！');
 $this->table(['ID', '姓名'], [[1, '张三'], [2, '李四']]);
 ```
 
-`table(array $headers, Arrayable|array $rows, string|TableStyle $tableStyle = 'default', array $columnStyles = [])` 支持传入 `Symfony\Component\Console\Helper\TableStyle` 自定义样式。
+`table(array $headers, Arrayable|array $rows, string|TableStyle $tableStyle = 'default', array $columnStyles = [])`。各输出方法均可接收 `$verbosity` 参数控制输出级别。
 
 ## 调用其他命令
 
@@ -170,16 +162,16 @@ $this->call('user:create', [
 
 ## 事件
 
-命令执行过程会派发四个事件（构造时经 `Application` 注入 `EventDispatcherInterface` 才会派发）：
+命令执行过程派发四个事件（仅在 `Application` 构造时传入事件派发器时生效）：
 
 | 事件 | 触发时机 | 属性 |
 | --- | --- | --- |
 | `BeforeHandle` | `handle()` 执行前 | `$command` |
 | `AfterHandle` | `handle()` 成功后 | `$command` |
 | `FailToHandle` | `handle()` 抛异常时 | `$command`、`$throwable` |
-| `AfterExecute` | 无论成败，finally 中 | `$command` |
+| `AfterExecute` | 无论成败都触发 | `$command` |
 
-事件都继承 `Larmias\Command\Events\Event`。监听器实现 `ListenerInterface`，用公共**属性**访问（不是 getter）：
+事件都继承 `Larmias\Command\Events\Event`。监听器实现 `ListenerInterface`，通过公共**属性**访问（不是 getter）：
 
 ```php
 use Larmias\Command\Events\BeforeHandle;
@@ -205,12 +197,11 @@ class MyCommandListener implements ListenerInterface
 
 ## 异常处理
 
-`execute()` 捕获 `handle()` 抛出的 `Throwable`，派发 `FailToHandle`，然后由 `ExceptionHandlerDispatcherInterface` 处理：
+`handle()` 抛出的 `Throwable` 会派发 `FailToHandle`，再由异常处理分发器处理：
 
-- 处理器列表 = `config('exceptions.handler.command', [])` 的配置项 + 默认 `Larmias\Command\Exceptions\Handler\ExceptionHandler`；
-- 自定义处理器实现 `Larmias\Command\Contracts\ExceptionHandlerInterface`，其 `render(Command $command, Throwable $e): int` 返回命令退出码；
-- 默认处理器打印格式化异常并返回 `$e->getCode()`；
-- 无论成败都在 `finally` 派发 `AfterExecute`。
+- 处理器列表 = `config('exceptions.handler.command', [])` + 默认 `Larmias\Command\Exceptions\Handler\ExceptionHandler`；
+- 自定义处理器实现 `Larmias\Command\Contracts\ExceptionHandlerInterface`，其 `render(Command $command, Throwable $e): int` 返回退出码；默认处理器打印格式化异常并返回 `$e->getCode()`；
+- 无论成败都会触发 `AfterExecute`。
 
 ```php
 use Larmias\Command\Contracts\ExceptionHandlerInterface;
@@ -244,7 +235,7 @@ class MyCommandHandler implements ExceptionHandlerInterface
 
 ## 容器访问
 
-命令基类提供 `getContainer()` / `setContainer()`、`getEventDispatcher()` / `setEventDispatcher()`，可在 `handle()` 中取依赖：
+命令基类提供 `getContainer()` / `setContainer()`、`getEventDispatcher()` / `setEventDispatcher()`：
 
 ```php
 $service = $this->getContainer()->get(MyService::class);

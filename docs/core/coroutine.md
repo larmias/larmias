@@ -8,7 +8,7 @@
 composer require larmias/coroutine
 ```
 
-组件通过 Composer 自动注册 `CoroutineServiceProvider`，绑定：
+`CoroutineServiceProvider` 在 `register()` 中以 `bindIf()` 绑定：
 
 | 接口 | 默认实现 |
 | --- | --- |
@@ -18,25 +18,37 @@ composer require larmias/coroutine
 | `WaiterInterface` | `Waiter` |
 | `LockerInterface`（`Contracts\Sync`） | `Sync\Locker` |
 
-门面 `Coroutine`、`ChannelFactory`、`Locker` 分别代理 `CoroutineInterface`、`ChannelFactoryInterface`、`LockerInterface`，这些接口的具体实现由引擎驱动在服务提供者中绑定。
+门面 `Coroutine`、`ChannelFactory`、`Locker` 分别代理 `CoroutineInterface`、`ChannelFactoryInterface`、`LockerInterface`；这些接口的具体实现由引擎驱动的 `Worker::bind()` 在 worker 启动时绑定：
 
-## 协程门面
+| 接口 | 绑定来源 |
+| --- | --- |
+| `CoroutineInterface` | `Driver::getCoroutineClass()` |
+| `ChannelFactoryInterface` | `Larmias\Engine\Coroutine\ChannelFactory` |
+| `TimerInterface`、`ContextInterface`、`EventLoopInterface`、`SignalHandlerInterface` | 对应驱动的 `get*Class()` |
 
-`Larmias\Coroutine\Coroutine` 是对 `CoroutineInterface` 的门面，提供以下静态方法：
+::: tip
+`go()`、`channel()` 等函数依赖当前应用上下文已初始化协程实现。在纯 CLI 脚本中直接调用会因容器未绑定对应接口而失败，需在[运行容器](./engine.md#运行时契约绑定)启动的 worker 中使用。
+:::
+
+## 门面与辅助函数
+
+### Coroutine 门面
+
+`Larmias\Coroutine\Coroutine` 是 `CoroutineInterface` 的门面，提供以下静态方法：
 
 | 方法 | 说明 |
 | --- | --- |
 | `create(callable $callable, ...$params): CoroutineCallableInterface` | 创建并启动协程，返回可获取 ID 的句柄 |
 | `id(): int` | 当前协程 ID |
-| `pid(?int $id = null): int` | 协程所属进程 ID |
-| `set(array $config): void` | 设置协程配置 |
+| `pid(?int $id = null): int` | 协程所属进程 ID（Workerman 驱动恒为 `0`） |
+| `set(array $config): void` | 设置协程配置（Workerman 驱动为空实现） |
 | `defer(callable $callable): void` | 注册协程结束时执行的回调 |
 | `yield(mixed $value = null): mixed` | 让出当前协程 |
 | `resume(int $id, mixed ...$params): mixed` | 恢复指定协程 |
 | `isCoroutine(): bool` | 是否处于协程环境 |
 | `isFiber(): bool` | 是否处于 Fiber 环境 |
 
-`create()` 返回的 `CoroutineCallableInterface` 提供 `getId(): int` 与 `execute(callable, ...$params)`。
+`create()` 返回的 `CoroutineCallableInterface` 提供 `getId(): int` 与 `execute(callable, ...$params)`。Swoole 实现中 `getId()` 在协程创建失败时抛 `RuntimeException: Coroutine was not be executed.`；Workerman 实现额外提供 `begin()` / `end()` 钩子。
 
 ### 辅助函数
 
@@ -64,10 +76,6 @@ $id = go(function () {
 });
 ```
 
-::: tip
-`go()`、`channel()` 等函数依赖当前应用上下文已初始化协程实现。在纯 CLI 脚本中直接调用会因容器未绑定对应接口而失败，需在[运行容器](./engine.md)启动的 worker 中使用。
-:::
-
 ## 通道（Channel）
 
 通道用于协程间传递数据，是并发安全的有界队列。通过 `ChannelFactory` 门面或 `channel()` 函数创建：
@@ -77,7 +85,7 @@ use Larmias\Coroutine\ChannelFactory;
 use function Larmias\Coroutine\channel;
 
 $ch1 = ChannelFactory::make(10); // 容量 10
-$ch2 = channel();                 // 默认容量 0
+$ch2 = channel();                 // 默认容量 0（驱动内部会至少按 1 处理）
 ```
 
 `ChannelInterface` API：
@@ -88,12 +96,17 @@ $ch2 = channel();                 // 默认容量 0
 | `pop(float $timeout = -1): mixed` | 读取数据，空时等待；超时返回 `false` |
 | `capacity(): int` / `length(): int` | 容量 / 当前元素数 |
 | `close(): bool` / `isClosing(): bool` | 关闭 / 是否关闭中 |
-| `isEmpty()` / `isFull()` / `isAvailable()` / `isTimeout()` | 状态判断 |
+| `isEmpty()` / `isFull()` / `isAvailable()` | 状态判断 |
 | `hasProducers()` / `hasConsumers()` | 是否有生产者 / 消费者 |
-| `isReadable()` / `isWritable()` | 是否可读 / 可写 |
+| `isReadable()` / `isWritable()` | **两个驱动都抛 `RuntimeException: Not supported.`** |
+| `isTimeout()` | Swoole 可判断最近一次超时；Workerman 驱动抛 `RuntimeException: Not supported.` |
 
 ::: warning `pop()` 超时的坑
-`pop($timeout)` 超时后返回 `false`，因此不要把 `false` 当作正常的业务数据写入通道后再直接判断。`Waiter` 通过额外的 `isTimeout()` 来区分「超时」与「读到了 false」。
+`pop($timeout)` 超时后返回 `false`，因此不要把 `false` 当作正常的业务数据写入通道后再直接判断。`Waiter` 通过额外的 `isTimeout()` 来区分「超时」与「读到了 false」，但该能力**仅在 Swoole 驱动下可用**；Workerman 驱动调用 `isTimeout()` 会抛异常。
+:::
+
+::: warning 容量下限
+两个驱动的通道构造都会把容量约束为 `max(1, $size)`，因此 `channel(0)` 实际容量为 `1`，不是无缓冲通道。
 :::
 
 ## 并发执行
@@ -126,10 +139,13 @@ $results = parallel([
 `wait(bool $throw = true)` 的行为：
 
 - 各任务结果按 `add()` 时的 key（无 key 则用数字索引）写入结果数组；
-- 默认 `$throw = true`，任一任务抛异常时，收集所有异常并抛出 `ParallelExecutionException`，可通过 `getResults()` / `getThrowable()`（注意是单数）拿到部分结果与异常（需 `use Larmias\Contracts\Concurrent\ParallelExecutionException`）；
-- 传 `false` 时不抛异常，仅返回成功任务的结果。
+- 默认 `$throw = true`，任一任务抛异常时，收集所有异常并抛出 `ParallelExecutionException`，可通过 `getResults()` / `getThrowable()`（注意是单数）拿到部分结果与异常；
+- 传 `false` 时不抛异常，仅返回成功任务的结果，失败任务的 key 不会出现在结果中；
+- `Parallel` 还提供 `count()`（任务数）与 `clear()`（清空任务与结果）。
 
-`Parallel` 还提供 `count()`（任务数）与 `clear()`（清空任务与结果）。
+::: warning 异常访问器命名
+`ParallelExecutionException` 的读取方法是 `getThrowable(): array`（单数），写入方法是 `setThrowables()`（复数）；结果读取为 `getResults()`。
+:::
 
 ### Concurrent
 
@@ -185,7 +201,7 @@ $wg->wait(); // 阻塞直到计数归零
 API：`add(int $delta = 1)`、`done()`、`wait(float $timeout = -1): bool`、`count()`。
 
 - `wait($timeout)` 超时返回 `false`（`pop` 超时）；
--  misuse 会抛异常：`wait()` 期间调用 `add()`、计数为负、重复 `wait()` 都会抛 `BadMethodCallException` / `InvalidArgumentException`；
+- misuse 会抛异常：`wait()` 期间调用 `add()`、计数为负、重复 `wait()` 都会抛 `BadMethodCallException` / `InvalidArgumentException`；
 - `Parallel` 内部正是用 `WaitGroup` 等待所有任务完成。
 
 ### Waiter
@@ -207,6 +223,10 @@ $value = wait(function () {
 - 闭包抛出的异常会被包装为 `ExceptionThrower`，在调用方重新抛出原异常；
 - 等待超时抛 `WaitTimeoutException`（`Larmias\Contracts\Sync\WaitTimeoutException`），消息形如 `Channel wait failed, reason: Timed out for 3 s`；
 - 默认超时由 `Waiter` 构造参数决定（默认 10 秒），可被 `wait()` 的第二参数覆盖。
+
+::: warning Workerman 驱动下超时路径不可用
+超时判断依赖 `ChannelInterface::isTimeout()`，而 Workerman 驱动的通道实现直接抛 `RuntimeException: Not supported.`；此时不会得到 `WaitTimeoutException`。需要在 Workerman 环境使用超时语义时请自行实现或封装。
+:::
 
 ### Locker 与 try_lock
 
@@ -231,9 +251,8 @@ try {
 
 - `lock(?string $key = null): bool` / `unlock(?string $key = null): bool`，省略 key 时使用默认键 `larmias_co_lock`；
 - 实现内部维护每个 key 的容量为 1 的通道与引用计数，获取失败时自动释放引用；
-- `try_lock()` 获取失败会抛 `RuntimeException('Coroutine lock acquisition failed')`，并在 `finally` 中解锁。
-
-测试表明：三个协程对同一把锁 `lock()/unlock()`，临界区严格串行执行。
+- `lock()` 在通道满时会**阻塞等待**，并非「抢不到就返回 false」，`try_lock()` 的 `RuntimeException('Coroutine lock acquisition failed')` 只在底层通道确实返回失败时触发；
+- `unlock()` 必须与成功的 `lock()` 配对，否则可能对空通道执行阻塞式 `pop()` 或造成引用计数异常。
 
 ### Once
 
@@ -248,14 +267,41 @@ $executed = once(function () {
 // 第一次 true，后续 false
 ```
 
-未提供 key 时以类名作为 key。首次执行返回 `true`，已执行过则返回 `false`。注意这是**进程内**的单例语义，多 worker 进程各自独立。
+未提供 key 时以 `Once` 类名作为 key。注意这是**进程内**的单例语义，多 worker 进程各自独立。
+
+::: warning 省略 key 时所有闭包共享同一标记
+默认 key 固定为 `Larmias\Coroutine\Sync\Once`，与传入的闭包无关。因此 `once($fnA)` 成功后再调用 `once($fnB)` 会直接返回 `false`。不同任务请务必传入不同 key。
+:::
 
 ## 运行环境差异
 
 协程组件是抽象层，实际行为取决于运行模式：
 
-- **Swoole 驱动**：`CoroutineInterface` 由 `Swoole\Coroutine` 实现，通道基于 `Swoole\Coroutine\Channel`，`Coroutine::create()` 在协程上下文中运行；
-- **Workerman 驱动**：协程基于 Fiber，`CoroutineInterface` 由 Workerman 侧实现，通常在 worker 配置中启用 `enable_coroutine` 或指定 Fiber 事件循环；
-- `Coroutine::isCoroutine()` / `isFiber()` 可判断当前环境。
+| 能力 | Swoole 驱动 | Workerman 驱动 |
+| --- | --- | --- |
+| `create()` | `Swoole\Coroutine::create()` | `Workerman\Coroutine::create()` |
+| `id()` | `Swoole\Coroutine::getCid()` | 当前 Workerman 协程的 `id()` |
+| `pid()` | `getPcid()`；非协程/已销毁时抛 `RuntimeException` | 恒为 `0` |
+| `set()` | `Swoole\Coroutine::set()` | 空实现 |
+| `defer()` | `Swoole\Coroutine::defer()` | `Workerman\Coroutine::defer()` |
+| `yield()` / `resume()` | 底层调用不传递 `$value` / `$params`，传入值会被忽略 | `suspend($value)` / `$co->resume(...$params)` |
+| `isCoroutine()` | `id() > 0` | `Workerman\Coroutine::isCoroutine()` |
+| `isFiber()` | 恒为 `false` | 当前事件循环为 `Workerman\Events\Fiber` 时为 `true` |
+| 通道实现 | `Swoole\Coroutine\Channel` | `Workerman\Coroutine\Channel` |
+| `isTimeout()` | 可用 | 抛 `RuntimeException: Not supported.` |
 
-两种模式下的服务发现、任务调度等流程会在启动阶段通过 `run()` 辅助函数进入 `MODE_WORKER` 运行模式（详见[运行容器](./engine.md#运行模式)），这也是大多数协程工具能正常工作的前提。
+两种模式下的服务发现、任务调度等流程会在启动阶段通过 `run()` 辅助函数进入 `MODE_WORKER` 运行模式（详见[运行容器 · 运行模式](./engine.md#运行模式)），这也是大多数协程工具能正常工作的前提。
+
+## API 速查
+
+| 门面/类 | 方法 |
+| --- | --- |
+| `Coroutine` | `create`、`id`、`pid`、`set`、`defer`、`yield`、`resume`、`isCoroutine`、`isFiber` |
+| `ChannelFactory` | `make(int $size = 0): ChannelInterface` |
+| `Locker` | `lock(?string $key = null): bool`、`unlock(?string $key = null): bool` |
+| `ChannelInterface` | `push`、`pop`、`capacity`、`length`、`close`、`isClosing`、`isEmpty`、`isFull`、`isAvailable`、`hasProducers`、`hasConsumers`、`isReadable`、`isWritable`、`isTimeout` |
+| `Parallel` | `add`、`wait`、`count`、`clear` |
+| `Concurrent` | `create`、`limit`、`length`、`getChannel` |
+| `WaitGroup` | `add`、`done`、`wait`、`count` |
+| `Waiter` | `wait(Closure $closure, ?float $timeout = null): mixed` |
+| `Once` | `do(callable $callable, ?string $key = null): bool` |

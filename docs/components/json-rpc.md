@@ -2,33 +2,7 @@
 
 JSON-RPC 组件基于 JSON-RPC 2.0 报文格式，通过 TCP 传输并配合帧协议解决粘包问题，提供「服务端暴露服务方法 + 客户端像调用本地方法一样远程调用」的能力。
 
-服务端基于[运行容器](../core/engine.md)的 TCP Server 工作进程，客户端基于[TCP 客户端](../net/client/tcp.md)的连接池。
-
-## 工作原理
-
-```
-客户端 Client::call()
-   ↓ encodeRequest() + FrameProtocol::pack()
-TCP 连接（4 字节长度前缀 + JSON 报文）
-   ↓ FrameProtocol 拆包 → decodeRequest()
-服务端 TcpServer::onReceive()
-   ↓ ServiceCollector::dispatch() → 容器调用服务方法
-   ↓ encodeResponse() + 帧封装 → 回写连接
-客户端 decodeResponse() → 返回结果 / 抛异常
-```
-
-报文遵循 JSON-RPC 2.0 结构：
-
-```json
-// 请求
-{"id": null, "jsonrpc": "2.0", "method": "App\\Service\\UserService@getUserInfo", "params": [1]}
-
-// 成功响应
-{"id": null, "jsonrpc": "2.0", "result": {"id": 1, "username": "..."}}
-
-// 错误响应
-{"id": null, "jsonrpc": "2.0", "error": {"code": 0, "message": "Service does not exist:...", "data": null}}
-```
+服务端基于[运行容器](../core/engine.md)的 TCP Server 工作进程，客户端基于 [TCP 客户端](../net/client/tcp.md)的连接池。
 
 ## 安装与配置
 
@@ -36,7 +10,7 @@ TCP 连接（4 字节长度前缀 + JSON 报文）
 composer require larmias/json-rpc
 ```
 
-组件通过 Composer 自动注册 `JsonRpcServiceProvider`，在容器中绑定以下接口：
+组件通过 Composer 自动注册 `JsonRpcServiceProvider`，用 `bindIf` 绑定以下接口（可提前绑定覆盖）：
 
 | 接口 | 默认实现 |
 | --- | --- |
@@ -44,7 +18,7 @@ composer require larmias/json-rpc
 | `ParserInterface` | `JsonParser` |
 | `ProtocolInterface` | `FrameProtocol` |
 
-发布配置文件：
+发布配置：
 
 ```bash
 php bin/larmias vendor:publish
@@ -65,7 +39,7 @@ return [
 ];
 ```
 
-客户端读取的是 `jsonRpc` 配置键（不是文件名推导的 `jsonRpc` 以外的名字）。完整可用的客户端配置还包括：
+客户端读取的是 `jsonRpc` 配置键。完整可用的客户端配置项：
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
@@ -73,14 +47,14 @@ return [
 | `port` | `2000` | 服务端端口 |
 | `timeout` | `3` | 连接超时（秒） |
 | `recv_timeout` | `0` | 接收响应超时（秒），建议显式设置，避免永久等待 |
-| `protocol` | `FrameProtocol::class` | 帧协议，客户端构造时强制设为该类，配置可覆盖 |
+| `protocol` | `FrameProtocol::class` | 帧协议，客户端构造时默认设为该类，配置可覆盖 |
 | `pool` | `[]` | 底层 TCP 客户端连接池配置 |
 
 ## 服务端
 
 ### 定义服务类
 
-服务类是普通 PHP 类，无需继承基类；公开方法即为可调用的远程方法。
+服务类是普通 PHP 类，无需继承基类，公开方法即为可调用的远程方法：
 
 ```php
 namespace App\Service;
@@ -89,19 +63,14 @@ class UserService
 {
     public function getUserInfo(int|string $id): array
     {
-        return [
-            'id' => $id,
-            'username' => 'larmias',
-        ];
+        return ['id' => $id, 'username' => 'larmias'];
     }
 }
 ```
 
-方法参数由容器通过 dispatcher 注入/解析：`params` 数组按顺序作为方法参数传入。
+`params` 数组按顺序作为方法参数传入，参数由调度器解析（支持容器注入）。
 
 ### 注册服务
-
-通过 `ServiceCollectorInterface` 在服务启动时注册：
 
 ```php
 use Larmias\JsonRpc\Contracts\ServiceCollectorInterface;
@@ -113,15 +82,13 @@ $collector = $container->get(ServiceCollectorInterface::class);
 $collector->registerService(UserService::class);
 $collector->registerService([UserService::class, OrderService::class]);
 
-// 只注册单个方法：字符串 "类名@方法名"
+// 只注册单个方法：字符串、数组或嵌套数组形式
 $collector->register(UserService::class . '@getUserInfo');
-
-// 只注册单个方法：数组形式
 $collector->register([UserService::class, 'getUserInfo']);
 $collector->register([[UserService::class, 'getUserInfo']]);
 ```
 
-注册后的方法标识为 `类名@方法名`（例如 `App\Service\UserService@getUserInfo`），客户端调用时必须使用这个完整标识。
+注册后的方法标识为 `类名@方法名`（如 `App\Service\UserService@getUserInfo`），客户端调用时必须使用这个完整标识。
 
 ### 启动 TCP Server
 
@@ -163,7 +130,7 @@ $kernel->run();
 ```
 
 ::: warning
-TCP worker 必须配置 `protocol` 为 `FrameProtocol`（Workerman 驱动也可用框架提供的帧协议），否则无法正确拆包，会出现半个报文或粘连报文导致解析失败。
+TCP worker 必须配置 `protocol` 为 `FrameProtocol`，否则无法正确拆包，会出现半个报文或粘连报文导致解析失败。
 :::
 
 注册时机建议放在 `ON_WORKER_START` 回调中：每个 worker 进程独立持有自己的 `ServiceCollector` 实例，需要在进程启动时完成注册。
@@ -184,19 +151,15 @@ $user = $client->call(App\Service\UserService::class . '@getUserInfo', 1);
 
 `call(string $method, ...$args)`：
 
-- `$method` 为「类名@方法名」标识；
-- 剩余参数按顺序作为 `params` 传给服务端方法；
+- `$method` 为「类名@方法名」标识，其余参数按顺序作为 `params` 传给服务端方法；
 - 成功时返回 `result`；
-- 响应中带 `error` 时抛出 `JsonRpcResponseException`，异常消息为错误 message、code 为错误 code；
-- 连接无响应（返回空）时抛出 `JsonRpcResponseException('Service call failed')`。
+- 响应带 `error` 时抛 `JsonRpcResponseException`，消息为错误 message、code 为错误 code；
+- 连接无响应（返回空）时抛 `JsonRpcResponseException('Service call failed')`。
 
 ### 发送原始请求
 
-需要自定义请求对象时，用 `callRequest()` 拿到完整响应：
-
 ```php
 use Larmias\JsonRpc\Message\Request;
-use Larmias\JsonRpc\Client;
 
 $request = new Request(
     method: App\Service\UserService::class . '@getUserInfo',
@@ -216,30 +179,21 @@ if ($response->getError()) {
 
 ## 消息对象
 
-### Request
+| 对象 | 构造参数 |
+| --- | --- |
+| `Request` | `string $method`、`array $params = []`、`string $jsonrpc = '2.0'`、`?string $id = null` |
+| `Response` | `mixed $result = []`、`?ErrorInterface $error = null`、`string $jsonrpc = '2.0'`、`?string $id = null` |
+| `Error` | `int $code`、`$message = ''`、`mixed $data = null` |
 
-`Larmias\JsonRpc\Message\Request` 构造参数：
+- `Request` 提供 `getMethod()` / `setMethod()`、`getParams()` / `setParams()`、`getJsonRpc()` / `setJsonRpc()`、`getId()` / `setId()`；
+- `Response` 提供 `getResult()` / `setResult()`、`getError()` / `setError()`、`getJsonrpc()` / `setJsonrpc()`、`getId()` / `setId()`（注意方法名中 `rpc` 为小写）；
+- `Error` 提供 `getCode()` / `setCode()`、`getMessage()` / `setMessage()`、`getData()` / `setData()`。
 
-| 参数 | 类型 | 默认 | 说明 |
-| --- | --- | --- | --- |
-| `method` | `string` | 必填 | 方法标识 `类名@方法名` |
-| `params` | `array` | `[]` | 方法参数列表 |
-| `jsonrpc` | `string` | `2.0` | 协议版本 |
-| `id` | `?string` | `null` | 请求 ID |
-
-提供 `getMethod()` / `setMethod()`、`getParams()` / `setParams()`、`getJsonRpc()` / `setJsonRpc()`、`getId()` / `setId()`。
-
-### Response
-
-`Larmias\JsonRpc\Message\Response` 构造参数：`result`（默认 `[]`）、`error`（`?ErrorInterface`）、`jsonrpc`（`2.0`）、`id`（`?string`）。提供对应的 getter/setter。
-
-### Error
-
-`Larmias\JsonRpc\Message\Error` 构造参数：`code`、`message`、`data`，提供 `getCode()` / `getMessage()` / `getData()` 及对应 setter。
+三个对象均实现 `JsonSerializable`。
 
 ## 自定义解析与协议
 
-`ParserInterface` 定义四个方法，可替换 `JsonParser` 实现自定义报文编码：
+`ParserInterface` 定义四个方法，替换 `JsonParser` 可实现自定义报文编码：
 
 ```php
 interface ParserInterface
@@ -251,27 +205,16 @@ interface ParserInterface
 }
 ```
 
-替换时通过服务提供者的 `bindIf` 之前先绑定，或用容器 `bind()` 覆盖默认绑定：
+用容器 `bind()` 覆盖默认绑定（需在服务提供者的 `bindIf` 之前，或直接覆盖）：
 
 ```php
 $container->bind(ParserInterface::class, MyParser::class);
 ```
 
-`ProtocolInterface` 默认实现 `FrameProtocol` 继承 `Larmias\Codec\Protocol\FrameProtocol`：以 4 字节大端序（`N`）长度前缀封装报文，长度包含头部自身。客户端构造时强制使用 `FrameProtocol`，配置中的 `protocol` 可覆盖。
-
-## 报文编解码细节
-
-默认解析器 `JsonParser`（`VERSION = '2.0'`）：
-
-- `encodeRequest()` 固定输出 `id`、`jsonrpc`、`method`、`params` 四个键；`Request` 默认 `id` 为 `null`。
-- `encodeResponse()` 用**常量 `VERSION`（`'2.0'`）**写 `jsonrpc`，而非取响应自身的 `jsonrpc`；有 `error` 时输出 `error`，否则输出 `result`。
-- `decodeRequest()` 直接读取 `data['method']`、`data['params']`、`data['jsonrpc']`，`id` 缺省为 `null`——报文缺少 `method`/`params`/`jsonrpc` 键会报错，因此报文必须由本组件或遵循相同结构的客户端产生。
-- `decodeResponse()` 有 `error` 时构造 `Error(code, message, data)`（各键缺省为 `0` / `''` / `null`），否则写入 `result`。
-
-报文的 JSON 编解码走 [编解码组件](./codec.md) 的 `Json`（强制 `JSON_THROW_ON_ERROR`）。
+`ProtocolInterface` 默认实现 `FrameProtocol` 继承 `Larmias\Codec\Protocol\FrameProtocol`，以 4 字节大端序长度前缀封装报文，长度包含头部自身。客户端构造时默认使用 `FrameProtocol`，配置中的 `protocol` 可覆盖。
 
 ## 异常处理
 
-- `JsonRpcException extends RuntimeException`：服务端调度失败（如服务不存在）时创建；`JsonRpcResponseException extends JsonRpcException`：客户端收到错误响应或无响应时抛出。
-- `ServiceCollector::dispatch()` 捕获任何 `Throwable`，把异常的 `getCode()` / `getMessage()` 写入响应 `error`（`data` 为 `null`），因此错误码取决于服务端抛出的异常对象，而非标准 JSON-RPC 保留码段。
-- `TcpServer::onReceive()` 在更外层也做异常兜底：解析或调度抛错时构造错误响应并在 `finally` 中回写，单个请求异常不会导致工作进程退出。若构造错误响应本身再次失败，只打印异常日志、不回写（客户端可能收不到响应，此时 `recv_timeout` 就有了用武之地）。
+- `JsonRpcException extends RuntimeException`；`JsonRpcResponseException extends JsonRpcException`，客户端收到错误响应或无响应时抛出。
+- 服务端调度失败（如服务不存在）会生成错误响应：`Service does not exist:xxx`（code 为 `0`）；服务方法抛出的异常，其 `getCode()` / `getMessage()` 会写入响应 `error`（`data` 为 `null`），因此错误码取决于异常对象，而非标准 JSON-RPC 保留码段。
+- 单个请求的解析或调度异常不会导致工作进程退出，服务端会返回错误响应。若构造错误响应本身失败，客户端可能收不到响应，此时 `recv_timeout` 会生效。

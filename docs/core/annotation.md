@@ -1,14 +1,60 @@
 # 注解
 
-Larmias 基于 PHP 8 原生 Attribute 实现注解系统，配合类扫描（`ClassScanner`）与注解处理器（`AnnotationHandlerInterface`）完成依赖注入、AOP、事件监听、配置注入等能力。注解本身只是元数据标记，真正生效依赖对应的处理器在扫描阶段被注册。
+Larmias 基于 PHP 8 原生 Attribute 实现注解系统，配合类扫描（`ClassScanner`）、注解收集器（`AnnotationCollector`）与处理器（`AnnotationHandlerInterface`）完成依赖注入、AOP、事件监听、配置注入等能力。注解本身只是元数据标记，真正生效依赖对应处理器在扫描阶段被注册。
+
+::: tip 两类注解
+本文前大部分注解走「扫描 → 收集 → 处理器」链路；**常量注解 `#[Dict]` / `#[Text]` 例外**，它们由 `AbstractConstants` 在调用时直接反射读取，不经过扫描与处理器。
+:::
 
 ## 注解与处理器机制
 
-注解由三部分协作完成：
+### 角色分工
 
-1. **注解类**：如 `Inject`、`Scope`，通过 `#[Attribute(...)]` 声明可用的目标（类、方法、属性、类常量）。
-2. **注解处理器**：实现 `Larmias\Contracts\Annotation\AnnotationHandlerInterface`，包含 `collect(array $param)` 与 `handle()` 两个方法；`collect()` 在扫描阶段收集注解信息，`handle()` 完成注册。
-3. **扫描与收集**：`Larmias\Di\AnnotationCollector` 汇总所有注解，服务发现阶段交给对应处理器。
+| 角色 | 说明 |
+| --- | --- |
+| 注解类 | 如 `Inject`、`Scope`，用 `#[Attribute(...)]` 声明允许的目标（类、方法、属性、方法参数、类常量） |
+| `AnnotationInterface` | `Larmias\Di\Annotation` 负责反射解析类/属性/方法/方法参数，并分发给处理器 |
+| `AnnotationCollector` | 静态收集所有解析结果，`all()` 输出统一结构 |
+| `AnnotationHandlerInterface` | `collect(array $param)` 收集阶段保存信息，`handle()` 完成注册 |
+
+### 解析与收集
+
+`Annotation::parse()` 会处理：
+
+1. **类注解**：沿父类递归读取并 `array_merge(父类, 子类)`，子类同名注解覆盖父类；
+2. **属性注解**；
+3. **方法注解**及其**方法参数注解**。
+
+**不会解析类常量注解**（`#[Dict]` / `#[Text]` 因此走独立路径）。
+
+`AnnotationCollector::all()` 输出的每项结构：
+
+| `type` | 额外字段 | 说明 |
+| --- | --- | --- |
+| `class` | `class` | 类注解 |
+| `property` | `class`、`property` | 属性注解 |
+| `method` | `class`、`method` | 方法注解 |
+| `method_param` | `class`、`method`、`param` | 方法参数注解 |
+
+其中 `value` 始终是**该注解类的实例数组**（同一位置可标注多个同类 Attribute），`annotation` 是注解类名。
+
+### 处理顺序
+
+```text
+DiServiceProvider::boot()
+  └─ ClassScanner::scan()
+       ├─ 加载已有 AOP 代理 classmap
+       ├─ 扫描 include_path 生成类映射
+       └─ Annotation::parse() → AnnotationCollector
+            └─ Annotation::handle()
+                 ├─ 对每个注解调用对应 handler->collect()
+                 └─ 每个 handler 调用一次 handle()
+
+ServiceDiscover::annotation()   // 服务发现子进程内稍后执行
+  └─ 读取 AnnotationCollector 中的 #[Provider]/#[Command]/#[Server] 等 → runtime/services.php
+```
+
+`Annotation::addHandler()` 每个注解只保留**一个**处理器，重复注册后者覆盖前者。`DiServiceProvider` 注册 `#[Inject]`、`#[Initialize]`、`#[Invoke]`、`#[Aspect]`、`#[Dependence]`；`ConfigServiceProvider` 注册 `#[Value]`；框架启动器会把 `#[AnnotationHandler]` 发现的处理器也注册进来。
 
 自定义处理器可通过服务提供者的 `addAnnotationHandler()` 注册：
 
@@ -27,6 +73,10 @@ class AnnotationServiceProvider extends ServiceProvider
 }
 ```
 
+::: warning 注册时机
+处理器必须在类扫描**之前**注册。`boot()` 阶段调用时，若扫描已在更早的提供者中完成，则本轮扫描不会使用该处理器；需要更早生效时可在 `register()` 中注册，或调整提供者依赖顺序。
+:::
+
 处理器接口定义：
 
 ```php
@@ -34,10 +84,10 @@ namespace Larmias\Contracts\Annotation;
 
 interface AnnotationHandlerInterface
 {
-    // 收集阶段：param 含 type/class/property/method/value 等信息
+    // 收集阶段：param 含 type/class/annotation/value，及 property/method/param
     public function collect(array $param): void;
 
-    // 处理阶段
+    // 处理阶段：所有 collect() 完成后，每个处理器调用一次
     public function handle(): void;
 }
 ```
@@ -75,7 +125,7 @@ class UserController
 }
 ```
 
-构造参数（完整签名）：
+构造参数：
 
 ```php
 public function __construct(
@@ -85,6 +135,8 @@ public function __construct(
     public ?string $scope = null,    // singleton / prototype，覆盖默认行为
 )
 ```
+
+实现上，`InjectAnnotationHandler` 在构造时向容器注册全局 `resolving()` 回调，解析对象时按类名找到属性列表并逐个 `make()` 赋值。因此**注解生效的前提是处理器已被扫描注册**。
 
 ::: warning
 未指定 `name` 且属性没有类型（或类型为内置类型）时，会抛出 `Inject annotation must have type`。
@@ -104,32 +156,42 @@ class SingletonService {}
 class PrototypeService {}
 ```
 
-| 常量 | 值 | 说明 |
+| 常量 | 值 | 行为 |
 | --- | --- | --- |
-| `Scope::SINGLETON` | `singleton` | 单例 |
-| `Scope::PROTOTYPE` | `prototype` | 原型 |
+| `Scope::SINGLETON` | `singleton` | 始终缓存实例 |
+| `Scope::PROTOTYPE` | `prototype` | 始终新建实例 |
 
-`Scope` 构造参数默认是 `Scope::PROTOTYPE`。容器在 `make()` 时读取类级 `Scope` 注解决定是否缓存实例；`#[Inject]` 的属性级 `Scope` 会覆盖被注入对象的默认行为。
+`Scope` 构造参数默认是 `Scope::PROTOTYPE`；容器 `make()` 读取类级注解决定是否缓存。`#[Inject(scope: ...)]` 的属性级设置会覆盖被注入对象的默认行为。详见[依赖注入 · 作用域](./container.md#作用域)。
 
 ### @Dependence
 
-依赖注解，目标为类。用于声明当前类应由哪个服务提供者注册到容器。
+依赖注解，目标为类（`TARGET_CLASS`）。用于把当前类绑定到某个**容器标识**（接口名或字符串 ID）。
 
 ```php
 use Larmias\Di\Annotation\Dependence;
 
-#[Dependence(provider: ServiceProvider::class)]
-class DependentService {}
+#[Dependence(provider: LoggerInterface::class)]
+class FileLogger implements LoggerInterface {}
 
-// force=false 时使用 bindIf：若容器已有绑定则不覆盖
-#[Dependence(provider: CustomServiceProvider::class, force: false)]
-class OptionalDependentService {}
+// force=false 时使用 bindIf：容器已有绑定则不覆盖
+#[Dependence(provider: 'cache.store', force: false)]
+class ArrayStore implements StoreInterface {}
 ```
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `provider` | `null` | 服务提供者类名，缺省时用当前类自身 |
+| `provider` | `null` | 要绑定到的容器标识；缺省时使用当前类名自身 |
 | `force` | `true` | `true` 用 `bind()`，`false` 用 `bindIf()` |
+
+扫描时执行的效果等价于：
+
+```php
+$container->bind($provider ?: $currentClass, $currentClass);
+```
+
+::: warning
+`provider` 是容器中的**抽象/标识**，不是 `ServiceProvider` 类名。原文档中写作"服务提供者类名"的描述并不符合当前实现。
+:::
 
 ### @Initialize
 
@@ -148,6 +210,8 @@ class Service
 }
 ```
 
+`InitializeAnnotationHandler` 以优先级 `998` 注册解析回调；`#[Inject]` / `#[Value]` 使用默认优先级 `999`，按数值降序执行，因此**先注入属性、后执行初始化方法**。
+
 ## AOP 注解
 
 ### @Aspect
@@ -165,14 +229,14 @@ class LoggingAspect implements AspectInterface
     public function process(JoinPointInterface $joinPoint)
     {
         echo "方法调用前\n";
-        $result = $joinPoint->process();   // 执行原方法
+        $result = $joinPoint->process();   // 执行原方法或下一个切面
         echo "方法调用后\n";
         return $result;
     }
 }
 ```
 
-也可以按注解匹配：
+按注解匹配：
 
 ```php
 #[Aspect(annotations: [Cacheable::class])]
@@ -180,7 +244,6 @@ class CacheAspect implements AspectInterface
 {
     public function process(JoinPointInterface $joinPoint)
     {
-        $key = get_class($joinPoint) . '::' . spl_object_id($joinPoint);
         // 命中缓存则直接返回，否则执行 $joinPoint->process()
         return $joinPoint->process();
     }
@@ -189,35 +252,20 @@ class CacheAspect implements AspectInterface
 
 | 参数 | 说明 |
 | --- | --- |
-| `classes` | 要切入的类名数组 |
-| `annotations` | 要切入的注解类名数组 |
+| `classes` | 类名（匹配该类全部方法）或 `类名::方法名` |
+| `annotations` | 注解类名（匹配所有标注该注解的类/方法）或 `注解类名::方法名` |
 
-::: tip
-`JoinPointInterface` 只定义了 `process()` 方法。切面通过 AST 代理在编译期织入，生成代理类后由容器加载。
-:::
+切面实例优先从 `ApplicationContext` 容器解析，未设置容器时直接 `new`；多个切面通过 `Pipeline` 依次执行。代理类由 AST 改写生成，除 `__construct` 外的方法都会插入 `self::__callViaProxy()` 调用，详见[依赖注入 · AOP](./container.md#aop-与代理类)。
 
 ### @Invoke
 
-调用解析器注解，目标为类。与 `@Aspect` 类似，但作用于方法调用解析流程（由 `InvokeResolver` 统一处理）。解析器类同样实现 `AspectInterface`。
+调用解析器注解，目标为类。与 `@Aspect` 类似，但作用于 `invokeMethod()` 调用链，由 `InvokeResolver` 统一处理；解析器类同样实现 `AspectInterface`。
 
 ```php
 use Larmias\Contracts\Aop\AspectInterface;
 use Larmias\Contracts\Aop\JoinPointInterface;
 use Larmias\Di\Annotation\Invoke;
 
-#[Invoke(classes: [SpecialService::class])]
-class CustomInvokeResolver implements AspectInterface
-{
-    public function process(JoinPointInterface $joinPoint)
-    {
-        echo "调用前\n";
-        $result = $joinPoint->process();
-        echo "调用后\n";
-        return $result;
-    }
-}
-
-// 基于注解匹配
 #[Invoke(annotations: [Transactional::class])]
 class TransactionInvokeResolver implements AspectInterface
 {
@@ -236,13 +284,24 @@ class TransactionInvokeResolver implements AspectInterface
 }
 ```
 
-## 事件注解
+`#[Invoke]` 匹配规则与 `#[Aspect]` 相同（`classes` / `annotations`，支持 `::方法名`）。区别是：它只对**对象方法调用**生效（`Container::invokeMethod()` 中的 `Invoker::INVOKE_METHOD` 回调），闭包、函数与静态方法调用不会经过它。
+
+## 框架与事件注解
+
+这些注解由 `ServiceDiscover` 收集到 `runtime/services.php`，详见[服务发现](./provider.md#服务发现)。
+
+| 注解 | 命名空间 | 收集为 | 参数 |
+| --- | --- | --- | --- |
+| `#[Provider]` | `Larmias\Framework\Annotation` | 服务提供者 | 无 |
+| `#[Command]` | `Larmias\Command\Annotation` | 命令 | 无 |
+| `#[Process]` | `Larmias\Process\Annotation` | 工作进程 | `name`、`num`、`timespan`、`enableCoroutine`、`enabled` |
+| `#[Server]` | `Larmias\Framework\Annotation` | 服务器 worker | `type`、`host`、`port`、`name`、`num`、`settings`、`enableCoroutine`、`enabled` |
+| `#[AnnotationHandler]` | `Larmias\Framework\Annotation` | 注解处理器 | `annotations` |
+| `#[Listener]` | `Larmias\Event\Annotation` | 事件监听器 | 无 |
 
 ### @Listener
 
-事件监听器注解，目标为类（`TARGET_CLASS`），本身没有构造参数。它只负责**标记**监听器类，使服务发现将其收集到 `listeners` 配置中。
-
-监听器类需实现 `Larmias\Event\Contracts\ListenerInterface`：
+事件监听器注解，目标为类（`TARGET_CLASS`），本身没有构造参数。监听器类需实现 `Larmias\Event\Contracts\ListenerInterface`：
 
 ```php
 use Larmias\Event\Annotation\Listener;
@@ -258,13 +317,12 @@ class UserRegisteredListener implements ListenerInterface
 {
     public function __construct(private EmailService $emailService) {}
 
-    // 返回该监听器感兴趣的事件类列表，支持接口/父类（按 instanceof 匹配）
+    // 返回感兴趣的事件类列表，支持接口/父类（按 instanceof 匹配）
     public function listen(): array
     {
         return [UserRegisteredEvent::class];
     }
 
-    // 事件处理方法名固定为 process
     public function process(object $event): void
     {
         $this->emailService->sendWelcomeEmail($event->user);
@@ -273,8 +331,38 @@ class UserRegisteredListener implements ListenerInterface
 ```
 
 ::: warning
-监听器方法名是 `listen()` 与 `process(object $event)`，不是 `handle()`。事件类型由 `listen()` 返回值决定，`#[Listener]` 注解不接收事件类参数。
+监听器方法名是 `listen()` 与 `process(object $event)`，不是 `handle()`。`#[Listener]` 注解不接收事件类参数，事件类型完全由 `listen()` 决定。
 :::
+
+### @Server 与 @Process
+
+```php
+use Larmias\Framework\Annotation\Server;
+use Larmias\Engine\Constants\WorkerType;
+use Larmias\Process\Annotation\Process;
+
+#[Server(type: WorkerType::HTTP_SERVER, host: '0.0.0.0', port: 9501, num: 4)]
+class HttpServer {}
+
+#[Process(name: 'queue', num: 2, timespan: 1000)]
+class QueueWorker {}
+```
+
+两个注解都被转换为引擎 `workers` 配置；`num` 缺省时 `@Server` 取 CPU 核数、`@Process` 默认为 `1`。完整参数表见[服务提供者](./provider.md#server-注解)。
+
+### @AnnotationHandler
+
+用于声明自定义注解与处理器的映射：
+
+```php
+use Larmias\Di\Annotation\Handler\AbstractAnnotationHandler;
+use Larmias\Framework\Annotation\AnnotationHandler;
+
+#[AnnotationHandler(annotations: [MyAnnotation::class, AnotherAnnotation::class])]
+class MyAnnotationHandler extends AbstractAnnotationHandler {}
+```
+
+框架启动器在 `BootServiceProvider::register()` 中读取发现结果，调用 `addAnnotationHandler()` 完成注册。
 
 ## 配置注解
 
@@ -298,15 +386,19 @@ class AppConfig
 }
 ```
 
-构造参数：`__construct(public ?string $key = null, public mixed $default = null)`。处理器 `ValueAnnotationHandler` 通过容器的 `resolving()` 回调，在对象解析时用 `$config->get($key, $default)` 为属性赋值。
+构造参数：`__construct(public ?string $key = null, public mixed $default = null)`。`ValueAnnotationHandler` 通过容器的 `resolving()` 回调，在对象解析时用 `$config->get($key, $default)` 为属性赋值。
+
+::: warning
+`#[Value]` 的处理器来自 `larmias/config` 的 `ConfigServiceProvider`；若该组件未安装，注解不会被注册，属性也不会被赋值。
+:::
 
 ## 常量注解
 
-常量组件通过类常量上的注解构建字典，配合 `AbstractConstants` 的 `__callStatic()` 提供 `getXxx()` 形式的取值方法。
+`#[Dict]` 与 `#[Text]` 标注在**类常量**上，由 `Larmias\Constants\Traits\GetterTrait` 在调用 `all()` 时直接反射读取，**不经过 `ClassScanner` / `AnnotationCollector` / 处理器**，也不需要服务发现缓存。
 
 ### @Dict
 
-字典注解，目标为**类常量**（`TARGET_CLASS_CONSTANT`），接收一个 `value` 数组，用于为常量附加多个字典字段。
+字典注解，接收一个 `value` 数组，为常量附加多个字典字段。
 
 ```php
 use Larmias\Constants\AbstractConstants;
@@ -319,19 +411,16 @@ class UserStatus extends AbstractConstants
 
     #[Dict(['text' => '正常', 'code' => 'active'])]
     public const ACTIVE = 1;
-
-    #[Dict(['text' => '已禁用', 'code' => 'banned'])]
-    public const BANNED = 2;
 }
 
 UserStatus::getText(UserStatus::ACTIVE); // "正常"
-UserStatus::getCode(UserStatus::BANNED); // "banned"
-UserStatus::all();                       // [0 => [...], 1 => [...], 2 => [...]]
+UserStatus::getCode(UserStatus::INACTIVE); // "inactive"
+UserStatus::all(); // [0 => ['text'=>'未激活','code'=>'inactive'], 1 => ['text'=>'正常','code'=>'active']]
 ```
 
 ### @Text
 
-文本注解，目标同样为类常量，接收字符串 `text`，等价于 `#[Dict(['text' => ...])]` 的简写。
+文本注解，接收字符串 `text`，等价于 `#[Dict(['text' => ...])]` 的简写。
 
 ```php
 use Larmias\Constants\AbstractConstants;
@@ -341,21 +430,20 @@ class ErrorMessages extends AbstractConstants
 {
     #[Text('用户不存在')]
     public const USER_NOT_FOUND = 'USER_NOT_FOUND';
-
-    #[Text('密码错误')]
-    public const INVALID_PASSWORD = 'INVALID_PASSWORD';
 }
 
 ErrorMessages::getText(ErrorMessages::USER_NOT_FOUND); // "用户不存在"
 ```
 
-`AbstractConstants` 支持枚举常量：`BackedEnum` 取 `value`，纯枚举取 `name`。文本值为字符串时会尝试翻译（容器中存在 `TranslatorInterface` 时调用 `trans()`）。
+`AbstractConstants::getXxx()` 通过 `__callStatic()` 转发给 `GetterTrait::getValue()`：方法名去掉 `get` 前缀并转小写作为字典键，第一个参数是常量值；字符串结果会尝试翻译（容器中存在 `TranslatorInterface` 时调用 `trans($key, $vars, $locale)`，可继续传第二、三个参数作为变量与语言）。
+
+枚举可改用 `EnumConstantsTrait`：实例上用 `$case->getText()`，静态上用 `EnumClass::getText($case)`，内部会把 `BackedEnum` 转成 `value`、纯枚举转成 `name`。
 
 ## 自定义注解
 
 ### 创建注解类
 
-注解类通常继承 `Larmias\Di\Annotation\AbstractAnnotation`（提供 `toArray()`），并使用 `#[Attribute]` 声明目标。
+注解类通常继承 `Larmias\Di\Annotation\AbstractAnnotation`（提供把公开属性导出为数组的 `toArray()`），并使用 `#[Attribute]` 声明目标。
 
 ```php
 use Attribute;
@@ -395,4 +483,4 @@ class CustomAnnotationHandler implements AnnotationHandlerInterface
 }
 ```
 
-最后通过服务提供者的 `addAnnotationHandler([CustomAnnotation::class], CustomAnnotationHandler::class)` 注册即可生效。
+最后通过服务提供者的 `addAnnotationHandler([CustomAnnotation::class], CustomAnnotationHandler::class)` 注册即可生效。若处理器需要在对象解析时介入，可在其构造函数中调用 `$container->resolving(...)`（参考 `InjectAnnotationHandler`）。

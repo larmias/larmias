@@ -8,7 +8,7 @@
 composer require larmias/log
 ```
 
-发布配置为 `config/logger.php`（`LogServiceProvider::boot()` 注册发布），模板如下：
+发布配置为 `config/logger.php`：
 
 ```php
 use function Larmias\Support\env;
@@ -43,15 +43,13 @@ return [
 ];
 ```
 
-配置结构要点：
+- `channels.{name}.handler` 是 `handlers` 里的**键名**（如 `stdout`），可传数组指定多个处理器；`channels.{name}.formatter` 同理指向 `formatters` 里的键；
+- `handlers.{key}.handler` / `formatters.{key}.handler` 才是具体类名，其余配置项会传给对应构造函数；
+- 所有配置位于 `config('logger.*')` 下；
+- `level_channels` 把级别映射到通道：按 `level_channels.{level}` 选通道，未配置时用 `default`；
+- 通道可用 `level` 单独限定允许的级别，未设置时取全局 `level`；为空表示不限制。
 
-- `channels.{name}.handler` 存的是 **`handlers` 里的键名**（如 `stdout`），不是类名；可传数组指定多个处理器；
-- `channels.{name}.formatter` 同理指向 `formatters` 里的键；
-- `handlers.{key}.handler` / `formatters.{key}.handler` 才是具体的类名，构造时按 `['config' => 该项配置]` 注入；
-- `LoggerManager::getConfig()` 读取的前缀是 `logger.`，即所有配置都在 `config('logger.*')` 下；
-- `level_channels` 把级别映射到通道：`record()` 时按 `level_channels.{level}` 选通道，未配置则通道名为 `null`（回落到 `default`）。
-
-`FileHandler` 支持 `path`、`file_size`、`single`、`max_files`、`apart_level` 等配置。
+`FileHandler` 支持 `path`（默认系统临时目录）、`file_size`、`single`、`max_files`、`apart_level` 等配置。
 
 ## 记录日志
 
@@ -73,7 +71,7 @@ Logger::sql('SELECT * FROM users', ['bindings' => [1]]);
 Logger::log('custom', '自定义级别', ['data' => 'value']);
 ```
 
-`Facade\Logger` 继承 `AbstractFacade`，`getFacadeAccessor()` 返回 `LoggerInterface`（容器绑定见下），所有级别方法经 `__callStatic` 转发。未定义的级别方法（如 `Logger::custom(...)`）会走 `LoggerManager::__call()` → `log()`。
+门面访问的是 `LoggerManager`。未定义的方法（如 `Logger::custom(...)`）会作为自定义级别记录。
 
 ### 通过容器
 
@@ -86,7 +84,7 @@ $logger = $container->get(LoggerInterface::class);
 $logger->info('hello');
 ```
 
-服务提供者把 `LoggerInterface` 绑定到 `LoggerFactory::make()` 的结果，并把 PSR-3 的 `Psr\Log\LoggerInterface` 也指向它。`LoggerManager` 实现了 `LoggerInterface`，是实际入口。
+服务提供者把 `LoggerInterface` 绑定到 `LoggerFactory::make()` 的结果（一个 `Channel` 实例），并把 PSR-3 的 `Psr\Log\LoggerInterface` 也指向它。
 
 ### 通道
 
@@ -96,25 +94,22 @@ use Larmias\Contracts\LoggerInterface;
 /** @var \Larmias\Log\LoggerManager $logger */
 $logger = $container->get(LoggerInterface::class);
 
-$logger->info('默认通道');
-$logger->channel('file')->info('写文件');
-$logger->channel('stdout')->info('写标准输出');
-
-$logger->save();          // 保存所有已创建的通道
-$logger->save('file');    // 只保存指定通道
+// 以下为 LoggerManager 提供的方法
+$manager = $container->make(\Larmias\Log\LoggerManager::class);
+$manager->channel('file')->info('写文件');
+$manager->save('file');   // 保存指定通道
+$manager->save();         // 保存所有通道
 ```
 
-`channel(?string $name = null): Channel` 按配置懒加载通道并缓存。
+`channel(?string $name = null): Channel` 按配置获取通道并缓存，未指定名称时用 `default`。`record(message, level, context)` 写日志，`write(message, level, context)` 立即写入。
 
-### 写入流程
-
-- `record(message, level, context)` 把日志追加到通道内存缓冲（返回 bool）；`write()` 与之类似但立即落盘；
-- `save()` 触发处理器持久化；
-- 通道配置了 `level` 时，不在允许列表中的级别会被忽略。
+::: warning save() 的可用性
+`save()` 定义在 `LoggerManager` 上，`Channel` 没有该方法。若从容器取到的 `LoggerInterface` 实际是 `Channel`，调用 `save()` 会触发 `__call()` 被当作一条日志级别为 `save` 的记录。需要 `save()` 请显式使用 `LoggerManager`。
+:::
 
 ## 日志级别
 
-`Larmias\Log\LoggerLevel` 定义 PSR-3 之外的一个常量：`SQL = 'sql'`。`Logger::sql()` / `LoggerManager::sql()` 是便捷方法。
+`Larmias\Log\LoggerLevel` 继承 PSR-3 `LogLevel`，额外定义 `SQL = 'sql'`。对应便捷方法为 `Logger::sql()` / `LoggerManager::sql()`。
 
 ## 自定义处理器
 
@@ -127,23 +122,18 @@ class RemoteHandler implements LoggerHandlerInterface
 {
     public function __construct(array $config = [])
     {
-        // $config 来自 handlers.{key} 配置
+        // $config 来自 handlers.{key} 配置，含 handler 键
     }
 
     public function save(array $logs): bool
     {
-        // $logs 是按级别分组的日志条目
-        foreach ($logs as $level => $entries) {
-            foreach ($entries as $entry) {
-                // $entry['message'] / $entry['context'] ...
-            }
-        }
+        // $logs 按级别分组：['error' => [['message' => ..., 'level' => ..., 'context' => ..., 'content' => ...], ...]]
         return true;
     }
 }
 ```
 
-然后注册到配置：
+注册到配置：
 
 ```php
 'handlers' => [
@@ -191,18 +181,17 @@ class JsonFormatter implements FormatterInterface
 
 ## 日志事件
 
-通道写入日志时会派发 `Larmias\Log\Events\LogWrite`，其公开属性为：
+通道写入日志时派发 `Larmias\Log\Events\LogWrite`，公开属性为：
 
 - `name`：通道名；
-- `logs`：按级别分组的日志数组。
+- `logs`：按级别分组的日志数组，每条含 `message`、`level`、`context`、`content`（格式化后的文本）。
 
 ```php
 use Larmias\Log\Events\LogWrite;
 
-// 事件由 EventDispatcherInterface::dispatch() 派发，监听器通过 ListenerProvider 注册
 $listenerProvider->listen(LogWrite::class, function (LogWrite $event) {
     // $event->name、$event->logs
 });
 ```
 
-`Channel::save()` 在有日志时调用 `$eventDispatcher->dispatch(new LogWrite(...))`，再逐个调用处理器 `save()`。`LoggerManager` 构造函数的第三个参数是 PSR-3 的 `Psr\EventDispatcher\EventDispatcherInterface`，未注入时不派发事件。
+事件通过 `EventDispatcherInterface` 派发；`LoggerManager` 构造函数的第三个参数为 `Psr\EventDispatcher\EventDispatcherInterface`，未注入时不派发事件。

@@ -1,63 +1,72 @@
 # 定时任务
 
-定时任务组件（`larmias/crontab`）提供基于 cron 表达式的任务调度，支持秒级精度、任务互斥（singleton）、单机执行（onOneServer），并把到点的任务交给执行器处理。
+定时任务组件（`larmias/crontab`）提供基于 cron 表达式的秒级调度，支持任务互斥（singleton）、单机执行（onOneServer），并可将到点任务交给本地定时器或[任务组件](./task.md)异步执行。
 
-## 安装与配置
+## 安装与服务注册
 
 ```bash
 composer require larmias/crontab
 ```
 
-发布后的 `config/crontab.php`：
+`CrontabServiceProvider` 由 composer 自动注册，用 `bindIf` 绑定以下接口（可提前绑定覆盖）：
+
+| 接口 | 默认实现 |
+| --- | --- |
+| `ParserInterface` | `Parser` |
+| `SchedulerInterface` | `Scheduler` |
+| `ExecutorInterface` | `WorkerExecutor` |
+
+配置发布命令：`php bin/larmias vendor:publish -p Larmias\Crontab\Providers\CrontabServiceProvider`。
+
+## 配置
+
+发布后的 `config/crontab.php` 默认为：
 
 ```php
 return [
     'enable' => true,
+    'crontab' => [],
+];
+```
+
+`crontab` 列表中的每一项必须是 **`Crontab` 对象**，不能是关联数组（否则 `Scheduler::batch()` 会因类型不匹配抛 `TypeError`）：
+
+```php
+use Larmias\Crontab\Crontab;
+
+return [
+    'enable' => true,
     'crontab' => [
-        [
-            'name' => 'test-task',
-            'rule' => '*/5 * * * *',
-            'handler' => [TaskHandler::class, 'handle'],
-            'singleton' => false,
-            'onOneServer' => false,
-            'mutexExpires' => 3600,
-            'enable' => true,
-        ],
+        new Crontab('*/5 * * * *', [TaskHandler::class, 'handle'], 'test-task'),
+        (new Crontab('0 9 * * 1-5', function () { echo '上班打卡'; }, 'workday'))
+            ->setSingleton(true),
     ],
 ];
 ```
 
-配置由 `CrontabProcess` 读取：`enable` 为总开关，`crontab` 数组中的每一项会批量加入调度器（`Scheduler::batch()`）。任务项的键对应 `Crontab` 的 `set*` 方法（见下）。
+`enable` 为总开关，关闭后工作进程不会执行调度。`CrontabProcess` 构造时读取配置并批量加入调度器，因此配置变更需重启 worker。
 
 ## Cron 表达式
 
-`Parser::isValid()` 接受 **5 段或 6 段**表达式：
+`Parser::isValid()` 接受 **5 段或 6 段**表达式（仅做格式校验，如 `99 * * * *` 也返回 `true`）：
 
-```
-秒  分  时  日  月  周
-*   *   *   *   *   *
-|   |   |   |   |   |
-|   |   |   |   |   +---- 周 (0-6，周日=0)
-|   |   |   |   +-------- 月 (1-12)
-|   |   |   +----------- 日 (1-31)
-|   |   +-------------- 时 (0-23)
-|   +----------------- 分 (0-59)
-+-------------------- 秒 (0-59)，仅 6 段时有
-```
+| 段数 | 字段顺序 |
+| --- | --- |
+| 6 段 | 秒 分 时 日 月 周 |
+| 5 段 | 分 时 日 月 周（秒固定为 `0`） |
 
-- 5 段时秒固定为 0（解析时 `array_pop($cron) ?? '0'`）。
-- 支持 `*`、`*/n`、`,` 列表、`-` 范围及其组合（如 `1-10/2`）。
-- 解析出的时间点由 `Parser::parse($rule, $startTime, $timezone): array` 返回（时间戳数组）；非法表达式抛 `InvalidArgumentException`。
+取值范围：秒/分 `0-59`、时 `0-23`、日 `1-31`、月 `1-12`、周 `0-6`（周日=0）。支持 `*`、`*/n`、`,` 列表、`-` 范围及组合（如 `1-10/2`）。
 
 ```php
-'* * * * *'        // 每分钟（5 段）
+'* * * * *'        // 每分钟
 '*/5 * * * *'      // 每 5 分钟
-'0 * * * *'        // 每小时整点
-'0 1 * * *'        // 每天 01:00
 '0 9 * * 1-5'      // 工作日 09:00
 '0 0 1 * *'        // 每月 1 号 00:00
 '*/10 * * * * *'   // 每 10 秒（6 段）
 ```
+
+- `Parser::parse(string $rule, mixed $startTime = null, DateTimeZone|string|null $timezone = null): array` 返回匹配的时间戳数组；`$startTime` 需为 Unix 时间戳，非数字抛 `InvalidArgumentException`。
+- 表达式格式非法时 `parse()` 抛 `InvalidArgumentException: Invalid cron rule: ...`；格式合法但数值超出范围时返回空数组。
 
 ## 创建任务
 
@@ -71,28 +80,37 @@ $crontab = new Crontab('*/5 * * * *', function () {
 $crontab = new Crontab('*/5 * * * *', [TaskHandler::class, 'handle'], 'test-task');
 ```
 
-构造签名：`__construct(string $rule = '', mixed $handler = null, string $name = '')`。
+构造签名：`__construct(string $rule = '', mixed $handler = null, string $name = '')`。`name` 留空时取类名，互斥锁名默认 `'mutex:' . name`。
 
-`Crontab` 的常用方法（setter 都返回 `$this`）：
+常用方法（setter 均返回 `$this`）：
 
 | 方法 | 说明 |
 | --- | --- |
-| `getName()` / `setName()` | 任务名 |
+| `getName()` / `setName()` | 任务名，调度器以此作为唯一键 |
 | `getRule()` / `setRule()` | cron 表达式 |
-| `getHandler()` / `setHandler()` | 处理器（闭包、类名字符串 `Class@method`、数组） |
-| `isSingleton()` / `setSingleton(bool)` | 是否同一时间只有一个实例运行 |
-| `isOnOneServer()` / `setOnOneServer(bool)` | 是否单机执行 |
-| `getMutexName()` / `setMutexName()` | 互斥锁名（singleton 模式用） |
-| `getMutexExpires()` / `setMutexExpires(int)` | 互斥锁过期秒数 |
+| `getHandler()` / `setHandler()` | 处理器 |
+| `isSingleton()` / `setSingleton(bool)` | 同一时刻是否只允许一个实例执行 |
+| `isOnOneServer()` / `setOnOneServer(bool)` | 是否多机只在一个节点执行 |
+| `getMutexName()` / `setMutexName()` | 互斥锁名 |
+| `getMutexExpires()` / `setMutexExpires(int)` | 锁过期秒数，默认 `3600` |
 | `getExecuteTime()` / `setExecuteTime(int)` | 本次执行时间戳 |
-| `isEnable()` / `setEnable(bool)` | 是否启用 |
-| `jsonSerialize()` | 序列化为数组 |
+| `isEnable()` / `setEnable(bool)` | 是否启用，默认 `true` |
+| `jsonSerialize()` | 序列化为数组（闭包经 `opis/closure` 编码） |
 
-`Crontab::parse(array $data)` 可从数组还原任务（配置加载时内部使用）。
+`Crontab::parse(array $data)` 可从 `jsonSerialize()` 的结果还原任务，异步投递时由执行器使用。
 
 ## 任务处理器
 
-处理器可以是闭包，或类方法。类方法由容器 `make()` 创建实例、`invoke()` 调用：
+处理器支持以下形式：
+
+| 形式 | 示例 | `onFinish` / `onException` |
+| --- | --- | --- |
+| 闭包 | `function () { ... }` | 不触发 |
+| 类字符串 | `TaskHandler::class . '@handle'` | 触发 |
+| 类数组 | `[TaskHandler::class, 'handle']` | 触发 |
+| 对象数组 | `[$object, 'handle']` | 不触发 |
+
+容器负责创建处理器实例并注入参数。回调签名：
 
 ```php
 class TaskHandler
@@ -102,13 +120,11 @@ class TaskHandler
         return '执行结果';
     }
 
-    // 成功回调（可选），第一参是 Crontab 对象
     public function onFinish(Crontab $crontab, mixed $result): void
     {
         echo "任务 {$crontab->getName()} 完成: {$result}" . PHP_EOL;
     }
 
-    // 异常回调（可选）
     public function onException(Crontab $crontab, \Throwable $e): void
     {
         echo "任务 {$crontab->getName()} 异常: {$e->getMessage()}" . PHP_EOL;
@@ -116,79 +132,81 @@ class TaskHandler
 }
 ```
 
-若 handler 用**数组形式**，`[类名, 方法名, 参数数组]` 的第三个元素会作为参数传给方法：
+- 类方法处理器抛出的异常会被捕获并交给 `onException()`，**不会**向外抛出；闭包抛出的异常被直接忽略。
+- `onFinish()` / `onException()` 仅对「由容器创建的实例」（类字符串、类数组形式）生效；闭包和现成对象不会触发。
+- 虽然可写 `[TaskHandler::class, 'handle', ['arg1']]`，但第三个元素**不会**传给方法，参数始终为空数组。需要传参请在闭包中捕获，或把参数作为实例属性。
+
+## 调度器
 
 ```php
-$crontab = new Crontab('*/5 * * * *', [TaskHandler::class, 'handle', ['arg1', 'arg2']], 'task');
-```
+use Larmias\Crontab\Contracts\SchedulerInterface;
 
-字符串形式用 `@` 分隔（`Class@method`），参数只能在数组形式里传。
-
-## 调度与执行
-
-### 组件协作
-
-| 组件 | 职责 |
-| --- | --- |
-| `Parser` | 解析 cron 表达式，算出待执行时间点 |
-| `Scheduler` | 维护任务列表，`schedule()` 生成 `SplQueue`，`run()` 逐项交给执行器 |
-| `ExecutorInterface` / `WorkerExecutor` | 按执行时间用定时器延迟触发，处理互斥与单机锁 |
-| `TaskWorkerExecutor` | 把任务交给 [任务组件](./task.md) 的 `TaskExecutor` 异步执行 |
-| `CrontabProcess` | 集成到运行容器的工作进程入口 |
-
-`CrontabServiceProvider` 默认绑定：`ParserInterface` → `Parser`、`SchedulerInterface` → `Scheduler`、`ExecutorInterface` → `WorkerExecutor`。
-
-### 手动使用调度器
-
-```php
-use Larmias\Crontab\Scheduler;
-use Larmias\Crontab\Crontab;
-
-/** @var Scheduler $scheduler */
-$scheduler = $container->get(Scheduler::class);
+/** @var SchedulerInterface $scheduler */
+$scheduler = $container->get(SchedulerInterface::class);
 
 $scheduler->add(new Crontab('*/5 * * * *', function () { echo 'tick'; }, 'task1'));
 $scheduler->batch([
     new Crontab('*/10 * * * *', function () { echo 'tick10'; }, 'task2'),
 ]);
 
-$scheduler->run();       // 计算并执行
-$queue = $scheduler->schedule();  // 只返回待执行的 SplQueue
+$scheduler->run();               // 计算到点任务并执行
+$queue = $scheduler->schedule(); // 只返回待执行的 SplQueue
 ```
 
-`Scheduler::schedule()` 遍历任务，把每个到点时间 `clone` 出一份任务（设置 `executeTime`）入队；`run()` 依次调用 `$executor->execute()`。
+- `add()` 静默忽略任务名为空、表达式为空、处理器为空或表达式非法的任务；同名任务后加入的会覆盖先加入的。
+- `schedule()` 复用的内部队列不会自动清空，连续多次调用且不 `run()` 会导致任务累积。
 
-### 执行器
+## 执行器
+
+`ExecutorInterface` 默认绑定 `WorkerExecutor`，在本进程用定时器触发任务，并处理互斥与单机锁。
 
 ```php
+use Larmias\Crontab\Contracts\ExecutorInterface;
 use Larmias\Crontab\Executor\WorkerExecutor;
 
 /** @var WorkerExecutor $executor */
-$executor = $container->get(WorkerExecutor::class);
+$executor = $container->get(ExecutorInterface::class);
 $executor->execute($crontab);
 ```
 
-`WorkerExecutor` 继承 `Executor`，构造由容器注入 `ContainerInterface`、`LockerFactoryInterface`、`TimerInterface`：
+行为要点：
 
-- `handle()` 只在 `executeTime` 非空时执行；
-- `runCallback()` 按 `executeTime - time()` 计算延迟，用 `TimerInterface::after()` 定时触发；
-- `singleton` 时用 `LockerFactory` 创建 `mutexName` 锁（键即任务的 mutexName），抢到锁才执行；
-- `onOneServer` 时用锁键 `'mutex:crontab' . sha1(name . rule)`，保证多机只有一个执行。
+- 仅当任务的 `executeTime` 非空时才执行；按与当前时间的差值延时触发（已过点则立即触发）。
+- `singleton=true`：以 `mutexName` 为锁键，抢到锁才执行。
+- `onOneServer=true`：以 `'mutex:crontab' . sha1(name . rule)` 为锁键，保证多机只有一个节点执行。
+- 两者同时开启时先加 singleton 锁、再加 onOneServer 锁。
 
-两种锁都存在时，先包 singleton 再包 onOneServer。
+耗时任务可改用 `TaskWorkerExecutor`，把到点任务序列化后投递给[任务组件](./task.md)异步执行。需在容器中覆盖绑定，并确保任务组件与共享内存服务已就绪：
 
-### 工作进程集成
+```php
+use Larmias\Crontab\Contracts\ExecutorInterface;
+use Larmias\Crontab\Executor\TaskWorkerExecutor;
+
+$container->bind(ExecutorInterface::class, TaskWorkerExecutor::class);
+```
+
+`TaskWorkerExecutor` 通过构造器注入 `TaskExecutorInterface`；`singleton` / `onOneServer` 的锁逻辑在任务侧执行时同样生效。
+
+## 工作进程集成
+
+`CrontabProcess` 实现 `OnWorkerHandleInterface`，在 worker 每次 handle 时触发一轮调度：
 
 ```php
 use Larmias\Crontab\Process\CrontabProcess;
 
 /** @var CrontabProcess $process */
 $process = $container->get(CrontabProcess::class);
-$process->onWorkerHandle($worker);   // enable=true 时调用 scheduler->run()
+$process->onWorkerHandle($worker);
 ```
 
-`CrontabProcess` 构造为 `(SchedulerInterface $scheduler, ConfigInterface $config)`，从 `config('crontab')` 读取 `enable` 与 `crontab` 列表并批量加入调度器。把它挂到运行容器（engine）的 worker 进程中即可周期调度。
+构造依赖 `SchedulerInterface` 与 `ConfigInterface`，从 `config('crontab')` 读取 `enable` 与任务列表。将其注册为运行容器的工作进程处理器即可周期调度。
 
-## 与任务组件配合
+## API 速查
 
-`TaskWorkerExecutor` 通过 `initialize(TaskExecutorInterface)` 注入任务组件的执行器，把 cron 任务作为异步任务投递，适合耗时较长的定时任务。使用它需在 `config` 中把 `ExecutorInterface` 绑定到 `TaskWorkerExecutor`，并确保 [任务组件](./task.md) 与共享内存服务已就绪。
+| 类 / 接口 | 方法 |
+| --- | --- |
+| `Crontab` | `parse()`、`getName/setName()`、`getRule/setRule()`、`getHandler/setHandler()`、`isSingleton/setSingleton()`、`isOnOneServer/setOnOneServer()`、`getMutexName/setMutexName()`、`getMutexExpires/setMutexExpires()`、`getExecuteTime/setExecuteTime()`、`isEnable/setEnable()`、`jsonSerialize()` |
+| `ParserInterface` | `parse()`、`isValid()` |
+| `SchedulerInterface` | `add()`、`batch()`、`run()`、`schedule()` |
+| `ExecutorInterface` | `execute()` |
+| `CrontabProcess` | `onWorkerHandle()` |

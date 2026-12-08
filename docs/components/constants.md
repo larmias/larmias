@@ -1,6 +1,6 @@
 # 常量
 
-常量组件提供「常量 + 描述字典」的能力：通过注解为常量附加文本、键名等元信息，再用 `getXxx()` 形式的方法读取，避免到处写 `switch` 映射。支持普通类常量与 PHP 枚举两种用法。
+常量组件提供「常量 + 描述字典」能力：通过注解为常量附加文本、键名等元信息，再用 `getXxx()` 形式读取，避免到处写 `switch` 映射。支持类常量与 PHP 枚举两种用法。
 
 ## 安装
 
@@ -36,40 +36,40 @@ UserStatus::getText(UserStatus::DISABLED);// "禁用"
 UserStatus::all();                        // [0 => ['text' => '禁用'], 1 => ['text' => '启用', 'key' => 'enabled', 'sort' => 1]]
 ```
 
-### 注解说明
-
 | 注解 | 目标 | 参数 | 说明 |
 | --- | --- | --- | --- |
-| `#[Text]` | 类常量 | `string $text` | 设置常量的 `text` 字段，等价于 `#[Dict(['text' => ...])]` |
-| `#[Dict]` | 类常量 | `array $value` | 合并多个字典字段，如 `['key' => '...', 'count' => 3]` |
+| `#[Text]` | 类常量 | `string $text` | 设置 `text` 字段，等价于 `#[Dict(['text' => ...])]` |
+| `#[Dict]` | 类常量 | `array $value` | 合并多个字典字段，如 `['key' => '...', 'sort' => 3]` |
 
 两个注解都只作用于**类常量**（`Attribute::TARGET_CLASS_CONSTANT`）。
 
-### getXxx() 方法
+## getXxx() 方法
 
-`AbstractConstants` 通过 `__callStatic()` 实现动态方法：
+`AbstractConstants` 支持任意 `get{字段名}()` 形式的静态方法：
 
-- 方法名必须以 `get` 开头，后接字段名（不区分大小写），如 `getText()` → `text`、`getSortOrder()` → `sortorder`；
-- 第一个参数是常量值，必填；
+- 方法名以 `get` 开头，后接字段名；字段名会被转成**小写**，如 `getSortOrder()` 查 `sortorder` 键；
+- 第一个参数是常量值，必填；第二、三个参数分别是翻译变量与语言（见「翻译」）；
 - 返回 `all()[常量值][字段名]`，找不到返回 `null`；
-- 若结果是字符串，会走翻译（见下）。
+- 结果是字符串时会走翻译。
 
-```php
-UserStatus::getText(999);            // null
-UserStatus::getText(999, [], 'fallback'); // null（第三个参数是翻译 locale，不是默认值）
-```
-
-::: warning 常见误区
-`getXxx($value, $vars, $locale)` 的第二个参数是翻译变量、第三个是语言，都不是「找不到时的默认值」。另外方法名必须以 `get` 开头，否则抛 `ConstantsException('The function is not defined.')`；不传常量值会抛 `ConstantsException('The Arguments is required.')`。
+::: warning 字典键必须用小写
+字段名在查找时被 `strtolower()` 处理，因此 `#[Dict(['sortOrder' => 2])]` 这样的驼峰键**无法**通过 `getSortOrder()` 读取。字典键请统一用小写（如 `sortorder` 或 `sort`）。
 :::
 
-### all()
+```php
+UserStatus::getText(999);                    // null
+UserStatus::getText(999, [], 'fallback');    // null（第二、三参数是翻译变量与语言，不是默认值）
+UserStatus::missing(1);                      // 抛 ConstantsException: The function is not defined.
+UserStatus::getText();                       // 抛 ConstantsException: The Arguments is required.
+```
 
-`all(): array` 通过反射读取当前类的所有常量及其注解，构建「常量值 => 字段字典」的映射，结果按类缓存：
+## all()
 
-- 不同类之间互不干扰（测试专门验证了 `FirstConstants::all()` 不含 `SecondConstants` 的内容）；
-- 枚举常量：`BackedEnum` 取 `value`，纯枚举取 `name`；
-- 同一个常量上的多个 `#[Dict]` 会合并，`#[Text]` 写入 `text` 键。
+`all(): array` 返回「常量值 => 字段字典」的映射，结果按类缓存、不同类互不干扰。
+
+- `BackedEnum` 取 `value`，纯枚举取 `name` 作为键；
+- 同一常量上的多个 `#[Dict]` 会合并，`#[Text]` 写入 `text` 键；
+- 无注解的常量不会出现在结果中。
 
 ## 枚举用法
 
@@ -94,28 +94,30 @@ enum UserStatusEnum: int
 
 UserStatusEnum::getText(UserStatusEnum::STATUS_ENABLED); // "启用"
 UserStatusEnum::STATUS_ENABLED->getText();              // "启用"（实例调用）
+UserStatusEnum::getText(1);                             // "启用"（静态可直接传 value）
 ```
 
-`EnumConstantsTrait`：
+静态调用可接受枚举实例、`BackedEnum` 的 `value` 或纯枚举的 `name`；实例调用自动使用当前枚举值。trait 用在非枚举类上时抛 `ConstantsException: This trait must in enum`。
 
-- 静态调用把 `BackedEnum` 转为 `value`、纯 `UnitEnum` 转为 `name` 再查字典；
-- 实例方法 `__call()` 同样支持 `$enum->getText()`；
-- 若 trait 用在非枚举类上，抛 `ConstantsException('This trait must in enum')`。
+::: warning 枚举的缺失值会抛 TypeError
+枚举的 `__call()` / `__callStatic()` 声明返回 `array|string`，因此查询不存在的常量值（如 `UserStatusEnum::getText(999)`）时不会返回 `null`，而是抛 `TypeError`。类常量版本则正常返回 `null`。
+:::
 
 ## 翻译
 
-当字典值是字符串、且应用上下文中存在 `TranslatorInterface` 时，`getValue()` 会调用 `translator->trans($key, $vars, $locale)` 进行翻译：
+当字典值是字符串、且应用上下文中绑定了 `TranslatorInterface` 时，字符串字段会经 `translator->trans($key, $vars, $locale)` 翻译——**所有**字符串字段都会翻译，不限于 `text`：
 
 ```php
 UserStatus::getText(UserStatus::ENABLED, ['name' => 'Tom'], 'en');
 ```
 
-若容器未初始化或没有绑定 `TranslatorInterface`，则直接返回原字符串。因此字典里既可以放最终文案，也可以放翻译键。
+未绑定 `TranslatorInterface` 时直接返回原字符串。因此字典里既可以放最终文案，也可以放翻译键。
 
-## 异常
+## 异常与方法速查
 
-`Larmias\Constants\Exceptions\ConstantsException`（继承 `RuntimeException`）用于：
+`Larmias\Constants\Exceptions\ConstantsException`（继承 `RuntimeException`）用于：方法名不以 `get` 开头（`The function is not defined.`）、未传常量值（`The Arguments is required.`）、trait 用在非枚举类（`This trait must in enum`）。
 
-- 方法名不以 `get` 开头：`The function is not defined.`；
-- 未传常量值：`The Arguments is required.`；
-- `EnumConstantsTrait` 用在非枚举类：`This trait must in enum`。
+| 类 / trait | 方法 |
+| --- | --- |
+| `AbstractConstants` | `all()`、`getXxx()`（静态）、`getValue()` |
+| `EnumConstantsTrait` | `all()`、`getXxx()`（静态/实例） |

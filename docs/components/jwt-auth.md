@@ -1,52 +1,49 @@
 # JWT 认证
 
-`jwt-auth` 提供访问令牌、刷新令牌、签名校验、过期校验和黑名单能力。访问令牌与刷新令牌会通过内置 `token_type` 声明区分，解析时会严格校验类型，避免刷新令牌被当作访问令牌使用，或访问令牌被当作刷新令牌使用。
+`larmias/jwt-auth` 提供访问令牌、刷新令牌、签名与过期校验、黑名单能力。访问令牌与刷新令牌通过内置的 `token_type` 声明区分，解析时严格校验类型，避免混用。
 
-## 安装
+## 安装与服务注册
 
 ```bash
 composer require larmias/jwt-auth
 ```
 
-发布或创建配置文件 `config/jwt.php`，默认配置位于 `src/jwt-auth/publish/jwt.php`。
+`JWTAuthServiceProvider` 用 `bindIf` 注册以下接口（可提前绑定覆盖）：
+
+| 接口 | 默认实现 |
+| --- | --- |
+| `JWTInterface` | `JWT` |
+| `JWTFactoryInterface` | `JWTFactory` |
+| `BlacklistInterface` | `BlackList` |
+| `ParserInterface` | `AuthHeaderParser` |
+
+::: warning 需手动注册服务提供者
+子包 `composer.json` 的 `extra.larmias.providers` 为**空数组**，不会自动注册。需在应用的 `config/app.php` 的 `providers` 中显式加入 `Larmias\JWTAuth\Providers\JWTAuthServiceProvider::class`，否则容器无法解析上述接口。
+:::
+
+发布配置到 `config/jwt.php`：
+
+```php
+php bin/larmias vendor:publish -p "Larmias\JWTAuth\Providers\JWTAuthServiceProvider"
+```
 
 ## 配置
 
 ```php
-<?php
-
-declare(strict_types=1);
-
 use function Larmias\Support\env;
 
 return [
-    // 登录方式：sso 为单点登录，mpop 为多点登录
-    'login_type' => env('JWT_LOGIN_TYPE', 'mpop'),
-
-    // 对称算法密钥。生产环境必须使用随机强密钥，不要使用示例值。
-    'secret' => env('JWT_SECRET'),
-
-    // JWT_SECRET 是否为 base64 编码后的密钥
+    'login_type' => env('JWT_LOGIN_TYPE', 'mpop'),       // 见下方说明
+    'secret' => env('JWT_SECRET'),                       // HMAC 密钥
     'secret_base64_encoded' => env('JWT_SECRET_BASE64_ENCODED', false),
-
-    // 非对称算法使用的密钥文件，建议使用 file:// 路径
     'keys' => [
-        'public' => env('JWT_PUBLIC_KEY'),
-        'private' => env('JWT_PRIVATE_KEY'),
+        'public' => env('JWT_PUBLIC_KEY'),               // 非对称公钥，建议 file:// 路径
+        'private' => env('JWT_PRIVATE_KEY'),             // 非对称私钥
     ],
-
-    // 访问令牌有效期，单位：秒
-    'ttl' => env('JWT_TTL', 3600),
-
-    // 刷新令牌有效期，单位：秒
-    'refresh_ttl' => env('JWT_REFRESH_TTL', 7200),
-
-    // 校验 iat/nbf/exp 时允许的时钟偏移，单位：秒
-    'leeway' => env('JWT_LEEWAY', 0),
-
-    // 签名算法
+    'ttl' => env('JWT_TTL', 3600),                       // 访问令牌有效期（秒）
+    'refresh_ttl' => env('JWT_REFRESH_TTL', 7200),       // 刷新令牌有效期（秒）
+    'leeway' => env('JWT_LEEWAY', 0),                    // 时间声明校验的时钟偏移（秒）
     'alg' => env('JWT_ALG', 'HS256'),
-
     'supported_algs' => [
         'HS256' => 'Lcobucci\JWT\Signer\Hmac\Sha256',
         'HS384' => 'Lcobucci\JWT\Signer\Hmac\Sha384',
@@ -58,19 +55,11 @@ return [
         'RS384' => 'Lcobucci\JWT\Signer\Rsa\Sha384',
         'RS512' => 'Lcobucci\JWT\Signer\Rsa\Sha512',
     ],
-
     'symmetry_algs' => ['HS256', 'HS384', 'HS512'],
     'asymmetric_algs' => ['RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'ES512'],
-
-    // 是否启用黑名单。登出、刷新后废弃旧 token 时建议开启。
     'blacklist_enabled' => env('JWT_BLACKLIST_ENABLED', true),
-
-    // 黑名单缓存时间，单位：秒。实际缓存时间会取 max(blacklist_ttl, token 剩余有效期)。
     'blacklist_ttl' => env('JWT_BLACKLIST_CACHE_TTL', 86400),
-
     'blacklist_prefix' => 'larmias_jwt',
-
-    // 多场景配置。场景配置会覆盖根配置。
     'scene' => [
         'default' => [],
     ],
@@ -78,24 +67,21 @@ return [
 ```
 
 ::: warning 关于 `login_type`
-发布模板里带有 `login_type`（sso / mpop）字段，但当前源码并未读取它。单点登录/多点登录的失效控制实际通过**黑名单**实现（登出或刷新时把旧 token 加入黑名单）。不要仅依赖 `login_type` 实现登录策略。
+模板带 `login_type`（sso / mpop），但**当前源码未读取它**。单点/多点登录的失效控制实际通过黑名单实现（登出或刷新时拉黑旧 token），不要仅依赖 `login_type`。
 :::
-
-关键配置说明：
 
 | 配置 | 说明 |
 | --- | --- |
-| `secret` | HMAC 算法使用的密钥。为空时会拒绝生成或解析 token。 |
-| `secret_base64_encoded` | `true` 时使用 `InMemory::base64Encoded()` 加载 `secret`。 |
-| `keys.public` / `keys.private` | RSA/ECDSA 算法使用的公钥和私钥路径。缺失时会抛出异常。 |
-| `ttl` / `refresh_ttl` | 访问令牌和刷新令牌有效期，单位为秒。 |
-| `leeway` | 时钟偏移容忍时间，只用于时间声明校验，不应设置为 token 有效期。 |
-| `blacklist_enabled` | 解析 token 时是否检查黑名单。 |
-| `blacklist_ttl` | 黑名单最短缓存时间。token 未过期时会至少缓存到 token 过期。 |
+| `secret` | HMAC 密钥，为空时生成 / 解析抛 `JWT secret is required`。 |
+| `secret_base64_encoded` | `true` 时按 base64 解码密钥；字符串 `'false'` 等同 `false`。 |
+| `keys.public` / `keys.private` | RSA / ECDSA 的公钥与私钥路径，缺失抛 `JWT {type} key is required`。 |
+| `ttl` / `refresh_ttl` | 访问 / 刷新令牌有效期（秒）。 |
+| `leeway` | 时间声明校验的时钟偏移，只用于 `iat` / `nbf` / `exp`，不设为 token 有效期。 |
+| `blacklist_enabled` | 解析时是否检查黑名单；字符串 `'false'` 可关闭。 |
+| `blacklist_ttl` | 黑名单最短缓存秒数，实际取 `max(blacklist_ttl, token 剩余有效期)`，token 已过期时为 1 秒。 |
+| `scene` | 场景配置，会覆盖同名根配置。 |
 
-## 基本使用
-
-建议通过接口获取 JWT 实例：
+## 获取 JWT 实例
 
 ```php
 use Larmias\JWTAuth\Contracts\JWTInterface;
@@ -104,37 +90,32 @@ use Larmias\JWTAuth\Contracts\JWTInterface;
 $jwt = $container->get(JWTInterface::class);
 ```
 
-### 生成访问令牌
+## 生成令牌
 
 ```php
+// 访问令牌
 $token = $jwt->buildAccessToken((string)$user->id, [
     'name' => $user->name,
     'email' => $user->email,
 ]);
-
 $accessToken = $token->toString();
+
+// 刷新令牌
+$refreshToken = $jwt->buildRefreshToken((string)$user->id)->toString();
 ```
 
-访问令牌会写入这些内置声明：
+内置声明：
 
 | 声明 | 说明 |
 | --- | --- |
-| `sub` | 调用 `buildAccessToken()` 传入的用户标识。 |
-| `jti` | 随机生成的 token ID。 |
-| `token_type` | 固定为 `access`。 |
-| `iat` / `exp` | 签发时间（由 `JwtFacade::issue` 自动写入）与过期时间。组件不写入 `nbf`。 |
+| `sub` | 传入的用户标识。 |
+| `jti` | 随机 token ID（`bin2hex(random_bytes(16))`）。 |
+| `token_type` | 访问令牌为 `access`，刷新令牌为 `refresh`。 |
+| `iat` / `exp` | 签发时间与过期时间；组件不写 `nbf`。 |
 
-### 生成刷新令牌
+刷新令牌的 `token_type` 固定为 `refresh`，有效期用 `refresh_ttl`。
 
-```php
-$token = $jwt->buildRefreshToken((string)$user->id);
-
-$refreshToken = $token->toString();
-```
-
-刷新令牌的 `token_type` 固定为 `refresh`，有效期使用 `refresh_ttl`。
-
-### 解析访问令牌
+## 解析令牌
 
 ```php
 use Larmias\JWTAuth\Exceptions\TokenBlacklistException;
@@ -151,42 +132,33 @@ try {
 } catch (TokenBlacklistException) {
     // token 已加入黑名单
 } catch (TokenValidException) {
-    // token 格式、签名或类型不正确
+    // 结构、签名或类型校验失败
 }
 ```
 
-`parseAccessToken()` 只接受 `token_type=access` 的令牌。如果传入刷新令牌，会抛出 `TokenValidException`。
-
-### 解析刷新令牌
+`parseAccessToken()` 只接受 `token_type=access` 的令牌，`parseRefreshToken()` 只接受 `token_type=refresh`。传入另一类型会抛 `TokenValidException`。刷新令牌解析：
 
 ```php
 try {
     $token = $jwt->parseRefreshToken($refreshToken);
-
     $userId = $token->claims()->get('sub');
-} catch (TokenExpiredException) {
-    // refresh token 已过期
-} catch (TokenValidException) {
-    // 不是合法 refresh token
+} catch (TokenExpiredException | TokenValidException $e) {
+    // 过期或非法
 }
 ```
 
-`parseRefreshToken()` 只接受 `token_type=refresh` 的令牌。
-
 ## 自定义声明
 
-可以通过数组添加业务声明：
+`buildAccessToken()` / `buildRefreshToken()` 的第二参数支持数组或闭包：
 
 ```php
+// 数组
 $token = $jwt->buildAccessToken((string)$user->id, [
     'name' => $user->name,
     'roles' => ['admin'],
 ]);
-```
 
-也可以通过闭包操作 `Lcobucci\JWT\Token\Builder`：
-
-```php
+// 闭包：操作 Lcobucci\JWT\Token\Builder
 use Lcobucci\JWT\Token\Builder;
 
 $token = $jwt->buildAccessToken((string)$user->id, function (Builder $builder): Builder {
@@ -196,48 +168,30 @@ $token = $jwt->buildAccessToken((string)$user->id, function (Builder $builder): 
 });
 ```
 
-安全规则：
+规则：
 
-- 不要把敏感明文信息放入 JWT。JWT 默认只是签名，不是加密。
-- 自定义 claim 不能覆盖最终的 `sub`、`jti`、`token_type`、`exp`。组件会在应用自定义声明后重新写入这些安全关键字段。
-- `token_type` 是组件保留字段，不要作为业务字段使用。
-- `lcobucci/jwt` 也会阻止通过 `withClaim()` 写入标准注册声明，例如 `iss`、`aud`、`sub`、`exp`、`nbf`、`iat`、`jti`。
+- JWT 只做签名不加密，不要放敏感明文。
+- `sub`、`jti`、`token_type`、`exp` 会在自定义声明之后写入，无法被覆盖（闭包里改 `relatedTo()` / `expiresAt()` 也无效）。
+- `lcobucci/jwt` 也会阻止用 `withClaim()` 写标准注册声明（`iss`、`aud`、`sub`、`exp`、`nbf`、`iat`、`jti`）。
+- `token_type` 是保留字段。
 
 ## 黑名单
 
-黑名单依赖 `Psr\SimpleCache\CacheInterface`。当 `blacklist_enabled=true` 时，解析 token 会检查黑名单。
-
-### 加入黑名单
+黑名单依赖 `Psr\SimpleCache\CacheInterface`。`blacklist_enabled=true` 时解析 token 会检查黑名单。缓存 key 由 `blacklist_prefix` + token 字符串的 SHA-256 哈希组成，不存原始 token。
 
 ```php
 $token = $jwt->parseAccessToken($accessToken);
 
-$jwt->addBlackList($token);
+$jwt->addBlackList($token);   // 拉黑，返回 bool
+$jwt->hasBlackList($token);   // 是否已拉黑，返回 bool
+$jwt->removeBlackList($token); // 移出，返回 bool
 ```
 
-黑名单缓存 key 使用 `blacklist_prefix` 和 token 字符串的 SHA-256 哈希生成，不直接使用原始 token。缓存时间会根据 token 剩余有效期和 `blacklist_ttl` 计算。
+登出、刷新后废弃旧访问令牌、挤下线等场景可用黑名单让旧 token 立即失效。
 
-### 判断与移除
+## 从请求解析 Token
 
-```php
-if ($jwt->hasBlackList($token)) {
-    // token 已失效
-}
-
-$jwt->removeBlackList($token);
-```
-
-登出、刷新令牌后废弃旧访问令牌、单点登录挤下线等场景都可以使用黑名单让旧 token 立即失效。
-
-## 从请求中解析 Token
-
-默认注册的 `ParserInterface` 实现是 `AuthHeaderParser`，会从 `Authorization` 请求头读取 Bearer token。
-
-```http
-Authorization: Bearer eyJ0eXAiOiJKV1QiLCJhbGciOi...
-```
-
-解析规则要求 `Bearer` 后必须有空白字符，`Bearertoken` 这类格式不会被接受：
+默认绑定 `AuthHeaderParser`，从 `Authorization` 头读取 Bearer token（`Bearer` 后必须有空白字符，`Bearertoken` 不接受）。可通过 `setHeaderName()` / `setHeaderPrefix()` 改头名与前缀：
 
 ```php
 use Larmias\JWTAuth\Contracts\ParserInterface;
@@ -245,36 +199,36 @@ use Larmias\JWTAuth\Contracts\ParserInterface;
 $tokenString = $container->get(ParserInterface::class)->parse();
 ```
 
-`RequestParser` 还支持读取 `token` 请求头；查询参数 `?token=` 默认不会被读取，只有请求属性 `jwt_allow_query_token` 为 `true` 时才允许：
+```
+Authorization: Bearer eyJ0eXAiOiJKV1QiLCJhbGciOi...
+```
+
+改用 `RequestParser` 时，除 `Authorization` 头外还支持 `token` 头；查询参数 `?token=` 默认不读，需给请求设置属性 `jwt_allow_query_token=true`：
 
 ```php
 $request = $request->withAttribute('jwt_allow_query_token', true);
 ```
 
-不建议在普通接口中通过查询参数传递 token，因为它容易进入日志、浏览器历史和 Referer。
+不建议在普通接口用查询参数传 token（易进入日志、历史与 Referer）。
 
 ## 刷新 Token
-
-常见刷新流程：
 
 ```php
 $refreshToken = $jwt->parseRefreshToken($refreshTokenString);
 $userId = $refreshToken->claims()->get('sub');
 
-// 可选：将旧访问令牌加入黑名单
+// 可选：拉黑旧访问令牌
 $oldAccessToken = $jwt->parseAccessToken($oldAccessTokenString);
 $jwt->addBlackList($oldAccessToken);
 
-$newAccessToken = $jwt->buildAccessToken($userId, [
-    'name' => $user->name,
-]);
+$newAccessToken = $jwt->buildAccessToken($userId, ['name' => $user->name]);
 ```
 
-如果刷新令牌也采用一次性使用策略，可以在解析成功后把旧刷新令牌加入黑名单，再签发新的刷新令牌。
+若要让刷新令牌一次性使用，可在解析成功后把它加入黑名单，再签发新令牌。
 
 ## 多场景配置
 
-可以为不同应用或业务场景配置不同密钥、有效期或算法：
+场景配置会覆盖同名根配置：
 
 ```php
 'scene' => [
@@ -287,38 +241,27 @@ $newAccessToken = $jwt->buildAccessToken($userId, [
 ],
 ```
 
-使用时切换场景：
+两种使用方式：
 
 ```php
-$adminJwt = $jwt->setScene('admin');
+$adminJwt = $jwt->setScene('admin');           // 切换现有实例的场景
 
-$token = $adminJwt->buildAccessToken((string)$admin->id);
-```
-
-也可以通过 `JWTFactoryInterface` 获取指定场景实例：
-
-```php
 use Larmias\JWTAuth\Contracts\JWTFactoryInterface;
-
-$jwt = $container->get(JWTFactoryInterface::class)->get('admin');
+$adminJwt = $container->get(JWTFactoryInterface::class)->get('admin'); // 按场景取独立实例（按场景缓存）
 ```
+
+未配置的场景抛 `JWTException: JWT scene [xxx] is not configured`。
 
 ## 算法选择
 
-### HMAC
-
-HMAC 使用同一个 `secret` 签名和验签：
+HMAC（对称）用同一个 `secret` 签名与验签，生产环境需足够长且随机：
 
 ```php
 'alg' => 'HS256',
 'secret' => env('JWT_SECRET'),
 ```
 
-生产环境的 `JWT_SECRET` 应该足够长且随机。如果配置为空，组件会抛出 `JWT secret is required`。
-
-### RSA / ECDSA
-
-非对称算法使用私钥签名、公钥验签：
+RSA / ECDSA（非对称）用私钥签名、公钥验签，支持 `RS256` / `RS384` / `RS512` / `ES256` / `ES384` / `ES512`：
 
 ```php
 'alg' => 'RS256',
@@ -328,45 +271,35 @@ HMAC 使用同一个 `secret` 签名和验签：
 ],
 ```
 
-支持的非对称算法包括 `RS256`、`RS384`、`RS512`、`ES256`、`ES384`、`ES512`。
-
 ## 异常
 
 | 异常 | 场景 |
 | --- | --- |
 | `TokenExpiredException` | token 已过期。 |
-| `TokenValidException` | token 结构错误、签名不匹配、类型不匹配或其他校验失败。 |
 | `TokenBlacklistException` | token 已加入黑名单。 |
-| `RuntimeException` | 配置错误，例如密钥缺失或算法不支持。 |
+| `TokenValidException` | 结构错误、签名不匹配、类型不符或其他校验失败。 |
+| `JWTException` | 场景未配置等，继承 `RuntimeException`（密钥缺失、算法不支持也抛 `RuntimeException`）。 |
 
 ## 登录与登出示例
 
-### 登录
-
 ```php
-$accessToken = $jwt->buildAccessToken((string)$user->id, [
-    'name' => $user->name,
-    'email' => $user->email,
-]);
-
-$refreshToken = $jwt->buildRefreshToken((string)$user->id);
-
+// 登录：签发双令牌
 return [
-    'access_token' => $accessToken->toString(),
-    'refresh_token' => $refreshToken->toString(),
+    'access_token' => $jwt->buildAccessToken((string)$user->id, [
+        'name' => $user->name,
+        'email' => $user->email,
+    ])->toString(),
+    'refresh_token' => $jwt->buildRefreshToken((string)$user->id)->toString(),
     'token_type' => 'Bearer',
     'expires_in' => $jwt->getConfig('ttl', 3600),
 ];
-```
 
-### 登出
-
-```php
+// 登出：拉黑当前访问令牌
 $token = $jwt->parseAccessToken($accessToken);
 $jwt->addBlackList($token);
 ```
 
-### 中间件中校验
+中间件中校验：
 
 ```php
 use Larmias\JWTAuth\Contracts\JWTInterface;
@@ -384,9 +317,7 @@ class JWTMiddleware
     public function process($request, $handler)
     {
         try {
-            $tokenString = $this->parser->parse();
-            $token = $this->jwt->parseAccessToken($tokenString);
-
+            $token = $this->jwt->parseAccessToken($this->parser->parse());
             return $handler->handle($request->withAttribute('jwt_token', $token));
         } catch (JWTException) {
             // 返回 401 响应

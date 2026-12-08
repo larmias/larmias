@@ -1,40 +1,25 @@
 # 调试组件
 
-调试组件是一个强大的调试和追踪工具，可以收集 HTTP 请求、SQL 查询、日志、缓存操作、Redis 命令、异常等信息，并通过 SocketLog 输出到浏览器控制台。
-
-## 主要特性
-
-- HTTP 请求追踪
-- SQL 查询记录
-- 日志收集
-- 缓存操作追踪
-- Redis 命令记录
-- 异常捕获
-- 调试信息输出
-- 支持多种输出方式
-- 批次管理
-- 协程支持
+调试组件（`larmias/trace`）按批次收集一次请求内的 HTTP 请求、SQL、日志、缓存、Redis、异常与手动调试数据，并输出到 SocketLog 或 WebSocket 服务。
 
 ## 安装与配置
-
-### 安装
 
 ```bash
 composer require larmias/trace
 ```
 
-### 配置
+服务提供者由 `extra.larmias.providers` 自动注册。发布配置：
+
+```bash
+php bin/larmias vendor:publish -p Larmias\Trace\Providers\TraceServiceProvider
+```
+
+默认配置 `config/trace.php`：
 
 ```php
-// config/trace.php
 return [
-    // 是否启用调试
     'enabled' => env('APP_DEBUG', false),
-
-    // 默认输出方式
     'output_default' => env('TRACE_OUTPUT', 'socketLog'),
-
-    // 收集器配置
     'collectors' => [
         \Larmias\Trace\Contracts\TraceInterface::HTTP => \Larmias\Trace\Collectors\HttpCollector::class,
         \Larmias\Trace\Contracts\TraceInterface::SQL => \Larmias\Trace\Collectors\SqlExecutedCollector::class,
@@ -44,8 +29,6 @@ return [
         \Larmias\Trace\Contracts\TraceInterface::EXCEPT => \Larmias\Trace\Collectors\ExceptCollector::class,
         \Larmias\Trace\Contracts\TraceInterface::DEBUG => \Larmias\Trace\Collectors\DebugCollector::class,
     ],
-
-    // 输出配置
     'output' => [
         'socketLog' => [
             'handler' => \Larmias\Trace\Output\SocketLog::class,
@@ -58,8 +41,6 @@ return [
             'url' => env('TRACE_WEBSOCKET_URL', 'http://localhost:8080'),
         ],
     ],
-
-    // 事件监听器
     'listener' => [
         \Larmias\Trace\Listeners\HttpRequestListener::class,
         \Larmias\Trace\Listeners\DatabaseQueryExecutedListener::class,
@@ -70,442 +51,171 @@ return [
 ];
 ```
 
-## 基本概念
+| 配置 | 说明 |
+| --- | --- |
+| `enabled` | 是否注册 `listener` 中的监听器，默认取 `APP_DEBUG` |
+| `output_default` | `output()` 未指定输出名时使用的配置键，默认 `socketLog` |
+| `collectors` | 收集器名到类的映射，键可用 `TraceInterface` 常量或自定义字符串 |
+| `output` | 输出名到 `handler` 及其参数的映射 |
+| `listener` | 监听器类列表，仅在 `enabled` 为 `true` 时注册 |
 
-### 调试组件架构
+::: warning
+`enabled` 只控制监听器注册，`Trace` 实例自身默认处于启用状态。关闭时不会自动收集和输出，但 `trace()` 仍可写入调试数据，此时需手动调用 `output()`。
+:::
 
-调试组件由以下核心组件组成：
+## 收集项
 
-1. **Trace**：追踪器主类，管理收集器和输出
-2. **TraceContext**：追踪上下文，管理批次和协程隔离
-3. **Collector**：收集器，收集特定类型的数据
-4. **Output**：输出器，将收集的数据输出到指定目标
-5. **Listener**：监听器，监听事件并收集数据
+| 收集器 | 常量 / 键 | 输出标题 | 数据来源 |
+| --- | --- | --- | --- |
+| HTTP 请求 | `TraceInterface::HTTP`（`http`） | `HTTP` | `HttpRequestStart`、`HttpRequestEnd`，记录请求信息与运行时间 |
+| SQL | `TraceInterface::SQL`（`sql`） | `SQL` | `QueryExecuted`，记录 SQL 与耗时 |
+| 日志 | `TraceInterface::LOG`（`log`） | `日志` | `LogWrite` |
+| 缓存 | `TraceInterface::CACHE`（`cache`） | `缓存` | `CacheRead`、`CacheWrite`、`CacheHas`、`CacheDelete`、`CacheClear` 及批量事件 |
+| Redis | `TraceInterface::REDIS`（`redis`） | `Redis` | `CommandExecuted` |
+| 异常 | `TraceInterface::EXCEPT`（`except`） | `异常` | `HttpRequestEnd` 携带的 `throwable` |
+| 调试 | `TraceInterface::DEBUG`（`debug`） | `调试` | `trace()` 函数手动写入 |
 
-### 收集器类型
+只有 `HttpRequestListener` 会在 `HttpRequestEnd` 时自动调用 `output()`；`OPTIONS` 请求不输出。输出失败会被捕获并打印，不影响请求本身。
 
-- **HTTP**：HTTP 请求信息
-- **SQL**：SQL 查询记录
-- **LOG**：日志信息
-- **CACHE**：缓存操作
-- **REDIS**：Redis 命令
-- **EXCEPT**：异常信息
-- **DEBUG**：调试信息
+::: tip
+缓存写入事件在当前版本中显示为 `get`，与读取事件使用相同的输出文本。
+:::
 
-## 基本使用
+## 记录与读取
 
-### 使用 TraceContext
-
-```php
-use Larmias\Trace\TraceContext;
-
-$traceContext = $container->get(TraceContext::class);
-
-// 启用或禁用追踪
-$traceContext->enabled(true);
-
-// 输出追踪信息
-$traceContext->output();
-
-// 获取批次ID
-$batchId = $traceContext->getBatchId();
-
-// 设置标题
-$traceContext->setTitle('自定义标题');
-```
-
-### 使用 Trace
-
-```php
-use Larmias\Trace\Trace;
-
-$trace = new Trace($container, $config);
-
-// 启用或禁用追踪
-$trace->enabled(true);
-
-// 输出追踪信息
-$trace->output();
-
-// 设置标题
-$trace->setTitle('自定义标题');
-
-// 获取指定收集器
-$httpCollector = $trace->getCollector(TraceInterface::HTTP);
-
-// 获取所有收集器
-$collectors = $trace->getAllCollector();
-
-// 重置收集器
-$trace->resetCollector(TraceInterface::HTTP);
-$trace->resetAllCollector();
-```
-
-### 使用 trace 函数
+`trace()` 只写入调试收集器，不触发输出：
 
 ```php
 use function Larmias\Trace\trace;
 
-// 输出调试信息
-trace('这是一条调试信息');
+trace('字符串信息');
 trace(['key' => 'value']);
-trace(new \Exception('测试异常'));
+trace(new \RuntimeException('error'));
 ```
 
-## 收集器
+HTTP 请求结束时由监听器统一输出。CLI、命令或自定义场景中需显式调用 `output()`。
 
-### HTTP 收集器
-
-HTTP 收集器自动收集请求和响应信息：
+通过 Facade 使用：
 
 ```php
-use Larmias\Trace\TraceContext;
+use Larmias\Trace\Contracts\TraceInterface;
+use Larmias\Trace\Facade\TraceContext;
 
-$traceContext = $container->get(TraceContext::class);
-
-// 获取 HTTP 收集器
-$httpCollector = $traceContext->getCollector(TraceInterface::HTTP);
-
-// 获取收集的消息
-$messages = $httpCollector->messages();
-
-// 获取所有数据
-$data = $httpCollector->all();
+TraceContext::getCollector(TraceInterface::DEBUG)->afterHandle(['message' => 'hello']);
+TraceContext::setTitle('订单调试');
+TraceContext::output();
 ```
 
-HTTP 收集器会自动收集：
-- 请求 URI
-- 请求方法
-- 请求 IP
-- 请求时间
-- 响应状态码
-- 运行时间
-- 吞吐率
-- 内存消耗
-- 文件加载数量
+也可从容器获取 `Larmias\Trace\Contracts\TraceContextInterface` 并注入使用。常用方法：
 
-### SQL 收集器
+| 方法 | 说明 |
+| --- | --- |
+| `enabled(bool $enabled)` | 启停当前 Trace；关闭后 `output()` 不发送 |
+| `output(?string $name = null)` | 按输出名输出已实例化的收集器数据 |
+| `getTrace(?int $cid = null)` | 获取当前（或指定协程 ID）的 Trace，首次调用时创建并生成批次 ID |
+| `getBatchId()` / `setBatchId(?string $id = null)` | 读取 / 设置批次 ID，传 `null` 生成 `uniqid()` |
+| `getTitle()` / `setTitle(?string $title = null)` | 读取 / 设置输出标题 |
+| `getCollector(string $name)` | 获取收集器；配置中不存在时抛 `RuntimeException('collectors not exists:{name}')` |
+| `getAllCollector()` | 返回**已实例化**的收集器，并非全部已配置收集器 |
+| `hasCollector(string $name)` | 判断配置中是否存在该收集器 |
+| `resetCollector(string $name)` / `resetAllCollector()` | 丢弃已实例化的收集器，下次获取时重新创建 |
 
-SQL 收集器记录所有数据库查询：
+::: warning 直接构造 Trace
+`new Trace($container, $config)` 时配置必须包含 `batch_id`，否则首次 `getCollector()` 会因缺少该键产生警告。常规用法请通过 `TraceContext`、Facade 或 `trace()` 获取，它们会自动写入批次 ID。
+:::
 
-```php
-use Larmias\Trace\TraceContext;
+## 上下文、批次与标题
 
-$traceContext = $container->get(TraceContext::class);
-
-// 获取 SQL 收集器
-$sqlCollector = $traceContext->getCollector(TraceInterface::SQL);
-
-// 获取查询记录
-$queries = $sqlCollector->all();
-```
-
-### 日志收集器
-
-日志收集器记录所有日志信息：
+- 批次 ID 保存在上下文键 `trace.batch_id`，Trace 实例保存在上下文键 `TraceInterface::class`，因此每个协程拥有独立实例。`getTrace(?int $cid)` 可访问指定协程 ID 的实例。
+- 默认输出标题为 `[日期时间]{批次ID}`。HTTP 请求结束时，`HttpCollector` 会覆盖为包含请求 URI、运行时间、吞吐率、内存消耗与文件加载数的标题。
+- 先设置批次 ID 再首次调用 `getTrace()` / `getCollector()` / `trace()`；已创建的 Trace 不会因后续 `setBatchId()` 改变自身批次 ID。
 
 ```php
-use Larmias\Trace\TraceContext;
+use Larmias\Trace\Facade\TraceContext;
+use function Larmias\Trace\trace;
 
-$traceContext = $container->get(TraceContext::class);
+TraceContext::setBatchId('order-1001');
+TraceContext::setTitle('订单调试');
 
-// 获取日志收集器
-$logCollector = $traceContext->getCollector(TraceInterface::LOG);
-
-// 获取日志记录
-$logs = $logCollector->all();
-```
-
-### 缓存收集器
-
-缓存收集器记录所有缓存操作：
-
-```php
-use Larmias\Trace\TraceContext;
-
-$traceContext = $container->get(TraceContext::class);
-
-// 获取缓存收集器
-$cacheCollector = $traceContext->getCollector(TraceInterface::CACHE);
-
-// 获取缓存操作记录
-$operations = $cacheCollector->all();
-```
-
-### Redis 收集器
-
-Redis 收集器记录所有 Redis 命令：
-
-```php
-use Larmias\Trace\TraceContext;
-
-$traceContext = $container->get(TraceContext::class);
-
-// 获取 Redis 收集器
-$redisCollector = $traceContext->getCollector(TraceInterface::REDIS);
-
-// 获取 Redis 命令记录
-$commands = $redisCollector->all();
-```
-
-### 异常收集器
-
-异常收集器记录所有异常信息：
-
-```php
-use Larmias\Trace\TraceContext;
-
-$traceContext = $container->get(TraceContext::class);
-
-// 获取异常收集器
-$exceptCollector = $traceContext->getCollector(TraceInterface::EXCEPT);
-
-// 获取异常记录
-$exceptions = $exceptCollector->all();
-```
-
-### 调试收集器
-
-调试收集器记录手动输出的调试信息：
-
-```php
-use Larmias\Trace\TraceContext;
-
-$traceContext = $container->get(TraceContext::class);
-
-// 获取调试收集器
-$debugCollector = $traceContext->getCollector(TraceInterface::DEBUG);
-
-// 手动收集调试信息
-$debugCollector->afterHandle(['message' => '调试信息']);
+go(function () {
+    trace('协程内的调试信息');
+    TraceContext::output();
+});
 ```
 
 ## 输出方式
 
-### SocketLog 输出
+`output(?string $name = null)` 使用传入名称或 `output_default`，按 `output.{名称}.handler` 指定的类实例化输出器；名称不存在时抛 `RuntimeException('output not exists:{name}')`。
 
-SocketLog 输出将追踪信息发送到浏览器控制台：
+传给输出器的数据为 `['title' => string, 'tabs' => [收集器标题 => 已格式化消息数组]]`，没有数据的收集器不会出现在 `tabs` 中。
 
-```php
-use Larmias\Trace\Trace;
+### SocketLog
 
-$trace = new Trace($container, $config);
+默认输出，向 SocketLog 服务端（默认 `http://localhost:1116`）推送分组日志。浏览器标签页由请求头 `SocketLog(tabid=...&client_id=...)` 决定；未安装扩展时，也可以在 `User-Agent` 中携带相同内容。
 
-// 使用 SocketLog 输出
-$trace->output('socketLog');
-```
+| 配置 | 默认值 | 说明 |
+| --- | --- | --- |
+| `url` | `http://localhost:1116` | 服务地址 |
+| `force_client_ids` | `[]` | 强制推送到的客户端 ID 列表 |
+| `allow_client_ids` | `[]` | 允许的客户端 ID 白名单，为空不限制 |
+| `connect_timeout` | `1` | 连接超时（秒） |
+| `timeout` | `3` | 请求超时（秒） |
+| `verify` | `false` | TLS 证书校验 |
 
-SocketLog 配置：
+没有 `tabid` 且 `force_client_ids` 为空时不发送；配置白名单后，`client_id` 必须在白名单内（或使用允许的强制 ID）。推送异常会被忽略。
 
-```php
-'socketLog' => [
-    'handler' => \Larmias\Trace\Output\SocketLog::class,
-    'url' => 'http://localhost:1116',
-    'force_client_ids' => [],
-    'allow_client_ids' => [],
-],
-```
+### WebSocketLog
 
-### WebSocketLog 输出
+向 WebSocket 服务（默认 `http://localhost:8080`）的 `/logs` 推送消息。调试 ID 取自请求头 `x-debug-id`，缺省时使用配置 `debug_id`。
 
-第二个内置输出 `WebSocketLog` 把数据推送到 WebSocket 服务，配置更简单：
+| 配置 | 默认值 | 说明 |
+| --- | --- | --- |
+| `url` | `http://localhost:8080` | 服务地址 |
+| `debug_id` | `''` | 无请求头时使用的调试 ID |
+| `ignore_error` | `false` | 为 `true` 时忽略推送异常，否则抛出异常 |
+| `connect_timeout` | `1` | 连接超时（秒） |
+| `timeout` | `3` | 请求超时（秒） |
+| `ssl_verify` | `false` | TLS 证书校验 |
 
-```php
-'webSocketLog' => [
-    'handler' => \Larmias\Trace\Output\WebSocketLog::class,
-    'url' => env('TRACE_WEBSOCKET_URL', 'http://localhost:8080'),
-],
-```
-
-通过 `output('webSocketLog')` 或把 `output_default` 设为 `webSocketLog` 使用。配置键名即输出名，`Trace::getOutput(?string $name)` 按名解析 `output.{name}.handler` 并由容器创建实例。
+使用 `output('webSocketLog')`，或把 `output_default` 设为 `webSocketLog`。
 
 ### 自定义输出
 
-可以通过实现 `OutputInterface` 接口创建自定义输出方式：
+实现 `OutputInterface`，构造参数 `config` 会收到该输出名的完整配置：
 
 ```php
 use Larmias\Trace\Contracts\OutputInterface;
 
-class CustomOutput implements OutputInterface
+class FileOutput implements OutputInterface
 {
+    public function __construct(protected array $config = [])
+    {
+    }
+
     public function output(array $data): void
     {
-        // 自定义输出逻辑
-        file_put_contents('trace.log', json_encode($data, JSON_PRETTY_PRINT));
+        file_put_contents(
+            $this->config['path'],
+            json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT)
+        );
     }
 }
 ```
 
-## 批次管理
-
-### 批次 ID
-
-每次请求会自动生成一个批次 ID：
-
 ```php
-use Larmias\Trace\TraceContext;
-
-$traceContext = $container->get(TraceContext::class);
-
-// 获取当前批次 ID
-$batchId = $traceContext->getBatchId();
-echo "批次 ID: " . $batchId . PHP_EOL;
-
-// 设置自定义批次 ID
-$traceContext->setBatchId('custom-batch-id');
+'output' => [
+    'file' => [
+        'handler' => FileOutput::class,
+        'path' => runtime_path('trace.log'),
+    ],
+],
 ```
 
-### 标题管理
+通过 `output('file')` 使用。
 
-```php
-use Larmias\Trace\TraceContext;
+## 自定义收集器
 
-$traceContext = $container->get(TraceContext::class);
-
-// 获取标题
-$title = $traceContext->getTitle();
-
-// 设置标题
-$traceContext->setTitle('自定义标题');
-```
-
-## 协程支持
-
-调试组件支持协程环境，每个协程有独立的追踪上下文：
-
-```php
-use Larmias\Trace\TraceContext;
-
-$traceContext = $container->get(TraceContext::class);
-
-// 在协程中使用
-go(function () use ($traceContext) {
-    // 每个协程有独立的批次 ID
-    $batchId = $traceContext->getBatchId();
-    echo "协程批次 ID: " . $batchId . PHP_EOL;
-
-    // 输出追踪信息
-    $traceContext->output();
-});
-```
-
-## 事件监听
-
-调试组件通过事件监听器自动收集数据。`TraceServiceProvider` 在 `boot()` 中读取 `config('trace.enabled')`：启用时，把 `config('trace.listener')` 中列出的监听器全部注册到事件系统；未启用则不注册。因此**通常无需手动实例化监听器**，按配置声明即可。
-
-服务提供者在 `register()` 中绑定：
-
-| 接口 | 默认实现 |
-| --- | --- |
-| `TraceInterface` | `Trace` |
-| `TraceContextInterface` | `TraceContext` |
-
-`TraceContext` 通过 `ContextInterface` 按协程隔离 Trace 实例，用 `BATCH_ID = 'trace.batch_id'` 键在上下文中保存批次 ID。
-
-各监听器均实现 `ListenerInterface`，由 `listen()` 声明要监听的事件、`process()` 收集数据。它们的构造依赖（由容器注入）：
-
-| 监听器 | 构造参数 |
-| --- | --- |
-| `HttpRequestListener` | `TraceContextInterface`、`ContextInterface`、可选 `CoroutineInterface` |
-| `DatabaseQueryExecutedListener` | `TraceContextInterface` |
-| `LogWriteListener` | `TraceContextInterface` |
-| `CacheOperatorListener` | `TraceContextInterface` |
-| `RedisCommandListener` | `TraceContextInterface` |
-
-需要手动注册时，通过容器创建以自动注入依赖：
-
-```php
-use Larmias\Trace\Listeners\HttpRequestListener;
-
-$listener = $container->get(HttpRequestListener::class);
-```
-
-但常规用法只需在 `trace.listener` 配置中列出类名，由 `TraceServiceProvider` 统一注册。
-
-## 实际应用
-
-### 请求调试
-
-```php
-use Larmias\Trace\TraceContext;
-
-class DebugMiddleware
-{
-    public function __construct(
-        protected TraceContext $traceContext,
-    ) {
-    }
-
-    public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
-    {
-        // 启用追踪
-        $this->traceContext->enabled(true);
-
-        // 处理请求
-        $response = $handler->handle($request);
-
-        // 输出追踪信息
-        $this->traceContext->output();
-
-        return $response;
-    }
-}
-```
-
-### 性能分析
-
-```php
-use Larmias\Trace\TraceContext;
-
-class PerformanceAnalyzer
-{
-    public function __construct(
-        protected TraceContext $traceContext,
-    ) {
-    }
-
-    public function analyze(): array
-    {
-        $httpCollector = $this->traceContext->getCollector(TraceInterface::HTTP);
-        $sqlCollector = $this->traceContext->getCollector(TraceInterface::SQL);
-
-        $httpData = $httpCollector->all();
-        $sqlQueries = $sqlCollector->all();
-
-        return [
-            'request_time' => $httpData['run_time'] ?? 0,
-            'memory_usage' => $httpData['memory'] ?? 0,
-            'sql_count' => count($sqlQueries),
-            'sql_queries' => $sqlQueries,
-        ];
-    }
-}
-```
-
-### 错误追踪
-
-```php
-use Larmias\Trace\TraceContext;
-
-class ErrorTracker
-{
-    public function __construct(
-        protected TraceContext $traceContext,
-    ) {
-    }
-
-    public function trackException(\Throwable $exception): void
-    {
-        $exceptCollector = $this->traceContext->getCollector(TraceInterface::EXCEPT);
-        $exceptCollector->afterHandle(['exception' => $exception]);
-
-        // 输出追踪信息
-        $this->traceContext->output();
-    }
-}
-```
-
-### 自定义收集器
+继承 `BaseCollector`（或实现 `CollectorInterface`），并在 `collectors` 中注册：
 
 ```php
 use Larmias\Trace\Collectors\BaseCollector;
@@ -514,19 +224,16 @@ class CustomCollector extends BaseCollector
 {
     public function beforeHandle(array $args): void
     {
-        // 前置处理
     }
 
     public function afterHandle(array $args): void
     {
-        // 后置处理
         $this->collect($args, true);
     }
 
     public function format(array $data): string
     {
-        // 格式化数据
-        return json_encode($data);
+        return json_encode($data, JSON_UNESCAPED_UNICODE);
     }
 
     public function getText(): string
@@ -536,6 +243,18 @@ class CustomCollector extends BaseCollector
 }
 ```
 
-## 总结
+```php
+'collectors' => [
+    // ... 其他收集器
+    'custom' => CustomCollector::class,
+],
+```
 
-调试组件提供了一个强大的调试和追踪工具，可以收集各种类型的信息并通过多种方式输出。通过合理使用这些功能，可以快速定位和解决问题。
+```php
+use Larmias\Trace\Facade\TraceContext;
+
+TraceContext::getCollector('custom')->afterHandle(['message' => 'hello']);
+TraceContext::output();
+```
+
+`BaseCollector::collect($data, true)` 追加一条记录；`messages()` 对每条记录调用 `format()`，`all()` 返回原始数据。

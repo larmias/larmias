@@ -52,16 +52,6 @@ export default defineConfig({
                     ],
                 },
                 {
-                    text: '客户端',
-                    items: [
-                        {text: '概览', link: '/net/client/'},
-                        {text: 'TCP 客户端', link: '/net/client/tcp'},
-                        {text: 'HTTP 客户端', link: '/net/client/http'},
-                        {text: 'Guzzle客户端', link: '/net/http/guzzle'},
-                        {text: 'WebSocket 客户端', link: '/net/client/websocket'},
-                    ],
-                },
-                {
                     text: 'WebSocket服务',
                     items: [
                         {text: 'SocketIO', link: '/net/websocket/socket-io'},
@@ -72,6 +62,16 @@ export default defineConfig({
                     items: [
                         {text: '服务端', link: '/net/tcp/shared-memory'},
                         {text: '客户端', link: '/net/tcp/shared-memory-client'},
+                    ],
+                },
+                {
+                    text: '客户端',
+                    items: [
+                        {text: '概览', link: '/net/client/'},
+                        {text: 'TCP 客户端', link: '/net/client/tcp'},
+                        {text: 'HTTP 客户端', link: '/net/client/http'},
+                        {text: 'Guzzle客户端', link: '/net/http/guzzle'},
+                        {text: 'WebSocket 客户端', link: '/net/client/websocket'},
                     ],
                 },
             ],

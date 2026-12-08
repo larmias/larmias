@@ -2,17 +2,21 @@
 
 雪花 ID 组件基于 `godruoyi/php-snowflake` 封装，提供分布式唯一 ID 生成能力，支持配置数据中心 ID、工作节点 ID、起始时间戳与序列号解析器。
 
-## 安装与配置
+## 安装与服务注册
 
 ```bash
 composer require larmias/snowflake
 ```
 
-组件通过 Composer 自动注册 `SnowflakeServiceProvider`，绑定 `IdGeneratorInterface` → `IdGenerator`。发布配置：
+`SnowflakeServiceProvider` 由 Composer 自动注册，用 `bindIf` 绑定扩展契约 `Larmias\Snowflake\Contracts\IdGeneratorInterface` → `IdGenerator`（可提前绑定覆盖）。基础契约 `Larmias\Contracts\IdGeneratorInterface` 仅声明 `id(): string`，组件不绑定它。
+
+发布配置：
 
 ```bash
-php bin/larmias vendor:publish
+php bin/larmias vendor:publish -p Larmias\Snowflake\Providers\SnowflakeServiceProvider
 ```
+
+## 配置
 
 `config/snowflake.php`：
 
@@ -29,8 +33,6 @@ return [
 ];
 ```
 
-配置项：
-
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
 | `datacenter_id` | `1` | 数据中心 ID |
@@ -39,7 +41,7 @@ return [
 | `sequence` | `RedisSequenceResolver::class` | 序列号解析器类名 |
 
 ::: warning
-配置值可以是闭包，容器会通过 `invoke()` 调用以获取结果（适合运行时决定 worker id）。`datacenter_id` / `worker_id` / `start_timestamp` 最终都强转为 `int`。
+配置值可以是闭包，容器会调用它取结果（适合运行时决定 worker id）。`datacenter_id` / `worker_id` / `start_timestamp` 最终都强转为 `int`。
 :::
 
 ## 生成与解析 ID
@@ -52,12 +54,18 @@ $generator = $container->get(IdGeneratorInterface::class);
 
 $id = $generator->id();              // 返回 string
 
-// 解析 ID 的各组成部分
-$parts = $generator->parseId($id);           // 默认不转换
-$parts = $generator->parseId($id, true);     // transform=true，时间戳等转为可读值
+$parts = $generator->parseId($id);       // 各字段为二进制字符串
+$parts = $generator->parseId($id, true); // 各字段转为整数
 ```
 
-`parseId(string $id, bool $transform = false): array` 直接透传底层 `Snowflake::parseId()`，返回的数组包含时间戳、数据中心、工作节点、序列号等字段。测试示例：
+`parseId(string $id, bool $transform = false): array` 返回的键为 `timestamp` / `sequence` / `workerid` / `datacenter`：
+
+| 字段 | `transform=false` | `transform=true` |
+| --- | --- | --- |
+| `timestamp` | 二进制字符串 | 距起始时间戳的毫秒偏移 |
+| `sequence` | 二进制字符串 | 序列号数值 |
+| `workerid` | 二进制字符串 | 工作节点 ID |
+| `datacenter` | 二进制字符串 | 数据中心 ID |
 
 ```php
 $generator->setDatacenterId(2);
@@ -72,11 +80,11 @@ $parts = $generator->parseId($generator->id(), true);
 
 ## 运行时调整
 
-`IdGenerator` 提供 getter/setter，可在运行时修改参数（setter 会同步更新底层 `Snowflake` 实例）：
+`IdGenerator` 提供 getter/setter，setter 返回 `self` 可链式调用：
 
 ```php
 $generator->getWorkerId();              // 当前 worker id
-$generator->setWorkerId(3);             // 设置 worker id（返回 self）
+$generator->setWorkerId(3);
 
 $generator->getDatacenterId();
 $generator->setDatacenterId(2);
@@ -88,30 +96,28 @@ $generator->getSequenceResolver();
 $generator->setSequenceResolver($resolver);
 ```
 
+::: warning
+setter 只修改数值，不校验范围。需自行保证各节点的 `datacenter_id` / `worker_id` 唯一且不超过底层位数上限，否则可能产生重复 ID。
+:::
+
 ## 序列号解析器
 
-序列号决定同一毫秒内多个 ID 的区分方式。`SequenceResolverInterface` 继承 `Godruoyi\Snowflake\SequenceResolver`，只需实现 `sequence(int $currentTime): int`。
+序列号用于区分同一毫秒内生成的多个 ID。`SequenceResolverInterface` 继承 `Godruoyi\Snowflake\SequenceResolver`，自定义时只需实现 `sequence(int $currentTime): int`。
 
 ### RedisSequenceResolver（默认）
 
-默认解析器用 Redis 保证分布式环境下同一毫秒的序列号递增：
+默认解析器借助 Redis 保证分布式环境下序列号递增。构造时通过 `RedisFactoryInterface::get()` 获取连接，故需安装并配置 `larmias/redis`，且集群能访问 Redis。
 
 ```php
 use Larmias\Snowflake\Sequence\RedisSequenceResolver;
 
+/** @var RedisSequenceResolver $resolver */
 $resolver = $container->get(RedisSequenceResolver::class);
 $resolver->setPrefix('snowflake:');
 $resolver->getPrefix();
 ```
 
-实现细节：
-- 通过 `RedisFactoryInterface::get()` 获取连接；
-- 使用 Lua 脚本 `exists` + `psetex` 判断键是否存在（不存在则设为 0、TTL 1000ms 并返回 0），否则 `incrby 1`；
-- 缓存键为 `prefix + 当前毫秒时间戳`。
-
-::: warning
-默认配置使用 Redis 解析器，需要集群能访问 Redis，且需安装并配置 `larmias/redis`（`RedisFactoryInterface` 由 redis 组件提供）。若单机或不想依赖 Redis，可实现自己的 `SequenceResolverInterface`（如基于计数器或 apcu）并在配置中替换 `sequence`。
-:::
+缓存键为 `prefix + 当前毫秒时间戳`，`prefix` 默认为空字符串。TTL 固定为 1000ms，无需配置。
 
 ### 自定义解析器
 
@@ -131,19 +137,22 @@ class LocalSequenceResolver implements SequenceResolverInterface
 }
 ```
 
+在配置中替换：
+
 ```php
-// config/snowflake.php
 'sequence' => App\Snowflake\LocalSequenceResolver::class,
 ```
 
-或在运行时替换：
+或运行时替换：
 
 ```php
 $generator->setSequenceResolver(new LocalSequenceResolver());
 ```
 
-## 相关接口
+## 接口速查
 
-- `Larmias\Contracts\IdGeneratorInterface`：基础契约，仅 `id(): string`；
-- `Larmias\Snowflake\Contracts\IdGeneratorInterface`：扩展契约，增加 `parseId()`、各参数 getter/setter 与序列号解析器访问；
-- `Larmias\Snowflake\Contracts\SequenceResolverInterface`：序列号解析器契约。
+| 接口 | 方法 |
+| --- | --- |
+| `Larmias\Contracts\IdGeneratorInterface` | `id(): string` |
+| `Larmias\Snowflake\Contracts\IdGeneratorInterface` | `parseId()`、`getSequenceResolver()` / `setSequenceResolver()`、`getStartTimestamp()` / `setStartTimestamp()`、`getWorkerId()` / `setWorkerId()`、`getDatacenterId()` / `setDatacenterId()` |
+| `Larmias\Snowflake\Contracts\SequenceResolverInterface` | 继承 `Godruoyi\Snowflake\SequenceResolver` |
