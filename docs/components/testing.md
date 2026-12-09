@@ -114,10 +114,10 @@ class MyTest extends TestCase
 
 ## 启动本地测试服务
 
-`LarmiasTest\Concerns\StartsLocalServer` trait 负责启动、等待与清理本地 TCP/HTTP 子进程服务，适合需要真实网络连接的集成测试：
+`Larmias\Testing\Traits\StartsLocalServer` trait 负责启动、等待与清理本地 TCP/HTTP 子进程服务，适合需要真实网络连接的集成测试：
 
 ```php
-use LarmiasTest\Concerns\StartsLocalServer;
+use Larmias\Testing\Traits\StartsLocalServer;
 use PHPUnit\Framework\TestCase;
 
 class HttpIntegrationTest extends TestCase
@@ -184,11 +184,3 @@ Swoole 要求 `proc_open()` 在协程内调用，而 `setUpBeforeClass()` 这类
 - `disableTestServersInEngine()` 在 `proc_open()` 不可用或引擎不是 `none` 时返回 `true`；
 - 用例中调用 `skipIfTestServersDisabled()` 将其跳过；
 - 需要本地子进程服务的测试请用 `--engine=none` 运行。
-
-::: tip 引入 trait
-trait 的命名空间是 `LarmiasTest\Concerns`，文件位于包内 `src/Traits/StartsLocalServer.php`，与 PSR-4 目录规则不一致，无法自动加载。请在测试引导文件（如 `tests/bootstrap.php`）中显式引入：
-
-```php
-require_once __DIR__ . '/../vendor/larmias/testing/src/Traits/StartsLocalServer.php';
-```
-:::

@@ -6,32 +6,17 @@ namespace Larmias\Database\Model\Relations;
 
 use Larmias\Database\Model;
 
+/**
+ * 一对一关联（父模型持有关联键）
+ */
 abstract class OneToOne extends Relation
 {
     /**
-     * @param Model $parent
-     * @param string $modelClass
-     * @param string $foreignKey
-     * @param string $localKey
+     * 获取父模型关联键值
+     * @return mixed
      */
-    public function __construct(Model $parent, string $modelClass, string $foreignKey, string $localKey)
+    public function getParentKeyValue(): mixed
     {
-        $this->parent = $parent;
-        $this->modelClass = $modelClass;
-        $this->foreignKey = $foreignKey;
-        $this->localKey = $localKey;
-        $this->query = $this->newModel()->newQuery();
-    }
-
-    /**
-     * 保存关联数据
-     * @param array $data
-     * @return Model|null
-     */
-    public function save(array $data = []): ?Model
-    {
-        $model = $this->newModel($data);
-        $model->setAttribute($this->getForeignKey(), $this->parent->getAttribute($this->getLocalKey()));
-        return $model->save() ? $model : null;
+        return $this->parent->getDataValue($this->localKey);
     }
 }

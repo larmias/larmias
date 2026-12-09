@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace LarmiasTest\Concerns;
+namespace Larmias\Testing\Traits;
 
 use Larmias\Testing\Engine;
 use RuntimeException;

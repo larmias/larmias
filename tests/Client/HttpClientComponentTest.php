@@ -10,7 +10,7 @@ use Larmias\Client\HttpClient;
 use Larmias\Client\Runtime;
 use Larmias\Engine\Swoole;
 use Larmias\Engine\WorkerMan;
-use LarmiasTest\Concerns\StartsLocalServer;
+use Larmias\Testing\Traits\StartsLocalServer;
 use LarmiasTest\TestCase;
 use PHPUnit\Framework\Attributes\Group;
 

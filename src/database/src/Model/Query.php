@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larmias\Database\Model;
 
 use Closure;
+use InvalidArgumentException;
 use Larmias\Collection\Arr;
 use Larmias\Database\Exceptions\ResourceNotFoundException;
 use Larmias\Database\Model;
@@ -19,6 +20,7 @@ use function array_filter;
 use function array_map;
 use function Larmias\Collection\data_get;
 use function Larmias\Support\throw_if;
+use function sprintf;
 use function str_contains;
 
 class Query extends BaseQuery implements QueryInterface
@@ -71,9 +73,14 @@ class Query extends BaseQuery implements QueryInterface
     {
         $this->setData($data, true);
 
-        $this->where($this->model->getWhere());
+        $query = $this->cloneQuery();
+        $query->where($this->model->getWhere());
 
-        return parent::update(condition: $condition);
+        $result = $query->buildExecute('update', null, $condition)->getRowCount();
+
+        $this->resetWriteState();
+
+        return $result;
     }
 
     /**
@@ -83,9 +90,10 @@ class Query extends BaseQuery implements QueryInterface
      */
     public function delete(mixed $condition = null): int
     {
-        $this->where($this->model->getWhere());
+        $query = $this->cloneQuery();
+        $query->where($this->model->getWhere());
 
-        return parent::delete($condition);
+        return $query->buildExecute('delete', condition: $condition)->getRowCount();
     }
 
     /**
@@ -104,7 +112,7 @@ class Query extends BaseQuery implements QueryInterface
     public function first(): ?Model
     {
         /** @var Model|null */
-        return $this->limit(1)->get()->first();
+        return $this->cloneQuery()->limit(1)->get()->first();
     }
 
     /**
@@ -115,7 +123,13 @@ class Query extends BaseQuery implements QueryInterface
     public function firstOrFail(): Model
     {
         $data = $this->first();
-        throw_if($data === null, ResourceNotFoundException::class);
+
+        throw_if(
+            $data === null,
+            ResourceNotFoundException::class,
+            sprintf('table=%s', $this->getTable())
+        );
+
         return $data;
     }
 
@@ -126,7 +140,7 @@ class Query extends BaseQuery implements QueryInterface
      */
     public function find(int|string $id): ?Model
     {
-        return $this->where($this->getPrimaryKey(), $id)->first();
+        return $this->cloneQuery()->where($this->getPrimaryKey(), $id)->first();
     }
 
     /**
@@ -138,7 +152,13 @@ class Query extends BaseQuery implements QueryInterface
     public function findOrFail(int|string $id): Model
     {
         $data = $this->find($id);
-        throw_if($data === null, ResourceNotFoundException::class);
+
+        throw_if(
+            $data === null,
+            ResourceNotFoundException::class,
+            sprintf('table=%s, %s=%s not found', $this->getTable(), $this->getPrimaryKey(), $id)
+        );
+
         return $data;
     }
 
@@ -150,10 +170,13 @@ class Query extends BaseQuery implements QueryInterface
      */
     public function value(string $name, mixed $default = null): mixed
     {
-        if (empty($this->getOptions()['field'])) {
-            $this->field($name);
+        $query = $this->cloneQuery();
+
+        if (empty($query->getOptions()['field'])) {
+            $query->field($name);
         }
-        $data = $this->first();
+
+        $data = $query->first();
         return data_get($data ?: [], $name, $default);
     }
 
@@ -165,15 +188,17 @@ class Query extends BaseQuery implements QueryInterface
      */
     public function pluck(?string $value, ?string $key = null): CollectionInterface
     {
-        if (empty($this->getOptions()['field'])) {
+        $query = $this->cloneQuery();
+
+        if (empty($query->getOptions()['field'])) {
             if ($value && $key === null) {
-                $this->field($value);
+                $query->field($value);
             } else if ($value && $key) {
-                $this->field([$key, $value]);
+                $query->field([$key, $value]);
             }
         }
 
-        return $this->get()->pluck($value, $key);
+        return $query->get()->pluck($value, $key);
     }
 
     /**
@@ -185,19 +210,17 @@ class Query extends BaseQuery implements QueryInterface
     protected function setData(?array $data = null, bool $isUpdate = false): void
     {
         if ($data) {
-            $isTwoDimension = $this->isTwoDimension($data);
-            $data = $isTwoDimension ? array_map(fn($item) => $this->model::make($item)->getData(), $data) : $this->model::make($data)->getData();
             $this->data($data);
         }
 
         $data = $this->getData();
-        if (!isset($isTwoDimension)) {
-            $isTwoDimension = $this->isTwoDimension($data);
-        }
+        $isTwoDimension = $this->isTwoDimension($data);
 
-        $this->data($isTwoDimension
-            ? array_map(fn($item) => $this->handleData($item, $isUpdate), $data)
-            : $this->handleData($data, $isUpdate));
+        $this->data(
+            $isTwoDimension
+                ? array_map(fn($item) => $this->handleData($item, $isUpdate), $data)
+                : $this->handleData($data, $isUpdate)
+        );
     }
 
     /**
@@ -264,9 +287,11 @@ class Query extends BaseQuery implements QueryInterface
 
             $method = 'scope' . Str::studly($name);
 
-            if (method_exists($this->model, $method)) {
-                call_user_func_array([$this->model, $method], $args);
+            if (!method_exists($this->model, $method)) {
+                throw new InvalidArgumentException('scope not exists: ' . $name);
             }
+
+            call_user_func_array([$this->model, $method], $args);
         }
         return $this;
     }

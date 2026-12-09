@@ -145,6 +145,108 @@ class JoinQueryTest extends TestCase
         $this->assertEquals([['posts', '', 'INNER']], $this->joinQuery->getOptions()['join']);
     }
 
+    public function testJoinWithExpressionCondition(): void
+    {
+        $expression = new \Larmias\Database\Entity\Expression('users.id = posts.user_id', [1]);
+
+        $this->joinQuery->join('posts', $expression, 'LEFT');
+
+        $entry = $this->joinQuery->getOptions()['join'][0];
+        $this->assertSame($expression, $entry[1]);
+    }
+
+    public function testJoinClauseOn(): void
+    {
+        $result = $this->executeJoinClosure(function (JoinClauseInterface $join) {
+            $join->on('users.id', '=', 'posts.user_id');
+        });
+
+        $this->assertEquals(
+            [['users.id', 'COLUMN', ['=', 'posts.user_id']]],
+            array_column($result->getOptions()['where'], 'condition')
+        );
+        $this->assertEquals(['AND'], array_column($result->getOptions()['where'], 'logic'));
+    }
+
+    public function testJoinClauseOrOn(): void
+    {
+        $result = $this->executeJoinClosure(function (JoinClauseInterface $join) {
+            $join->on('users.id', '=', 'posts.user_id')
+                ->orOn('users.email', '=', 'posts.email');
+        });
+
+        $this->assertEquals(
+            [['users.id', 'COLUMN', ['=', 'posts.user_id']], ['users.email', 'COLUMN', ['=', 'posts.email']]],
+            array_column($result->getOptions()['where'], 'condition')
+        );
+        $this->assertEquals(['AND', 'OR'], array_column($result->getOptions()['where'], 'logic'));
+    }
+
+    public function testJoinClauseOnWithClosure(): void
+    {
+        $result = $this->executeJoinClosure(function (JoinClauseInterface $join) {
+            $join->on(function ($query) {
+                $query->where('a', '=', 1);
+            });
+        });
+
+        $this->assertInstanceOf(Closure::class, $result->getOptions()['where'][0]['condition']);
+    }
+
+    public function testJoinClauseWhere(): void
+    {
+        $result = $this->executeJoinClosure(function (JoinClauseInterface $join) {
+            $join->where('posts.status', '=', 'published');
+        });
+
+        $this->assertEquals(
+            [['posts.status', '=', 'published']],
+            array_column($result->getOptions()['where'], 'condition')
+        );
+    }
+
+    public function testParseJoinClosureHasConnectionAndBuilder(): void
+    {
+        $closure = $this->invokeMethod($this->joinQuery, 'parseJoinClosure', [function ($join) {
+        }]);
+
+        /** @var JoinClauseInterface $joinClause */
+        $joinClause = $closure();
+
+        $this->assertSame($this->joinQuery->getConnection(), $joinClause->getConnection());
+        $this->assertInstanceOf(TestBuilder::class, $joinClause->getBuilder());
+    }
+
+    public function testJoinBuildSql(): void
+    {
+        $this->joinQuery->table('users')
+            ->alias('u')
+            ->leftJoin(['posts' => 'p'], ['p.user_id', 'u.id']);
+
+        $sql = $this->joinQuery->buildPrepare()->getSql();
+
+        $this->assertStringContainsString('LEFT JOIN posts AS p ON p.user_id = u.id', $sql);
+    }
+
+    public function testJoinRejectsInvalidJoinType(): void
+    {
+        $this->expectException(\Larmias\Database\Exceptions\QueryException::class);
+
+        $this->joinQuery->table('users')->join('posts', 'users.id = posts.user_id', 'BOGUS')->buildPrepare();
+    }
+
+    /**
+     * 执行解析后的 join 闭包
+     * @param Closure $closure
+     * @return JoinClauseInterface
+     */
+    private function executeJoinClosure(Closure $closure): JoinClauseInterface
+    {
+        $parsed = $this->invokeMethod($this->joinQuery, 'parseJoinClosure', [$closure]);
+
+        return $parsed();
+    }
+
     private function invokeMethod($object, string $methodName, array $parameters = []): mixed
     {
         $reflection = new \ReflectionClass($object);

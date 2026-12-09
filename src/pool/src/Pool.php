@@ -72,9 +72,6 @@ abstract class Pool implements PoolInterface
         $this->context = $this->container->get(ContextInterface::class);
         $this->timer = $this->container->get(TimerInterface::class);
 
-        if ($this->isCoroutine()) {
-            $this->coroutine = $this->container->get(CoroutineInterface::class);
-        }
         $this->initOptions($options);
         $this->initialize();
     }
@@ -142,7 +139,7 @@ abstract class Pool implements PoolInterface
             $this->channel->close();
         };
 
-        $this->isCoroutine() ? $this->coroutine->create($handler) : $handler();
+        $this->runHandler($handler);
         return true;
     }
 
@@ -189,7 +186,7 @@ abstract class Pool implements PoolInterface
                 }
             }
         };
-        $this->isCoroutine() ? $this->coroutine->create($handler) : $handler();
+        $this->runHandler($handler);
     }
 
     /**
@@ -300,7 +297,7 @@ abstract class Pool implements PoolInterface
             } catch (Throwable) {
             }
         };
-        $this->isCoroutine() ? $this->coroutine->create($handler) : $handler();
+        $this->runHandler($handler);
     }
 
     /**
@@ -309,6 +306,16 @@ abstract class Pool implements PoolInterface
     protected function isCoroutine(): bool
     {
         return $this->context->inCoroutine() && !$this->context->inFiber();
+    }
+
+    private function runHandler(callable $handler): void
+    {
+        if ($this->isCoroutine()) {
+            $this->coroutine ??= $this->container->get(CoroutineInterface::class);
+            $this->coroutine->create($handler);
+        } else {
+            $handler();
+        }
     }
 
     public function __destruct()

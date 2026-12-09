@@ -15,34 +15,74 @@ class WhereQueryTest extends TestCase
 {
     private TestBaseQuery $whereQuery;
 
+    private ConnectionInterface $connection;
 
     protected function setUp(): void
     {
         $this->connection = Mockery::mock(ConnectionInterface::class);
         $this->whereQuery = new TestBaseQuery();
+        $this->whereQuery->setConnection($this->connection);
         $this->whereQuery->setBuilder(new TestBuilder());
+    }
+
+    /**
+     * 取 where 条件（按加入顺序）
+     * @param string|null $logic 过滤指定逻辑
+     * @return array
+     */
+    private function conditions(?string $logic = null): array
+    {
+        $entries = $this->whereQuery->getOptions()['where'];
+
+        if ($logic !== null) {
+            $entries = array_filter($entries, fn(array $entry) => $entry['logic'] === $logic);
+        }
+
+        return array_values(array_map(fn(array $entry) => $entry['condition'], $entries));
+    }
+
+    /**
+     * @return array
+     */
+    private function logics(): array
+    {
+        return array_column($this->whereQuery->getOptions()['where'], 'logic');
     }
 
     public function testWhereBasic(): void
     {
         $result = $this->whereQuery->where('name', '=', 'John');
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['name', '=', 'John']], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([['name', '=', 'John']], $this->conditions());
+        $this->assertEquals(['AND'], $this->logics());
     }
 
     public function testWhereWithArray(): void
     {
         $result = $this->whereQuery->where(['name' => 'John', 'age' => 25]);
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $result = $this->whereQuery->getOptions()['where']['AND'];
-        $this->assertEquals([['name', '=', 'John'], ['age', '=', 25]], $result);
+        $this->assertEquals([['name', '=', 'John'], ['age', '=', 25]], $this->conditions());
     }
 
     public function testWhereWithArrayCondition(): void
     {
         $result = $this->whereQuery->where([['name', '=', 'John'], ['age', '>', 18]]);
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['name', '=', 'John'], ['age', '>', 18]], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([['name', '=', 'John'], ['age', '>', 18]], $this->conditions());
+    }
+
+    public function testWhereWithArrayStringKeyOp(): void
+    {
+        $this->whereQuery->where(['id' => ['>', 10]]);
+
+        $this->assertEquals([['id', '>', 10]], $this->conditions());
+    }
+
+    public function testWhereWithArrayStringKeyScalar(): void
+    {
+        $this->whereQuery->where(['id' => 10]);
+
+        $this->assertEquals([['id', '=', 10]], $this->conditions());
     }
 
     public function testWhereWithClosure(): void
@@ -52,8 +92,8 @@ class WhereQueryTest extends TestCase
         };
         $result = $this->whereQuery->where($closure);
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $result = $this->whereQuery->getOptions()['where']['AND'];
-        $this->assertInstanceOf(\Closure::class, $result[0]);
+        $conditions = $this->conditions();
+        $this->assertInstanceOf(\Closure::class, $conditions[0]);
     }
 
     public function testWhereWithExpression(): void
@@ -61,7 +101,7 @@ class WhereQueryTest extends TestCase
         $expression = $this->createMock(ExpressionInterface::class);
         $result = $this->whereQuery->where($expression);
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([$expression], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([$expression], $this->conditions());
     }
 
     public function testWhereWithEmptyField(): void
@@ -75,21 +115,21 @@ class WhereQueryTest extends TestCase
     {
         $result = $this->whereQuery->where('status', '=', 'active', 'OR');
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['status', '=', 'active']], $this->whereQuery->getOptions()['where']['OR']);
+        $this->assertEquals([['status', '=', 'active']], $this->conditions('OR'));
     }
 
     public function testOrWhere(): void
     {
         $result = $this->whereQuery->orWhere('name', '=', 'Jane');
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['name', '=', 'Jane']], $this->whereQuery->getOptions()['where']['OR']);
+        $this->assertEquals([['name', '=', 'Jane']], $this->conditions('OR'));
     }
 
     public function testWhereRaw(): void
     {
         $result = $this->whereQuery->whereRaw('id > 10 AND status = ?', [1]);
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $expression = $this->whereQuery->getOptions()['where']['AND'][0];
+        $expression = $this->conditions()[0];
         $this->assertInstanceOf(Expression::class, $expression);
         $this->assertEquals('id > 10 AND status = ?', $expression->getValue());
         $this->assertEquals([1], $expression->getBindings());
@@ -99,92 +139,98 @@ class WhereQueryTest extends TestCase
     {
         $result = $this->whereQuery->whereNull('deleted_at');
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $result = $this->whereQuery->getOptions()['where']['AND'];
-        $this->assertEquals([['deleted_at', 'NULL', null]], $result);
+        $this->assertEquals([['deleted_at', 'NULL', null]], $this->conditions());
     }
 
     public function testWhereNullWithOr(): void
     {
         $result = $this->whereQuery->whereNull('deleted_at', 'OR');
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['deleted_at', 'NULL', null]], $this->whereQuery->getOptions()['where']['OR']);
+        $this->assertEquals([['deleted_at', 'NULL', null]], $this->conditions('OR'));
     }
 
     public function testWhereNotNull(): void
     {
         $result = $this->whereQuery->whereNotNull('created_at');
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['created_at', 'NOT NULL', null]], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([['created_at', 'NOT NULL', null]], $this->conditions());
     }
 
     public function testWhereIn(): void
     {
         $result = $this->whereQuery->whereIn('id', [1, 2, 3]);
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['id', 'IN', [1, 2, 3]]], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([['id', 'IN', [1, 2, 3]]], $this->conditions());
     }
 
     public function testWhereNotIn(): void
     {
         $result = $this->whereQuery->whereNotIn('status', ['inactive', 'pending']);
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['status', 'NOT IN', ['inactive', 'pending']]], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([['status', 'NOT IN', ['inactive', 'pending']]], $this->conditions());
     }
 
     public function testWhereBetween(): void
     {
         $result = $this->whereQuery->whereBetween('age', [18, 65]);
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['age', 'BETWEEN', [18, 65]]], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([['age', 'BETWEEN', [18, 65]]], $this->conditions());
     }
 
     public function testWhereNotBetween(): void
     {
         $result = $this->whereQuery->whereNotBetween('price', [100, 500]);
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['price', 'NOT BETWEEN', [100, 500]]], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([['price', 'NOT BETWEEN', [100, 500]]], $this->conditions());
     }
 
     public function testWhereLike(): void
     {
         $result = $this->whereQuery->whereLike('name', '%John%');
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['name', 'LIKE', '%John%']], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([['name', 'LIKE', '%John%']], $this->conditions());
     }
 
     public function testWhereNotLike(): void
     {
         $result = $this->whereQuery->whereNotLike('description', '%spam%');
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['description', 'NOT LIKE', '%spam%']], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([['description', 'NOT LIKE', '%spam%']], $this->conditions());
     }
 
     public function testWhereExists(): void
     {
         $result = $this->whereQuery->whereExists('id', 'SELECT 1 FROM orders WHERE orders.user_id = users.id');
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['id', 'EXISTS', 'SELECT 1 FROM orders WHERE orders.user_id = users.id']], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([['id', 'EXISTS', 'SELECT 1 FROM orders WHERE orders.user_id = users.id']], $this->conditions());
     }
 
     public function testWhereNotExists(): void
     {
         $result = $this->whereQuery->whereNotExists('id', 'SELECT 1 FROM orders WHERE orders.user_id = users.id');
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['id', 'NOT EXISTS', 'SELECT 1 FROM orders WHERE orders.user_id = users.id']], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([['id', 'NOT EXISTS', 'SELECT 1 FROM orders WHERE orders.user_id = users.id']], $this->conditions());
     }
 
     public function testWhereColumn(): void
     {
         $result = $this->whereQuery->whereColumn('users.id', '=', 'posts.user_id');
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['users.id', 'COLUMN', ['=', 'posts.user_id']]], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([['users.id', 'COLUMN', ['=', 'posts.user_id']]], $this->conditions());
     }
 
     public function testWhereColumnWithShorthand(): void
     {
         $result = $this->whereQuery->whereColumn('users.id', 'posts.user_id');
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['users.id', 'COLUMN', ['=', 'posts.user_id']]], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([['users.id', 'COLUMN', ['=', 'posts.user_id']]], $this->conditions());
+    }
+
+    public function testWhereColumnWithLogic(): void
+    {
+        $this->whereQuery->whereColumn('users.id', '=', 'posts.user_id', 'OR');
+
+        $this->assertEquals([['users.id', 'COLUMN', ['=', 'posts.user_id']]], $this->conditions('OR'));
     }
 
     public function testWhereClosure(): void
@@ -194,7 +240,7 @@ class WhereQueryTest extends TestCase
         };
         $result = $this->whereQuery->whereClosure($closure);
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertInstanceOf(\Closure::class, $this->whereQuery->getOptions()['where']['AND'][0]);
+        $this->assertInstanceOf(\Closure::class, $this->conditions()[0]);
     }
 
     public function testWhenWithTrueCondition(): void
@@ -203,7 +249,7 @@ class WhereQueryTest extends TestCase
             $query->where('status', '=', 'active');
         });
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['status', '=', 'active']], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([['status', '=', 'active']], $this->conditions());
     }
 
     public function testWhenWithFalseCondition(): void
@@ -214,7 +260,16 @@ class WhereQueryTest extends TestCase
             $query->where('status', '=', 'inactive');
         });
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['status', '=', 'inactive']], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([['status', '=', 'inactive']], $this->conditions());
+    }
+
+    public function testWhenFalseWithoutOtherwise(): void
+    {
+        $this->whereQuery->when(false, function ($query) {
+            $query->where('status', '=', 'active');
+        });
+
+        $this->assertEmpty($this->whereQuery->getOptions()['where']);
     }
 
     public function testWhenWithConditionCallback(): void
@@ -225,14 +280,14 @@ class WhereQueryTest extends TestCase
             $query->where('status', '=', 'active');
         });
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['status', '=', 'active']], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([['status', '=', 'active']], $this->conditions());
     }
 
     public function testWhenWithSimpleQuery(): void
     {
         $result = $this->whereQuery->when(true, ['status' => 'active']);
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['status', '=', 'active']], $this->whereQuery->getOptions()['where']['AND']);
+        $this->assertEquals([['status', '=', 'active']], $this->conditions());
     }
 
     public function testParseWhereArray(): void
@@ -249,6 +304,13 @@ class WhereQueryTest extends TestCase
         $this->assertEquals([['name', '=', 'John'], ['age', '>', 18]], $result);
     }
 
+    public function testParseWhereArrayWithStringKeyOp(): void
+    {
+        $where = ['id' => ['>', 10]];
+        $result = $this->invokeMethod($this->whereQuery, 'parseWhereArray', [$where]);
+        $this->assertEquals([['id', '>', 10]], $result);
+    }
+
     public function testParseWhereOp(): void
     {
         $result = $this->invokeMethod($this->whereQuery, 'parseWhereOp', ['name', '=', 'John']);
@@ -259,6 +321,12 @@ class WhereQueryTest extends TestCase
     {
         $result = $this->invokeMethod($this->whereQuery, 'parseWhereOp', ['raw_condition']);
         $this->assertEquals('raw_condition', $result);
+    }
+
+    public function testParseWhereOpWithNullOpReturnsField(): void
+    {
+        $result = $this->invokeMethod($this->whereQuery, 'parseWhereOp', ['deleted_at', null, null]);
+        $this->assertEquals('deleted_at', $result);
     }
 
     public function testParseWhereOpWithClosureValue(): void
@@ -272,20 +340,26 @@ class WhereQueryTest extends TestCase
         $this->assertInstanceOf(\Closure::class, $result[2]);
     }
 
-    public function testMultipleConditions(): void
+    public function testMultipleConditionsKeepOrder(): void
     {
         $this->whereQuery
             ->where('name', '=', 'John')
             ->orWhere('age', '>', 18)
             ->where('status', '=', 'active');
 
-        $andConditions = $this->whereQuery->getOptions()['where']['AND'];
-        $orConditions = $this->whereQuery->getOptions()['where']['OR'];
+        $this->assertEquals([['name', '=', 'John'], ['age', '>', 18], ['status', '=', 'active']], $this->conditions());
+        $this->assertEquals(['AND', 'OR', 'AND'], $this->logics());
+    }
 
-        $this->assertCount(2, $andConditions);
-        $this->assertCount(1, $orConditions);
-        $this->assertEquals([['name', '=', 'John'], ['status', '=', 'active']], $andConditions);
-        $this->assertEquals([['age', '>', 18]], $orConditions);
+    public function testMultipleOrWhere(): void
+    {
+        $this->whereQuery
+            ->where('a', '=', 1)
+            ->orWhere('b', '=', 2)
+            ->orWhere('c', '=', 3);
+
+        $this->assertEquals(['AND', 'OR', 'OR'], $this->logics());
+        $this->assertCount(2, $this->conditions('OR'));
     }
 
     private function invokeMethod($object, string $methodName, array $parameters = []): mixed

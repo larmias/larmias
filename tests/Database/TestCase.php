@@ -13,7 +13,7 @@ use Larmias\Database\DbManager;
 use Larmias\Database\Query\Builder\Builder;
 use Larmias\Database\Query\Contracts\QueryInterface;
 use Larmias\Event\ListenerProviderFactory;
-use PHPUnit\Framework\TestCase as BaseTestCase;
+use LarmiasTest\TestCase as BaseTestCase;
 use Psr\EventDispatcher\ListenerProviderInterface;
 use function Larmias\Support\format_exception;
 use function Larmias\Support\println;
@@ -30,6 +30,7 @@ class TestCase extends BaseTestCase
      */
     protected function setUp(): void
     {
+        parent::setUp();
         $container = ApplicationContext::getContainer();
         ListenerProviderFactory::register($container->get(ListenerProviderInterface::class), $container, DbQueryExecutedListener::class);
         $this->manager = $container->get(DbManagerInterface::class);

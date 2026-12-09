@@ -221,4 +221,80 @@ class MysqlBuilderTest extends TestCase
         $this->assertSame($result, ' LIMIT ?,?');
         $this->assertSame($builder->parseLimit(10), ' LIMIT ?');
     }
+
+    public function testParseWhereOpColumnEscapesIdentifiers(): void
+    {
+        $builder = $this->newBuilder();
+
+        $this->assertSame(
+            '(`created_at` = `update_time`)',
+            $builder->parseWhereOp(['created_at', 'COLUMN', ['=', 'update_time']])
+        );
+        $this->assertSame(
+            '(`u`.`created_at` > `u`.`update_time`)',
+            $builder->parseWhereOp(['u.created_at', 'COLUMN', ['>', 'u.update_time']])
+        );
+    }
+
+    public function testParseWhereOpColumnKeepsRawExpression(): void
+    {
+        $this->assertSame(
+            '(DATE(created_at) < `update_time`)',
+            $this->newBuilder()->parseWhereOp(['DATE(created_at)', 'COLUMN', ['<', 'update_time']])
+        );
+    }
+
+    public function testParseWhereOpColumnRejectsUnsupportedExpression(): void
+    {
+        $this->expectException(QueryException::class);
+
+        $this->newBuilder()->parseWhereOp(['created_at + 1', 'COLUMN', ['<', 'update_time']]);
+    }
+
+    public function testParseWhereInInlinesIntegerList(): void
+    {
+        $builder = $this->newBuilder();
+
+        $this->assertSame('`id` IN (1,2,3)', $builder->parseWhereOp(['id', 'IN', [1, 2, 3]]));
+        $this->assertSame([], $builder->getBindings());
+    }
+
+    public function testParseWhereInBindsNonIntegerList(): void
+    {
+        $builder = $this->newBuilder();
+
+        $this->assertSame('`id` IN (?,?)', $builder->parseWhereOp(['id', 'IN', ['a', 'b']]));
+        $this->assertSame(['a', 'b'], $builder->getBindings());
+    }
+
+    public function testParseOrderStringItems(): void
+    {
+        $this->assertSame(
+            ' ORDER BY `name` DESC,`id`',
+            $this->newBuilder()->parseOrder(['name DESC', 'id'])
+        );
+    }
+
+    public function testParseOrderArrayWithMultipleFields(): void
+    {
+        $this->assertSame(
+            ' ORDER BY `a`,`b` DESC',
+            $this->newBuilder()->parseOrder([['a,b' => 'DESC']])
+        );
+    }
+
+    public function testParseWhereOrderedStructure(): void
+    {
+        $result = $this->newBuilder()->parseWhere([
+            ['logic' => 'AND', 'condition' => ['name', '=', 'John']],
+            ['logic' => 'OR', 'condition' => ['status', '=', 'active']],
+        ]);
+
+        $this->assertSame(' WHERE `name` = ? OR `status` = ?', $result);
+    }
+
+    public function testAggregateEscapesFieldAndName(): void
+    {
+        $this->assertSame('COUNT(`id`) `total`', $this->newBuilder()->aggregate('count', 'id', 'total'));
+    }
 }

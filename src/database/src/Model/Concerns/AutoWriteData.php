@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace Larmias\Database\Model\Concerns;
 
 use Larmias\Database\Model;
-use Larmias\Support\Time\Date;
-use Larmias\Support\Time\DateTime;
 use RuntimeException;
 use function time;
 
@@ -49,8 +47,8 @@ trait AutoWriteData
     {
         $this->checkTimeStampWrite($data, $isUpdate);
         foreach ($data as $key => $value) {
-            $castType = $this->getCastType($key);
-            if ($castType) {
+            $castType = $this->getCastExpression($key);
+            if ($castType !== null) {
                 $data[$key] = $this->castWriteValue($castType, $value);
             }
         }
@@ -87,15 +85,19 @@ trait AutoWriteData
     protected function getTimestamp(?string $field = null): string|int
     {
         $nowTime = time();
-        $type = $field ? $this->getCastType($field) : null;
-        if (!$type) {
-            $type = $this->autoWriteTimestampFieldType;
+        $type = $field ? $this->getCastExpression($field) : null;
+        $type ??= $this->autoWriteTimestampFieldType;
+
+        if ($type === null) {
+            throw new RuntimeException('getTimestamp autoWriteTimestampFieldType parse error');
         }
-        return match ($type) {
-            'datetime', 'timestamp' => DateTime::from($nowTime)->format(),
-            'date' => Date::from($nowTime)->format(),
+
+        [$bareType] = $this->splitCastType($type);
+
+        return match ($bareType) {
+            'date', 'datetime', 'timestamp' => $this->castToTimeValue($nowTime, $type),
             'int', 'integer' => $nowTime,
-            default => throw new RuntimeException("getTimestamp autoWriteTimestampFieldType parse error"),
+            default => throw new RuntimeException('getTimestamp autoWriteTimestampFieldType parse error'),
         };
     }
 

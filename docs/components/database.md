@@ -42,6 +42,8 @@ return [
             'options' => [],
             // 表前缀
             'prefix' => '',
+            // 断线/可重试错误的最大重试次数（事务中的语句不重试）
+            'retry_times' => 1,
             // 可选：自定义查询类与构造器类
             // 'query_class' => \App\Database\Query::class,
             // 'model_query_class' => \App\Database\ModelQuery::class,
@@ -97,7 +99,7 @@ return [
 
 ## 获取连接与查询入口
 
-`Db` 门面（`Larmias\Database\Db`）的访问器是 `DbManagerInterface`。所有静态调用经 `DbManager::__call()` 转发到 `newQuery($this->connection())`，因此 `Db::table()` 等等价于在默认连接上新建一个查询：
+`Db` 门面（`Larmias\Database\Db`）的访问器是 `DbManagerInterface`。`Db::table()` 等在默认连接上新建一个查询：
 
 ```php
 use Larmias\Database\Db;
@@ -130,7 +132,7 @@ $modelQuery = $manager->newModelQuery($manager->connection('sqlite'));
 ```
 
 ::: danger 手动 new DbManager 必须设置事件调度器
-`DbManager` 的构造签名为 `__construct(ContainerInterface $container, array $config = [])`。如果绕过容器手动创建，必须再调用 `setEventDispatcher()`，否则 `connection()` 内部 `getEventDispatcher()` 会因非空类型属性未初始化而报错：
+`DbManager` 的构造签名为 `__construct(ContainerInterface $container, array $config = [])`。如果绕过容器手动创建，必须再调用 `setEventDispatcher()`，否则 `connection()` 会报错：
 
 ```php
 $manager = new DbManager($container, $config);
@@ -179,7 +181,7 @@ Db::table('users')->distinct();
 ```
 
 ::: tip 是 field()，不是 select()
-Larmias 使用 `field()` 选择字段，**没有** `select()`。`field()` 内部用 `array_unique` 去重，多次调用会累加字段。
+Larmias 使用 `field()` 选择字段，**没有** `select()`。多次调用会累加并去重字段。
 :::
 
 字段转义由 Builder 负责：MySQL 下标识符必须是 `[A-Za-z_][A-Za-z0-9_]*`，非法标识符抛 `QueryException`。`field()` 收到含 `(`、引号或 `<` 的字符串时，会自动转成 `fieldRaw()` 原生表达式。
@@ -239,6 +241,14 @@ Db::table('users')->when($onlyVip, fn ($q) => $q->where('vip', 1), fn ($q) => $q
 
 操作符白名单：`=`、`!=`、`<>`、`<`、`>`、`<=`、`>=`、`<=>`、`LIKE`、`NOT LIKE`、`IN`、`NOT IN`、`BETWEEN`、`NOT BETWEEN`、`NULL`、`IS NULL`、`NOT NULL`、`IS NOT NULL`、`EXISTS`、`NOT EXISTS`、`COLUMN`，非法操作符抛 `QueryException`。
 
+::: tip 整数集合会内联
+所有元素都是整数时（如 id 列表），`whereIn` 直接内联成 `IN (1,2,3)`，不产生绑定参数；包含字符串/浮点时仍走 `?` 绑定。
+:::
+
+::: tip 空集合与单值集合
+`whereIn('id', [])` 会短路成 `1 = 0`，`whereNotIn('id', [])` 短路成 `1 = 1`；只有一个元素的集合会退化成 `=` / `<>`，`IN [null]` 会退化成 `IS NULL`。
+:::
+
 ### 排序、分组与 HAVING
 
 ```php
@@ -246,7 +256,13 @@ Db::table('users')->orderBy('created_at', 'desc');
 Db::table('users')->orderBy(['created_at', 'id'], 'desc'); // 多字段同一方向
 Db::table('users')->orderBy('id');                          // 不带方向
 Db::table('users')->orderByRaw('FIELD(id, 1, 2, 3)');
+```
 
+::: warning orderBy 字符串会被校验
+`orderBy('id desc')` 只接受 `field` 或 `field ASC|DESC`（多个用逗号分隔，如 `'id desc, name asc'`）；函数、`CASE` 等表达式请用 `orderByRaw()`，否则抛 `Invalid identifier` / `Unsupported order direction`。
+:::
+
+```php
 Db::table('users')->groupBy('status');
 Db::table('users')->groupBy(['status', 'type']);
 Db::table('users')->groupByRaw('DATE(created_at)');
@@ -296,6 +312,32 @@ paginate(int $perPage = 25, string $pageName = 'page', ?int $page = null, array 
 
 `chunk()` 签名 `chunk(int $count, callable $callback, string $column = 'id', string $order = 'asc')`，通过 `$column` 游标翻页，适合大表遍历；`$column` 建议用唯一且有序的列。
 
+`chunk()` 不会修改调用方已有的 `orderBy()` / `limit()`。
+
+```php
+// 大表逐条遍历（分批取数，内存友好）
+foreach (Db::table('users')->lazy(500) as $user) { ... }
+foreach (Db::table('users')->cursor() as $user) { ... }
+
+Db::table('users')->each(function ($user) {
+    if ($user['blocked']) { return false; }   // 中断
+});
+
+User::query()->chunkById(500, function ($users) { ... });
+```
+
+### 存在性判断
+
+```php
+Db::table('users')->where('status', 1)->exists();       // bool
+Db::table('users')->where('status', 1)->doesntExist();  // bool
+User::query()->exists();
+```
+
+::: warning $model->exists() 与 User::query()->exists()
+`$model->exists()` 返回模型是否已持久化（不查库）；`User::query()->exists()` 判断表中是否有满足条件的记录。`User::exists()` 不是有效的静态调用，会直接报错。
+:::
+
 ### 聚合
 
 ```php
@@ -307,7 +349,19 @@ Db::table('users')->max('age');
 Db::table('users')->avg('age');
 ```
 
-`count()` 返回 `int`，其余返回 `float`。带 `groupBy()` 的 `count()` 会自动包一层子查询统计分组数量。
+`count()` 返回 `int`；`sum()` / `avg()` 返回 `float`；`min()` / `max()` 返回数据库原生值（`mixed`，便于 `min('created_at')` 这类时间/字符串列）。
+
+带 `groupBy()` 的 `count()` 会自动包一层子查询统计分组数量。
+
+::: tip 聚合 / 取值不会改变原查询
+`count()`、`sum()`、`min()`、`max()`、`avg()`、`value()`、`pluck()`、`first()` 不会修改原查询，可以安全复用：
+
+```php
+$query = Db::table('users')->where('status', 1);
+$total = $query->count();   // 3
+$rows  = $query->get();     // 仍然是完整行，不会被 count 字段污染
+```
+:::
 
 ### 连接查询（JOIN）
 
@@ -337,6 +391,7 @@ Db::table('users')->alias('u')->join('profiles p', function ($join) {
 
 ```php
 Db::table('a')->union(fn ($q) => $q->table('b')->where('status', 1));
+// 闭包子查询不会加括号（SQLite 等方言不支持 UNION ( SELECT ... )）
 Db::table('a')->unionAll('SELECT * FROM b');
 
 Db::table('users')->where('id', 1)->lockForUpdate(); // MySQL: FOR UPDATE
@@ -375,7 +430,7 @@ Db::table('users')->whereIn('id', [1, 2])->delete();
 Builder 检测到 WHERE 为空会抛 `QueryException('Update condition cannot be empty')` 或 `Delete condition cannot be empty`，避免误伤全表。
 :::
 
-`insertAll()` 以第一行的键作为列集合，后续行必须是相同的列顺序；`incr()` / `decr()` 的步长支持浮点数。
+`insertAll()` 以第一行的键作为列集合，后续行必须是相同的列顺序，空数据会抛 `QueryException`；`incr()` / `decr()` 的步长支持浮点数。
 
 ### 原生 SQL、表达式与游标
 
@@ -410,9 +465,17 @@ $sql = Db::table('users')->field('id,name')->where('id', 1)->buildSql();
 // SELECT `id`,`name` FROM `users` WHERE `id` = 1
 
 $sub = Db::table('users')->buildSql(sub: true); // 带括号，可作子查询
+
+$prepare = Db::table('users')->where('id', 1)->buildPrepare(); // 保留 ? 占位符
+$prepare->getSql();      // SELECT * FROM `users` WHERE `id` = ?
+$prepare->getBindings(); // [1]
 ```
 
-`buildSql(int $buildType = QueryInterface::BUILD_SQL_SELECT, bool $sub = false)` 支持 `BUILD_SQL_INSERT`、`BUILD_SQL_BATCH_INSERT`、`BUILD_SQL_DELETE`、`BUILD_SQL_UPDATE`。注意这里只是拼接 SQL（绑定值已内联），不会执行。
+`buildSql(int $buildType = QueryInterface::BUILD_SQL_SELECT, bool $sub = false)` 支持 `BUILD_SQL_INSERT`、`BUILD_SQL_BATCH_INSERT`、`BUILD_SQL_DELETE`、`BUILD_SQL_UPDATE`。它把绑定值内联后返回字符串，不会执行。`buildPrepare(int $buildType = QueryInterface::BUILD_SQL_SELECT)` 返回 `SqlPrepareInterface`，保留占位符与绑定值，适合自行交给 PDO 预处理或做二次加工。
+
+::: tip 闭包子查询保留占位符
+`where('id', 'IN', fn ($q) => ...)`、`union(fn ($q) => ...)` 这类闭包子查询的 `?` 占位符会保留，绑定按顺序合并进主查询。需要把子查询当字符串用（例如作为派生表）时，用 `buildSql(sub: true)`。
+:::
 
 ### 事务
 
@@ -432,11 +495,11 @@ $result = Db::transaction(function () {
 });
 ```
 
-同一个 `DbProxy` 在协程上下文中通过 Context 复用连接，事务期间查询会落在同一物理连接上。嵌套事务通过事务计数器实现（并非数据库 SAVEPOINT）：
+同一个 `DbProxy` 在协程上下文中通过 Context 复用连接，事务期间查询会落在同一物理连接上。嵌套事务只累加计数，只有最外层提交或回滚才真正生效，不使用数据库 SAVEPOINT：
 
 ```php
 Db::beginTransaction();
-Db::beginTransaction(); // 计数 +1，不再真正 BEGIN
+Db::beginTransaction(); // 计数 +1，不重复 BEGIN
 Db::commit();           // 计数 -1，仍不提交
 Db::commit();           // 计数归零，真正提交
 ```
@@ -548,16 +611,14 @@ User::destroy(fn ($q) => $q->where('status', 0));
 
 ```php
 $user->isExists();          // 当前模型是否对应一条已存在记录
-$user->exists(false);       // 手动修改存在标记
+$user->setExists(false);       // 手动修改存在标记
 $user->getData();           // 当前数据
 $user->getOrigin();         // 原始数据（用于计算变更）
 $user->getPrimaryValue();
 $user->refreshOrigin();
 ```
 
-内部通过受保护的 `getChangedData()` 比较 `data` 与 `origin`，计算需要更新的字段。
-
-`save()` 更新时只写入与 `origin` 不同的字段；没有变化时直接返回 `true`。
+`save()` 更新时只写入发生变化的字段；没有变化时直接返回 `true`。
 
 ### 查询
 
@@ -574,7 +635,7 @@ $names = User::where('status', 1)->pluck('name', 'id');// 以 id 为键
 
 `Model::query()` 返回 `Larmias\Database\Model\Query`；`get()` / `first()` / `find()` 返回模型或模型集合，`insert` / `update` / `delete` 返回影响行数。
 
-模型上的未知方法会经 `__call` / `__callStatic` 转发到模型查询，所以 `User::where(...)`、`User::orderBy(...)`、`$user->incr(...)` 都可用。
+模型支持静态或实例方式直接调用查询方法，所以 `User::where(...)`、`User::orderBy(...)`、`$user->incr(...)` 都可用。
 
 ### 字段过滤
 
@@ -597,8 +658,8 @@ class User extends Model
 ::: warning 服务提供者会注入表结构
 `DatabaseServiceProvider::boot()` 注册了 `Model::maker()`，在模型实例化时调用 `getConnection()->getSchemaInfo($table)` 并把字段类型注入 `$schema`。因此：
 
-- 非数据表字段会被静默过滤，不会写入；
-- 整数/浮点/布尔/时间列即使不写 `$cast` 也会按 schema 自动转换；
+- 非数据表字段不会被写入（写库时过滤，但仍保留在模型数据里）；
+- 整数/浮点/布尔列即使不写 `$cast` 也会按 schema 自动转换，时间列会返回 `Moment` 对象；
 - 表不存在或数据库不可用时，实例化模型会直接失败。
 :::
 
@@ -632,9 +693,9 @@ echo $user['name'];
 | `bool` / `boolean` | `(bool)` | `1` / `0` |
 | `array` / `json` | JSON 解码为数组 | JSON 编码 |
 | `object` | JSON 解码为对象 | JSON 编码（`JSON_FORCE_OBJECT`） |
-| `date` / `date:Y-m-d` | `Date` 对象格式化 | 格式化 |
-| `datetime` / `datetime:Y-m-d` | `DateTime` 对象格式化 | 格式化 |
-| `timestamp` | 时间戳整数 | 时间戳整数 |
+| `date` / `date:Y-m-d` | `Moment` 对象（按 `Y-m-d` 序列化） | 格式化为 `Y-m-d` |
+| `datetime` / `datetime:Y-m-d` | `Moment` 对象（按指定格式序列化） | 格式化为指定格式 |
+| `timestamp` | `Moment` 对象 | 格式化为 `Y-m-d H:i:s` |
 | 枚举类名 | `Enum::from()` | `->value` |
 | `CastAttributeInterface` 实现类 | 静态 `get($model, $value)` | 静态 `set($model, $value)` |
 | `Castable` 实现类 | — | `$value->castValue()` |
@@ -650,11 +711,68 @@ protected array $cast = [
 ];
 ```
 
-::: warning 转换参数不要再包含冒号
-类型参数通过 `:` 分隔、`,` 分隔多个参数（`explode(':', $type)`）。因此 `datetime:Y-m-d H:i:s` 只会取到 `Y-m-d H`。需要完整时间格式时，建议在模型里用访问器/修改器处理，或使用 `datetime` 默认格式。
+::: tip 时间类型的格式参数可以包含冒号
+时间类型按**第一个** `:` 切分，`datetime:Y-m-d H:i:s` 的 `Y-m-d H:i:s` 会完整作为格式。其他类型仍按 `:` / `,` 解析多个参数（如 `float:2`）。
 :::
 
 `schema` 提供兜底类型（`int/float/bool/string/timestamp/datetime/date`），`$cast` 优先。JSON 列在 schema 中被识别为 `string`，需要显式声明 `json`。
+
+### 时间字段
+
+时间列读取时自动包装为 `Larmias\Support\Time\Moment`（实现 `Larmias\Support\Time\Contracts\TimeInterface`，同时满足 `Stringable` / `JsonSerializable` / `Castable`），写入时自动转回数据库标量，不需要为每个字段写访问器。
+
+```php
+use Larmias\Support\Time\Moment;
+
+$user = User::find(1);
+
+$user->create_time;                     // Moment 对象
+$user->create_time->format('m/d');      // 03/04
+$user->create_time->addDays(1);         // 原地修改
+$user->create_time->isBefore(Moment::now());  // 比较
+$user->create_time->diffInDays(Moment::now());
+
+$user->create_time = Moment::now();                       // 对象
+$user->update_time = new \DateTime('2024-01-02 03:04:05'); // 原生时间对象
+$user->expire_at   = 1704164645;                          // 时间戳
+$user->birthday    = '2024-01-02';                        // 字符串
+```
+
+**字段判定顺序**：
+
+1. `$cast` 显式声明 —— 声明成非时间类型（如 `int`）会直接阻止时间判定
+2. `$schema` 表结构推导 —— MySQL 的 `date` / `datetime` / `timestamp` 直接命中；SQLite 的 `TEXT` 列只能推导为 `string`
+3. `$timeFields` 显式列表
+4. `$timeFieldPatterns` 名称通配 —— 默认 `['*_at', '*_time', 'deleted']`
+
+表结构明确为其他类型（`int` / `bool` / `float`）时不会因为字段名被当成时间；只有 `string`（含 SQLite `TEXT`、JSON）才会继续走名称匹配。
+
+```php
+class User extends Model
+{
+    // SQLite TEXT 列无法推导，可显式声明（$cast 也可）
+    protected array $timeFields = ['published'];
+
+    protected bool $timeObjectCast = true;          // 读取是否返回对象
+    protected string $timeClass = Moment::class;    // 自定义实现需实现 TimeInterface
+    protected ?string $dateFormat = 'Y-m-d H:i:s';  // datetime / timestamp 格式
+    protected string $dateOnlyFormat = 'Y-m-d';     // date 格式
+}
+```
+
+也提供链式方法：`timeObjectCast(false)`、`dateFormat('Y/m/d')`、`timeFields(['published'], true)`。
+
+::: tip 属性是对象，输出是字符串
+`toArray()` / `toJson()` / `(string)$model` 会把时间对象归一化为字符串，接口响应结构不变。只想拿字符串时可以 `$model->timeObjectCast(false)`，该模型所有时间字段都退回字符串。
+:::
+
+::: warning 就地修改不会写回数据库
+`$data` 里始终存标量，`$get` 只缓存读取结果。`$user->create_time->addDays(1)` 只改了缓存，`save()` 不会更新。要落库必须赋值回写：
+
+```php
+$user->create_time = $user->create_time->addDays(1);
+```
+:::
 
 ### 输出与序列化
 
@@ -674,7 +792,7 @@ $user->mapping(['nick' => 'nickname']);
 `toArray()` 只遍历 `$data` 中的字段，`$append` 会通过 `getAttribute()` 追加（可以是访问器或关联）。`hidden` / `visible` / `append` / `mapping` 都支持第二个 `$merge` 参数。
 
 ::: tip 懒加载关联不会自动出现在 toArray() 中
-通过 `$user->userInfo` 懒加载的关联只写入属性缓存，不会进入 `$data`。如需序列化输出关联，请使用 `with()` 预载入，或把关联名加入 `$append`。
+通过 `$user->userInfo` 懒加载的关联只写入属性缓存，不会进入 `$data`；`with()` 预载入的关联会随 `toArray()` 输出。需要输出懒加载关联时请用 `with()`，或把关联名加入 `$append`。
 :::
 
 `convertNameType` 常量：`Str::CONVERT_SNAKE = 1`、`Str::CONVERT_CAMEL = 2`、`Str::CONVERT_STUDLY = 3`。
@@ -804,26 +922,240 @@ User::with(['userInfo' => fn ($q) => $q->field('id,user_id')])->get();
 ```
 :::
 
+::: tip 关联方法内的约束同样生效
+预载入复用关联自身的查询，关联方法里写的默认过滤、排序会一并生效，不会出现"懒加载有过滤、预加载没过滤"：
+
+```php
+public function unread(): HasMany
+{
+    return $this->hasMany(Message::class, 'user_id', 'id')->where('is_read', 0);
+}
+
+User::with('unread')->get();   // where is_read = 0 生效
+```
+
+没有匹配记录的父模型会被置为 `null` / 空集合，之后访问不会再触发查询。
+:::
+
+::: tip 预载入会按批切分
+父模型数量超过 `$eagerLoadChunkSize`（默认 500）时，预载入会分批执行，避免几千个 id 的 `whereIn` 压垮数据库。想调小/关闭可在模型里覆盖：
+
+```php
+protected int $eagerLoadChunkSize = 200;   // 0 或负数表示不分批
+```
+:::
+
+#### 关联存在性查询
+
+```php
+User::has('messages')->get();                       // 有消息的用户
+User::has('messages', '>=', 2)->get();              // 至少 2 条
+User::doesntHave('messages')->get();                // 没有消息的用户
+User::whereHas('messages', fn ($q) => $q->where('is_read', 0))->get();
+User::whereDoesntHave('messages', fn ($q) => $q->where('is_read', 0))->get();
+
+// OR 组合
+User::where('status', 1)->orHas('messages')->get();
+
+// 支持连点嵌套
+User::has('userInfo.user')->get();
+```
+
+- 计数条件（`>= 2`）会改用 `(select count(*) ...)` 子查询比较，`>= 1` 走 `EXISTS`
+- `whereHas` 的闭包作用在关联查询上，支持嵌套路径（闭包作用于最深一层）
+- 操作符仅接受 `>= > = < <= <> !=`
+- 相关子查询会自动跟随外层的 `alias()`；自关联（如用户关注用户）会自动给关联表生成唯一别名，`has('follows.follows')` 这类嵌套自关联也能正确关联
+
+#### 统计关联数量
+
+```php
+$users = User::withCount('messages')->get();
+$users[0]->messages_count;                              // int
+
+User::withCount(['messages' => 'msg_total'])->get();    // 自定义别名
+User::withCount('messages,roles')->get();               // 多条
+
+// 嵌套：统计最深一层
+User::withCount('posts.comments')->get();               // comments_count = 该用户所有文章下的评论总数
+User::withCount('posts.comments.replies')->get();       // replies_count
+```
+
+`withCount` 用相关子查询生成字段，不会额外查库：
+
+- 单层关联走 `(select count(*) ... where 关联列 = 外层键)`
+- 嵌套关联会把上级关联串成 `EXISTS` 子查询，统计最内层；别名取路径最后一段（`posts.comments` → `comments_count`），可用 `['posts.comments' => 'comment_total']` 自定义
+- 与 `has()` 一致，支持外层 `alias()` 和自关联自动别名
+
+::: tip 中间表别名是每个关联独立的
+多对多关联的中间表在 SQL 里使用唯一别名（`pivot_1`、`pivot_2`…），因此嵌套链里出现多个多对多、或同一查询里 join 多个多对多都不会互相遮蔽。模型上用到的关联名仍是 `pivot`（或 `as()` 指定的名字）。
+:::
+
+#### 后置预载入
+
+```php
+$user = User::find(1);
+$user->load('userInfo', 'messages');       // 已有模型后置加载
+$user->load(['userInfo' => fn ($q) => $q->field('id,user_id')]);
+$user->loadMissing('roles');               // 已加载的跳过
+$user->isRelationLoaded('roles');          // 是否已加载
+$user->unsetRelation('roles');             // 丢弃已加载关联
+```
+
+#### 远程关联（through）
+
+父模型 → 中间模型 → 关联模型，用于"查某国家所有用户的所有文章"这类两级跳：
+
+```php
+public function hasOneThrough(
+    string $modelClass,        // 关联模型
+    string $throughClass,      // 中间模型
+    string $firstKey = '',     // 中间表指向父模型的外键
+    string $secondKey = '',    // 关联表指向中间模型的外键
+    string $localKey = '',     // 父模型本地键
+    string $secondLocalKey = ''// 中间模型本地键
+): HasOneThrough;
+
+public function hasManyThrough(...same...): HasManyThrough;
+```
+
+```php
+class Country extends Model
+{
+    public function posts(): HasManyThrough
+    {
+        return $this->hasManyThrough(Post::class, User::class, 'country_id', 'user_id', 'id', 'id');
+    }
+}
+
+$country->posts;                                  // 该国所有文章
+$country->posts()->where('title', 'x')->get();    // 继续链式
+Country::with('posts')->get();                    // 预载入
+Country::has('posts')->get();                     // EXISTS
+Country::withCount('posts')->get();               // posts_count
+```
+
+::: tip 远程关联的回填字段
+远程关联预载入需要一个内部字段把结果回填到父模型，该字段不会出现在 `toArray()` 里。
+:::
+
+#### 多态关联
+
+用一组字段（`{name}_id` + `{name}_type`）承载多种模型：
+
+```php
+class Post extends Model
+{
+    public function comments(): MorphMany
+    {
+        return $this->morphMany(Comment::class, 'commentable');
+    }
+
+    public function cover(): MorphOne
+    {
+        return $this->morphOne(Image::class, 'imageable');
+    }
+
+    public function tags(): MorphToMany
+    {
+        return $this->morphToMany(Tag::class, 'taggable', 'taggables');
+    }
+}
+
+class Comment extends Model
+{
+    public function commentable(): MorphTo
+    {
+        return $this->morphTo();   // 方法名自动推断 commentable_id / commentable_type
+    }
+}
+
+class Tag extends Model
+{
+    public function posts(): MorphToMany
+    {
+        return $this->morphedByMany(Post::class, 'taggable', 'taggables');
+    }
+}
+```
+
+类型字段默认写完整类名；需要换别名（便于重构类名）时用 `morphMap`：
+
+```php
+Model::morphMap([
+    'post'  => Post::class,
+    'video' => Video::class,
+]);
+```
+
+支持的场景：`with()` 预载入（`morphTo` 按类型分组、每种类型一次查询）、`has()/whereHas()/withCount()`（`morphTo` 除外）、`withPivot/wherePivot`、`attach/detach/sync`（中间表自动写入并过滤类型字段）。
+
+::: warning morphTo 的限制
+`morphTo` 的类型要到运行期才知道，所以不支持 `has()/withCount()`，预载入也不接受闭包或嵌套参数（`with('commentable')` 可以直接用）。
+:::
+
+::: tip morphMap 是进程级的
+映射表全局唯一，因为类型字段只是一串字符串，写入端和读取端必须用同一张表解析。
+
+- 只在启动阶段注册（Swoole/Workerman 下运行期修改会影响所有请求）
+- 未注册时类型字段写的是**完整类名**，改命名空间/类名会让历史行失效
+- 生产环境建议注册白名单：未注册的别名会直接抛异常，避免从库里的值实例化任意类
+- 测试之间用 `Model::morphMap([], false)` 重置，避免互相污染
+:::
+
 #### 保存关联
 
 ```php
 // 一对一 / 一对多：自动写入外键
 $user->userInfo()->save(['age' => 18, 'address' => '...']);
+$user->userInfo()->create(['age' => 18]);          // save 的别名
 $user->messages()->save(['content' => 'hello']);
+$user->messages()->saveMany([['content' => 'a'], ['content' => 'b']]);
+$user->messages()->createMany([['content' => 'c']]);
+
+// 反向一对一 / 多：挂载或解除外键
+$info->user()->associate($user);   // 写入外键，返回关联模型
+$info->user()->dissociate();       // 外键置 null
 
 // 多对多：save 等价 attach
-$user->roles()->save([1, 2, 3]);                 // 返回 Pivot[]
-$user->roles()->attach(1, ['created_at' => ...]); // 返回单个 Pivot
-$user->roles()->attached(1);                      // ?Pivot
-$user->roles()->detach([1, 2]);                   // 只删中间表
-$user->roles()->detach([1, 2], true);             // 同时删除关联模型（destroy）
-$user->roles()->detach();                         // 清空当前模型全部关联
+$user->roles()->save([1, 2, 3]);                    // 返回 Pivot[]
+$user->roles()->attach(1, ['created_at' => ...]);   // 返回单个 Pivot
+$user->roles()->attachIfNotExists([1, 2]);          // 已存在的跳过
+$user->roles()->attached(1);                        // ?Pivot
+$user->roles()->detach([1, 2]);                     // 只删中间表
+$user->roles()->detach([1, 2], true);               // 同时删除关联模型（destroy）
+$user->roles()->detach();                           // 清空当前模型全部关联
 
 // 同步（差异增删，返回 attached/detached/updated）
 $changes = $user->roles()->sync([1, 3, 5]);
+// 带中间表字段：已存在的记录会更新中间表字段
+$changes = $user->roles()->sync([1 => ['level' => 9], 3]);
+$changes = $user->roles()->syncWithoutDetaching([1, 2, 3]);
+
+// 切换：已存在则解除，不存在则附加
+$changes = $user->roles()->toggle([2, 3]);   // ['attached' => [...], 'detached' => [...]]
 ```
 
-多对多查询会额外读取中间表字段并以 `pivot` 关联挂到模型上：`$role->pivot->user_id`。
+多对多查询会额外读取中间表字段并以 `pivot` 关联挂到模型上：`$role->pivot->user_id`。默认只带 `foreignKey` / `localKey` 两列，其他列要显式声明（写在关联方法里，`with()` 预载入同样生效）：
+
+```php
+class User extends Model
+{
+    public function roles(): BelongsToMany
+    {
+        return $this->belongsToMany(Role::class, 'user_role', 'role_id', 'user_id')
+            ->withPivot('level')
+            ->wherePivot('level', 1)   // 中间表条件
+            ->as('membership');              // 自定义中间表关联名
+    }
+}
+
+$user->roles()->withPivot('created_at')->get();   // 也可以链式追加
+$roles = $user->roles()->get();
+$roles[0]->membership->level;                     // 5
+$roles[0]->membership->created_at;
+```
+
+中间表字段会在 `pivot`（或 `as()` 指定的名字）关联里输出，`toArray()` 一并带上。
 
 `$middleClass` 可以是中间表名，也可以是继承 `Pivot` 的模型类；未找到类时按表名创建 `Pivot`。`Pivot` 默认关闭自动时间戳。
 
@@ -843,6 +1175,10 @@ class User extends Model
 User::scope('username', 'john')->get();
 User::query()->username('john')->get();   // 动态调用 scopeUsername
 ```
+
+::: warning 作用域名拼错会抛异常
+`scope('noSuchScope')` 会抛 `InvalidArgumentException`，不会静默返回全表。
+:::
 
 作用域也可以通过实现 `ScopeInterface` 的类应用：
 
@@ -873,6 +1209,59 @@ User::withoutGlobalScope('active')->get(); // 排除指定作用域
 User::withoutGlobalScope()->get();         // 排除全部作用域
 ```
 
+### 常用便捷方法
+
+```php
+// 查询或创建
+$user = User::firstOrCreate(['email' => $email], ['name' => 'x']);
+$user = User::firstOrNew(['email' => $email]);          // 只查不落库
+$user = User::updateOrCreate(['email' => $email], ['name' => 'x']);
+
+// 刷新
+$user->refresh();          // 用数据库值覆盖当前实例（重置属性缓存与关联）
+$fresh = $user->fresh();   // 返回新实例，不改动当前实例
+
+// 变更追踪
+$user->isDirty();                  // 有未保存改动
+$user->isDirty(['name']);
+$user->isClean();                  // 没有未保存改动
+$user->getDirty();                 // ['name' => 'x']
+$user->save();
+$user->getChanges();               // 最近一次保存改动的字段
+$user->wasChanged(['name']);
+
+// 保存模型及其已加载的关联
+$user->push();                     // 递归 save，全部成功返回 true
+
+// 关联计数写入
+$user->loadCount('messages');      // 写入 $user->messages_count
+$user->loadCount(['messages' => 'msg_total']);
+
+// 实例级自增自减（同时更新本地属性，可带额外字段）
+$user->increment('integral', 5);
+$user->decrement('integral', 3);
+$user->increment('integral', 1, ['updated_by' => 1]);
+
+// 输出裁剪
+$user->only('id', 'name');
+$user->except('password', 'remember_token');
+$user->makeHidden('email')->toArray();
+$user->makeVisible('email')->toArray();
+
+// 静默保存（不触发模型事件）
+$user->saveQuietly();
+```
+
+辅助方法：`wasRecentlyCreated()` 判断本次是否插入、`getKey()` / `getKeyName()` / `getQualifiedKeyName()` 取主键信息、`getTable()` 取表名。
+
+::: tip firstOrCreate / updateOrCreate 的并发前提
+两者都是“先查后写”，并发场景需要数据库唯一索引兜底，否则仍可能插入重复记录。
+:::
+
+::: warning guarded 在写库时生效
+`fill()` 不拦截字段，`$guarded` 在 `save()` 写库时过滤；因此被 guard 的字段会留在模型数据里，但不会写进 SQL。
+:::
+
 ### 模型事件
 
 事件回调是**静态方法**，命名 `on{Studly(event)}`，接收当前模型实例；返回 `false` 会中断操作。
@@ -881,6 +1270,7 @@ User::withoutGlobalScope()->get();         // 排除全部作用域
 
 | 阶段 | 事件 |
 | --- | --- |
+| 取回 | `retrieved` |
 | 保存 | `saving` / `saved` |
 | 新增 | `creating` / `created` |
 | 更新 | `updating` / `updated` |
@@ -902,7 +1292,46 @@ class User extends Model
 }
 
 $user->withEvent(false)->save(); // 临时关闭事件
+$user->saveQuietly();           // 等价写法
+$user->withoutEvents(fn () => $user->save());
 ```
+
+#### 模型观察者
+
+把副作用（审计、通知、清缓存）从模型里拆到独立类：
+
+```php
+class UserObserver
+{
+    public function __construct(private AuditLogger $logger) {}
+
+    public function creating(User $user): void
+    {
+        $user->password = password_hash($user->password, PASSWORD_DEFAULT);
+    }
+
+    public function saved(User $user): void
+    {
+        $this->logger->log($user->getChanges());   // 能拿到本次改了什么
+    }
+
+    public function deleting(User $user): bool
+    {
+        return $user->is_admin !== 1;              // false 中断删除
+    }
+}
+
+User::observe(UserObserver::class);                  // 类名：无参构造，按事件惰性实例化
+User::observe(new UserObserver($logger));            // 实例
+User::observe(fn () => new UserObserver($logger));   // 工厂：可注入依赖
+// 工厂只在首次解析时调用，之后复用同一实例（注册/清理会重置缓存）
+User::observe([FirstObserver::class, SecondObserver::class]);  // 多个
+```
+
+- 方法名就是事件名（`creating` / `saved` / `deleting` / `retrieved` …），参数是当前模型，返回 `false` 中断
+- 触发顺序：**观察者（按注册顺序）→ 模型静态 `on{Event}`**；`saveQuietly()` / `withEvent(false)` 跳过全部
+- 注册在父类上的观察者对子类同样生效
+- 观察者是进程级静态注册，**只在启动阶段注册**（Swoole/Workerman 下不要在请求里注册）；测试可用 `User::clearObservers()` 或 `Model::flushObservers()` 清理
 
 ### 软删除
 
@@ -930,15 +1359,15 @@ $user->restore();                 // 恢复，派发 restoring/restored
 $user->forceDelete(true)->delete(); // 先标记强制删除，再执行物理删除
 ```
 
-::: warning 软删除值类型由 $cast 决定
-`getSoftDeleteValue()` 只看 `$softDeleteField` 在 `$cast` 中的类型：
+::: warning 软删除值类型由时间判定与 $cast 决定
+`getSoftDeleteFieldType()` 先走时间字段判定（`$cast` / schema / 字段名通配），再回退到 `$cast`，最后默认 `integer`：
 
 - `datetime` → `Y-m-d H:i:s.u`（带微秒；若列是 `DATETIME(0)` 会被截断）
-- `timestamp` / `int` / `integer` → 时间戳或 `1`
-- 未声明时默认按 `integer` 写入 `1`
-- 其他类型（如 `boolean` / `string`）会得到 `null`
+- `timestamp` → 时间戳
+- `int` / `integer` → `1`
+- 其他类型（如显式声明的 `boolean` / `string`）会得到 `null`
 
-若软删除字段是 `deleted_at` 时间类型，必须声明 `$cast = ['deleted_at' => 'datetime']`，否则会往时间列写 `1`。
+默认的 `deleted`（`boolean` / `int`）写入 `1`；若软删除字段是 `DATETIME`，表结构可推导或列名形如 `deleted_at` 时会自动按时间写入，无需声明 `$cast`。
 :::
 
 ::: warning 不建议把 $softDeleteDefaultValue 设为 null
@@ -991,6 +1420,7 @@ $provider->on(QueryExecuted::class, function (QueryExecuted $event) {
 | `DBException` | 所有数据库异常基类，提供 `getSql()` / `getConfig()` |
 | `PDOException` | 包装原生 `\PDOException`，额外提供 `getError()`（`errorInfo`） |
 | `QueryException` | 查询构造/参数校验错误，如空 WHERE、非法操作符、非法标识符 |
+| `StatementOutcomeUnknownException` | 语句已开始执行时连接断开，执行结果未知，不可盲目重试（继承自 `PDOException`） |
 | `ResourceNotFoundException` | `firstOrFail()` / `findOrFail()` 未命中 |
 | `TransactionException` | 事务状态异常 |
 | `BindParamException` | 参数绑定失败，提供 `getBindings()` |
@@ -1009,6 +1439,8 @@ try {
 
 `PDOException` / `QueryException` 都继承自 `DBException`，所以统一捕获 `DBException` 即可拿到 `getSql()`。
 
+连接断开时可重试：连接配置 `retry_times`（默认 `1`）控制断线/可重试错误的最大重试次数；事务中的语句不会重试。若错误发生在语句开始执行之后，连接状态未知，会抛 `StatementOutcomeUnknownException` 而不是重试，避免重复写入。
+
 连接池的通用参数与运行机制见 [连接池](/components/pool)。
 
 ## 表结构信息
@@ -1026,17 +1458,20 @@ $schema = $connection->getSchemaInfo('users');
 // ]
 ```
 
-`getSchemaInfo(string $table, bool $force = false)` 会对列信息做进程内静态缓存（`Connections\Schema::$cache`，键为 `host:port@database.table`）。MySQL 通过 `SHOW FULL COLUMNS`，SQLite 通过 `PRAGMA table_info` 获取。模型 schema 自动注入即依赖此方法。
+`getSchemaInfo(string $table, bool $force = false)` 会缓存列信息，`$force = true` 可强制刷新。MySQL 通过 `SHOW FULL COLUMNS`、SQLite 通过 `PRAGMA table_info` 读取。模型 schema 自动注入依赖此方法。
 
 ## 与其它框架的差异与注意事项
 
 - 选择字段用 `field()`，**没有** `select()`。
-- 自增/自减用 `incr()` / `decr()`，**没有** `increment()` / `decrement()`。
+- 查询构造器的自增/自减用 `incr()` / `decr()`（链式后接 `update()`），**没有** `increment()` / `decrement()`；模型实例提供 `increment()` / `decrement()`，会同时更新本地属性。
 - 分页定位用 `page(int $page, int $perPage = 25)`；返回分页器用 `paginate()`。
 - `having()` 是「原生表达式 + 数组绑定」，不是 `where` 三元组。
 - `update()` / `delete()` 必须带条件，否则抛 `QueryException`。
+- 模型查询的软删除条件不会重复累积；`count()` / `value()` / `first()` 等不会改变原查询状态。
+- `update()` 执行后会清空 `incr()` 指令与写入数据，同一查询二次调用会报错。
+- `find()` 不改动原查询；`paginate()` 统计失败也不会破坏原查询的 `order / limit / offset / field / with`。
 - 判空用 `whereNull()` / `whereNotNull()`，不要把 `null` 作为 `where` 第二参。
-- 软删除默认字段是 `deleted`、默认未删除值是 `0`，不是 `deleted_at` 时间戳；时间类型需自行声明 `$cast`。
+- 软删除默认字段是 `deleted`、默认未删除值是 `0`，不是 `deleted_at` 时间戳；`DATETIME` 类型会自动识别，表结构无法推导时再声明 `$cast`。
 - `forceDelete()` 只设置标记，必须链式调用 `delete()`。
 - `Model::make()` 原样填充，`create()` / `save()` 才执行修改器和模型事件。
 - 模型默认开启自动时间戳，表无 `create_time` / `update_time` 时需关闭。

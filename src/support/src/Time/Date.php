@@ -4,7 +4,13 @@ declare(strict_types=1);
 
 namespace Larmias\Support\Time;
 
-class Date extends DateTime
+/**
+ * 日期（默认序列化格式为 Y-m-d）
+ */
+class Date extends Moment
 {
-    protected string $format = 'Y-m-d';
+    /**
+     * @var string
+     */
+    public const DEFAULT_FORMAT = 'Y-m-d';
 }

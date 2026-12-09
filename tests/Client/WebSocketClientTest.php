@@ -7,7 +7,7 @@ namespace LarmiasTest\Client;
 use Larmias\Client\Constants;
 use Larmias\Client\WebSocket\Frame;
 use Larmias\Client\WebSocketClient;
-use LarmiasTest\Concerns\StartsLocalServer;
+use Larmias\Testing\Traits\StartsLocalServer;
 use LarmiasTest\TestCase;
 use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;

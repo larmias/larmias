@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace Larmias\Database\Model\Concerns;
 
+use Larmias\Contracts\Castable;
 use Larmias\Database\Model;
 use Larmias\Database\Model\Contracts\CollectionInterface;
 use Larmias\Stringable\Str;
+use function array_keys;
+use function array_merge;
+use function in_array;
 use function json_encode;
 
 /**
@@ -86,6 +90,7 @@ trait Conversion
         return $this;
     }
 
+
     /**
      * @return array
      */
@@ -93,16 +98,12 @@ trait Conversion
     {
         $data = $this->getData();
         $result = [];
-        foreach ($data as $key => $value) {
+        foreach (array_keys($data) as $key) {
             if (!$this->isVisible($key)) {
                 continue;
             }
 
-            if ($value instanceof Model || $value instanceof CollectionInterface) {
-                $result[$key] = $value->toArray();
-            } else {
-                $result[$key] = $this->getAttribute($key);
-            }
+            $result[$key] = $this->normalizeOutputValue($this->getAttribute($key));
 
             $mapName = $this->getMappingName($key);
             if ($mapName !== $key) {
@@ -111,8 +112,16 @@ trait Conversion
             }
         }
 
+        foreach ($this->relations as $key => $relation) {
+            if (!$this->isVisible($key)) {
+                continue;
+            }
+
+            $result[$key] = $this->normalizeOutputValue($relation);
+        }
+
         foreach ($this->append as $name) {
-            $result[$name] = $this->getAttribute($name);
+            $result[$name] = $this->normalizeOutputValue($this->getAttribute($name));
         }
 
         if ($this->convertNameType) {
@@ -158,6 +167,22 @@ trait Conversion
     public function isHidden(string $key): bool
     {
         return !empty($this->hidden) && in_array($key, $this->hidden);
+    }
+
+    /**
+     * 输出值归一化
+     *
+     * 模型/集合递归转换，时间对象等可转换的值统一输出为标量，保证 toArray / toJson 结构稳定。
+     * @param mixed $value
+     * @return mixed
+     */
+    protected function normalizeOutputValue(mixed $value): mixed
+    {
+        if ($value instanceof Model || $value instanceof CollectionInterface) {
+            return $value->toArray();
+        }
+
+        return $value instanceof Castable ? $value->castValue() : $value;
     }
 
     /**

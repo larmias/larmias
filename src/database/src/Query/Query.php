@@ -9,6 +9,7 @@ use Larmias\Database\Query\Contracts\QueryInterface;
 use Larmias\Contracts\CollectionInterface;
 use Larmias\Collection\Collection;
 use Throwable;
+use function sprintf;
 use function Larmias\Collection\data_get;
 use function Larmias\Support\throw_if;
 
@@ -29,7 +30,7 @@ class Query extends BaseQuery implements QueryInterface
      */
     public function first(): ?array
     {
-        return $this->limit(1)->get()->first();
+        return $this->cloneQuery()->limit(1)->get()->first();
     }
 
     /**
@@ -40,7 +41,13 @@ class Query extends BaseQuery implements QueryInterface
     public function firstOrFail(): array
     {
         $data = $this->first();
-        throw_if($data === null, ResourceNotFoundException::class);
+
+        throw_if(
+            $data === null,
+            ResourceNotFoundException::class,
+            sprintf('table=%s', $this->getTable())
+        );
+
         return $data;
     }
 
@@ -51,7 +58,7 @@ class Query extends BaseQuery implements QueryInterface
      */
     public function find(int|string $id): ?array
     {
-        return $this->where($this->getPrimaryKey(), $id)->first();
+        return $this->cloneQuery()->where($this->getPrimaryKey(), $id)->first();
     }
 
     /**
@@ -63,7 +70,13 @@ class Query extends BaseQuery implements QueryInterface
     public function findOrFail(int|string $id): array
     {
         $data = $this->find($id);
-        throw_if($data === null, ResourceNotFoundException::class);
+
+        throw_if(
+            $data === null,
+            ResourceNotFoundException::class,
+            sprintf('table=%s, %s=%s not found', $this->getTable(), $this->getPrimaryKey(), $id)
+        );
+
         return $data;
     }
 
@@ -75,11 +88,13 @@ class Query extends BaseQuery implements QueryInterface
      */
     public function value(string $name, mixed $default = null): mixed
     {
-        if (empty($this->getOptions()['field'])) {
-            $this->field($name);
+        $query = $this->cloneQuery();
+
+        if (empty($query->getOptions()['field'])) {
+            $query->field($name);
         }
 
-        $data = $this->first();
+        $data = $query->first();
         return data_get($data ?: [], $name, $default);
     }
 
@@ -91,14 +106,16 @@ class Query extends BaseQuery implements QueryInterface
      */
     public function pluck(?string $value, ?string $key = null): CollectionInterface
     {
-        if (empty($this->getOptions()['field'])) {
+        $query = $this->cloneQuery();
+
+        if (empty($query->getOptions()['field'])) {
             if ($value && $key === null) {
-                $this->field($value);
+                $query->field($value);
             } else if ($value && $key) {
-                $this->field([$key, $value]);
+                $query->field([$key, $value]);
             }
         }
 
-        return $this->get()->pluck($value, $key);
+        return $query->get()->pluck($value, $key);
     }
 }

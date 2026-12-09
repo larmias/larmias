@@ -40,4 +40,13 @@ interface BuilderInterface
      * @return SqlPrepareInterface
      */
     public function delete(array $options): SqlPrepareInterface;
+
+    /**
+     * 聚合查询
+     * @param string $type
+     * @param string $field
+     * @param string $name
+     * @return string
+     */
+    public function aggregate(string $type, string $field, string $name): string;
 }

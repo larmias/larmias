@@ -463,7 +463,41 @@ interface QueryInterface
      * @param string $order
      * @return bool
      */
-    public function chunk(int $count, callable $callback, string $column = 'id', string $order = 'acs'): bool;
+    public function chunk(int $count, callable $callback, string $column = 'id', string $order = 'asc'): bool;
+
+    /**
+     * 分批遍历（生成器，逐条产出）
+     * @param int $count
+     * @param string $column
+     * @param string $order
+     * @return \Generator
+     */
+    public function lazy(int $count = 1000, string $column = 'id', string $order = 'asc'): \Generator;
+
+    /**
+     * 逐条遍历（生成器）
+     * @return \Generator
+     */
+    public function cursor(int $count = 1000, string $column = 'id', string $order = 'asc'): \Generator;
+
+    /**
+     * 逐条执行回调，返回 false 中断
+     * @param callable $callback
+     * @param int $count
+     * @param string $column
+     * @param string $order
+     * @return bool
+     */
+    public function each(callable $callback, int $count = 1000, string $column = 'id', string $order = 'asc'): bool;
+
+    /**
+     * 按主键升序分批
+     * @param int $count
+     * @param callable $callback
+     * @param string $column
+     * @return bool
+     */
+    public function chunkById(int $count, callable $callback, string $column = 'id'): bool;
 
     /**
      * 聚合查询条数
@@ -484,14 +518,14 @@ interface QueryInterface
      * @param string $field
      * @return float
      */
-    public function min(string $field): float;
+    public function min(string $field): mixed;
 
     /**
      * 聚合查询求最大值
      * @param string $field
      * @return float
      */
-    public function max(string $field): float;
+    public function max(string $field): mixed;
 
     /**
      * 聚合查询求平均值
@@ -506,6 +540,25 @@ interface QueryInterface
      * @param bool $sub
      * @return string
      */
+    /**
+     * 是否存在满足条件的记录
+     * @return bool
+     */
+    public function exists(): bool;
+
+    /**
+     * 是否不存在满足条件的记录
+     * @return bool
+     */
+    public function doesntExist(): bool;
+
+    /**
+     * 构建 SQL 预处理（保留占位符，不内联绑定）
+     * @param int $buildType
+     * @return SqlPrepareInterface
+     */
+    public function buildPrepare(int $buildType = self::BUILD_SQL_SELECT): SqlPrepareInterface;
+
     public function buildSql(int $buildType = self::BUILD_SQL_SELECT, bool $sub = false): string;
 
     /**

@@ -1,5 +1,5 @@
 <?php 
-// Service automatic discovery generated at 2026-06-04 10:47:06
+// Service automatic discovery generated at 2026-12-09 14:23:59
 declare(strict_types=1);
 return array (
   'providers' => 
@@ -14,7 +14,7 @@ return array (
     ),
     1 => 
     array (
-      'class' => 'Larmias\\AsyncQueue\\Providers\\QueueServiceProvider',
+      'class' => 'Larmias\\Ai\\Providers\\AiServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -22,7 +22,7 @@ return array (
     ),
     2 => 
     array (
-      'class' => 'Larmias\\Auth\\Providers\\AuthServiceProvider',
+      'class' => 'Larmias\\AsyncQueue\\Providers\\QueueServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -30,7 +30,7 @@ return array (
     ),
     3 => 
     array (
-      'class' => 'Larmias\\Cache\\Providers\\CacheServiceProvider',
+      'class' => 'Larmias\\Auth\\Providers\\AuthServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -38,7 +38,7 @@ return array (
     ),
     4 => 
     array (
-      'class' => 'Larmias\\Captcha\\Providers\\CaptchaServiceProvider',
+      'class' => 'Larmias\\Cache\\Providers\\CacheServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -46,7 +46,7 @@ return array (
     ),
     5 => 
     array (
-      'class' => 'Larmias\\Command\\Providers\\CommandServiceProvider',
+      'class' => 'Larmias\\Captcha\\Providers\\CaptchaServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -54,7 +54,7 @@ return array (
     ),
     6 => 
     array (
-      'class' => 'Larmias\\Constants\\Providers\\ConstantsServiceProvider',
+      'class' => 'Larmias\\Command\\Providers\\CommandServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -62,7 +62,7 @@ return array (
     ),
     7 => 
     array (
-      'class' => 'Larmias\\Crontab\\Providers\\CrontabServiceProvider',
+      'class' => 'Larmias\\Constants\\Providers\\ConstantsServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -70,7 +70,7 @@ return array (
     ),
     8 => 
     array (
-      'class' => 'Larmias\\Database\\Providers\\DatabaseServiceProvider',
+      'class' => 'Larmias\\Crontab\\Providers\\CrontabServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -78,7 +78,7 @@ return array (
     ),
     9 => 
     array (
-      'class' => 'Larmias\\Di\\Providers\\DiServiceProvider',
+      'class' => 'Larmias\\Database\\Providers\\DatabaseServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -86,7 +86,7 @@ return array (
     ),
     10 => 
     array (
-      'class' => 'Larmias\\Encryption\\Providers\\EncryptionServiceProvider',
+      'class' => 'Larmias\\Di\\Providers\\DiServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -94,7 +94,7 @@ return array (
     ),
     11 => 
     array (
-      'class' => 'Larmias\\Engine\\Providers\\EngineServiceProvider',
+      'class' => 'Larmias\\Encryption\\Providers\\EncryptionServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -102,7 +102,7 @@ return array (
     ),
     12 => 
     array (
-      'class' => 'Larmias\\Engine\\WorkerMan\\Providers\\WorkerManServiceProvider',
+      'class' => 'Larmias\\Engine\\Providers\\EngineServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -110,7 +110,7 @@ return array (
     ),
     13 => 
     array (
-      'class' => 'Larmias\\Coroutine\\Providers\\CoroutineServiceProvider',
+      'class' => 'Larmias\\Engine\\WorkerMan\\Providers\\WorkerManServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -118,7 +118,7 @@ return array (
     ),
     14 => 
     array (
-      'class' => 'Larmias\\Event\\Providers\\EventServiceProvider',
+      'class' => 'Larmias\\Coroutine\\Providers\\CoroutineServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -126,7 +126,7 @@ return array (
     ),
     15 => 
     array (
-      'class' => 'Larmias\\ExceptionHandler\\Providers\\ExceptionHandlerServiceProvider',
+      'class' => 'Larmias\\Event\\Providers\\EventServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -134,7 +134,7 @@ return array (
     ),
     16 => 
     array (
-      'class' => 'Larmias\\Facade\\Providers\\FacadeServiceProvider',
+      'class' => 'Larmias\\ExceptionHandler\\Providers\\ExceptionHandlerServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -142,7 +142,7 @@ return array (
     ),
     17 => 
     array (
-      'class' => 'Larmias\\Dispatcher\\Providers\\DispatcherServiceProvider',
+      'class' => 'Larmias\\Facade\\Providers\\FacadeServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -150,7 +150,7 @@ return array (
     ),
     18 => 
     array (
-      'class' => 'Larmias\\FileWatcher\\Providers\\FileWatcherServiceProvider',
+      'class' => 'Larmias\\Dispatcher\\Providers\\DispatcherServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -158,7 +158,7 @@ return array (
     ),
     19 => 
     array (
-      'class' => 'Larmias\\Framework\\Providers\\BootServiceProvider',
+      'class' => 'Larmias\\FileWatcher\\Providers\\FileWatcherServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -166,7 +166,7 @@ return array (
     ),
     20 => 
     array (
-      'class' => 'Larmias\\Http\\CSRF\\Providers\\CsrfServiceProvider',
+      'class' => 'Larmias\\Framework\\Providers\\BootServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -174,7 +174,7 @@ return array (
     ),
     21 => 
     array (
-      'class' => 'Larmias\\HttpServer\\Providers\\HttpServiceProvider',
+      'class' => 'Larmias\\Http\\CSRF\\Providers\\CsrfServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -182,7 +182,7 @@ return array (
     ),
     22 => 
     array (
-      'class' => 'Larmias\\Lock\\Providers\\LockerServiceProvider',
+      'class' => 'Larmias\\HttpServer\\Providers\\HttpServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -190,7 +190,7 @@ return array (
     ),
     23 => 
     array (
-      'class' => 'Larmias\\Log\\Providers\\LogServiceProvider',
+      'class' => 'Larmias\\Lock\\Providers\\LockerServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -198,7 +198,7 @@ return array (
     ),
     24 => 
     array (
-      'class' => 'Larmias\\Paginator\\Providers\\PaginatorServiceProvider',
+      'class' => 'Larmias\\Log\\Providers\\LogServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -206,7 +206,7 @@ return array (
     ),
     25 => 
     array (
-      'class' => 'Larmias\\Process\\Providers\\ProcessServiceProvider',
+      'class' => 'Larmias\\Paginator\\Providers\\PaginatorServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -214,7 +214,7 @@ return array (
     ),
     26 => 
     array (
-      'class' => 'Larmias\\Redis\\Providers\\RedisServiceProvider',
+      'class' => 'Larmias\\Process\\Providers\\ProcessServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -222,7 +222,7 @@ return array (
     ),
     27 => 
     array (
-      'class' => 'Larmias\\Session\\Providers\\SessionServiceProvider',
+      'class' => 'Larmias\\Redis\\Providers\\RedisServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -230,7 +230,7 @@ return array (
     ),
     28 => 
     array (
-      'class' => 'Larmias\\Client\\Providers\\ClientServiceProvider',
+      'class' => 'Larmias\\Session\\Providers\\SessionServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -238,7 +238,7 @@ return array (
     ),
     29 => 
     array (
-      'class' => 'Larmias\\SharedMemory\\Providers\\SharedMemoryServiceProvider',
+      'class' => 'Larmias\\Client\\Providers\\ClientServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -246,7 +246,7 @@ return array (
     ),
     30 => 
     array (
-      'class' => 'Larmias\\Snowflake\\Providers\\SnowflakeServiceProvider',
+      'class' => 'Larmias\\SharedMemory\\Providers\\SharedMemoryServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -254,7 +254,7 @@ return array (
     ),
     31 => 
     array (
-      'class' => 'Larmias\\Task\\Providers\\TaskServiceProvider',
+      'class' => 'Larmias\\Snowflake\\Providers\\SnowflakeServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -262,7 +262,7 @@ return array (
     ),
     32 => 
     array (
-      'class' => 'Larmias\\Throttle\\Providers\\ThrottleServiceProvider',
+      'class' => 'Larmias\\Task\\Providers\\TaskServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -270,7 +270,7 @@ return array (
     ),
     33 => 
     array (
-      'class' => 'Larmias\\Translation\\Providers\\TranslationServiceProvider',
+      'class' => 'Larmias\\Throttle\\Providers\\ThrottleServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -278,7 +278,7 @@ return array (
     ),
     34 => 
     array (
-      'class' => 'Larmias\\Validation\\Providers\\ValidatorServiceProvider',
+      'class' => 'Larmias\\Translation\\Providers\\TranslationServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -286,7 +286,7 @@ return array (
     ),
     35 => 
     array (
-      'class' => 'Larmias\\View\\Providers\\ViewServiceProvider',
+      'class' => 'Larmias\\Validation\\Providers\\ValidatorServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -294,7 +294,7 @@ return array (
     ),
     36 => 
     array (
-      'class' => 'Larmias\\WebSocketServer\\Providers\\WebSocketServerServiceProvider',
+      'class' => 'Larmias\\View\\Providers\\ViewServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -302,7 +302,7 @@ return array (
     ),
     37 => 
     array (
-      'class' => 'Larmias\\JWTAuth\\Providers\\JWTAuthServiceProvider',
+      'class' => 'Larmias\\WebSocketServer\\Providers\\WebSocketServerServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -310,7 +310,7 @@ return array (
     ),
     38 => 
     array (
-      'class' => 'Larmias\\Trace\\Providers\\TraceServiceProvider',
+      'class' => 'Larmias\\JWTAuth\\Providers\\JWTAuthServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -318,7 +318,7 @@ return array (
     ),
     39 => 
     array (
-      'class' => 'Larmias\\JsonRpc\\Providers\\JsonRpcServiceProvider',
+      'class' => 'Larmias\\Trace\\Providers\\TraceServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -326,7 +326,7 @@ return array (
     ),
     40 => 
     array (
-      'class' => 'Larmias\\Phar\\Providers\\PharServiceProvider',
+      'class' => 'Larmias\\JsonRpc\\Providers\\JsonRpcServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -334,7 +334,7 @@ return array (
     ),
     41 => 
     array (
-      'class' => 'Larmias\\FileSystem\\Providers\\FileSystemServiceProvider',
+      'class' => 'Larmias\\Phar\\Providers\\PharServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -342,7 +342,7 @@ return array (
     ),
     42 => 
     array (
-      'class' => 'Larmias\\Config\\Providers\\ConfigServiceProvider',
+      'class' => 'Larmias\\FileSystem\\Providers\\FileSystemServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
@@ -350,13 +350,21 @@ return array (
     ),
     43 => 
     array (
-      'class' => 'Larmias\\Tinker\\Providers\\TinkerServiceProvider',
+      'class' => 'Larmias\\Config\\Providers\\ConfigServiceProvider',
       'args' => 
       array (
         'isComposer' => true,
       ),
     ),
     44 => 
+    array (
+      'class' => 'Larmias\\Tinker\\Providers\\TinkerServiceProvider',
+      'args' => 
+      array (
+        'isComposer' => true,
+      ),
+    ),
+    45 => 
     array (
       'class' => 'Larmias\\WebTinker\\Providers\\WebTinkerServiceProvider',
       'args' => 
@@ -369,68 +377,75 @@ return array (
   array (
     0 => 
     array (
-      'class' => 'Larmias\\AsyncQueue\\Commands\\InfoCommand',
+      'class' => 'Larmias\\AsyncQueue\\Commands\\QueueWork',
       'args' => 
       array (
       ),
     ),
     1 => 
     array (
-      'class' => 'Larmias\\AsyncQueue\\Commands\\FlushFailedMessageCommand',
+      'class' => 'Larmias\\AsyncQueue\\Commands\\InfoCommand',
       'args' => 
       array (
       ),
     ),
     2 => 
     array (
-      'class' => 'Larmias\\AsyncQueue\\Commands\\ReloadFailedMessageCommand',
+      'class' => 'Larmias\\AsyncQueue\\Commands\\FlushFailedMessageCommand',
       'args' => 
       array (
       ),
     ),
     3 => 
     array (
-      'class' => 'Larmias\\Engine\\WorkerMan\\Commands\\Status',
+      'class' => 'Larmias\\AsyncQueue\\Commands\\ReloadFailedMessageCommand',
       'args' => 
       array (
       ),
     ),
     4 => 
     array (
-      'class' => 'Larmias\\Framework\\Commands\\Start',
+      'class' => 'Larmias\\Engine\\WorkerMan\\Commands\\Status',
       'args' => 
       array (
       ),
     ),
     5 => 
     array (
-      'class' => 'Larmias\\Framework\\Commands\\Stop',
+      'class' => 'Larmias\\Framework\\Commands\\Start',
       'args' => 
       array (
       ),
     ),
     6 => 
     array (
-      'class' => 'Larmias\\Framework\\Commands\\Reload',
+      'class' => 'Larmias\\Framework\\Commands\\Stop',
       'args' => 
       array (
       ),
     ),
     7 => 
     array (
-      'class' => 'Larmias\\Framework\\Commands\\VendorPublish',
+      'class' => 'Larmias\\Framework\\Commands\\Reload',
       'args' => 
       array (
       ),
     ),
     8 => 
     array (
-      'class' => 'Larmias\\Phar\\Commands\\BuildCommand',
+      'class' => 'Larmias\\Framework\\Commands\\VendorPublish',
       'args' => 
       array (
       ),
     ),
     9 => 
+    array (
+      'class' => 'Larmias\\Phar\\Commands\\BuildCommand',
+      'args' => 
+      array (
+      ),
+    ),
+    10 => 
     array (
       'class' => 'Larmias\\Tinker\\Commands\\TinkerCommand',
       'args' => 

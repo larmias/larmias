@@ -14,22 +14,35 @@ use Larmias\Database\Events\TransactionCommitted;
 use Larmias\Database\Events\TransactionRolledBack;
 use Larmias\Database\Exceptions\BindParamException;
 use Larmias\Database\Exceptions\PDOException;
+use Larmias\Database\Exceptions\StatementOutcomeUnknownException;
 use Larmias\Database\Exceptions\TransactionException;
 use PDO;
 use PDOStatement;
+use Stringable;
 use Throwable;
 use Closure;
+use function array_key_exists;
 use function is_numeric;
-use function addcslashes;
 use function Larmias\Support\throw_unless;
-use function substr_replace;
-use function strpos;
 use function strlen;
 use function microtime;
 use function str_starts_with;
-use function number_format;
+use function round;
 use function gettype;
 use function is_array;
+use function is_bool;
+use function is_float;
+use function is_int;
+use function is_object;
+use function is_string;
+use function json_encode;
+use function preg_match;
+use function get_debug_type;
+use function str_replace;
+use function stripos;
+use function trim;
+use const JSON_UNESCAPED_SLASHES;
+use const JSON_UNESCAPED_UNICODE;
 
 abstract class PDOConnection extends Connection
 {
@@ -48,6 +61,7 @@ abstract class PDOConnection extends Connection
         'socket' => '',
         'options' => [],
         'prefix' => '',
+        'retry_times' => 1,
     ];
 
     /**
@@ -68,11 +82,6 @@ abstract class PDOConnection extends Connection
     ];
 
     /**
-     * @var array
-     */
-    protected array $schemaInfo = [];
-
-    /**
      * 服务器断线标识字符.
      * @var string[]
      */
@@ -86,10 +95,8 @@ abstract class PDOConnection extends Connection
         'server closed the connection unexpectedly',
         'SSL connection has been closed unexpectedly',
         'Error writing data to the connection',
-        'Resource deadlock avoided',
         'failed with errno',
         'child connection forced to terminate due to client_idle_limit',
-        'query_wait_timeout',
         'reset by peer',
         'Physical connection is not usable',
         'TCP Provider: Error code 0x68',
@@ -100,14 +107,24 @@ abstract class PDOConnection extends Connection
         'connection is no longer usable',
         'Login timeout expired',
         'SQLSTATE[HY000] [2002] Connection refused',
-        'running with the --read-only option so it cannot execute this statement',
         'The connection is broken and recovery is not possible. The connection is marked by the client driver as unrecoverable. No attempt was made to restore the connection.',
         'SQLSTATE[HY000] [2002] php_network_getaddresses: getaddrinfo failed: Try again',
         'SQLSTATE[HY000] [2002] php_network_getaddresses: getaddrinfo failed: Name or service not known',
         'SQLSTATE[HY000]: General error: 7 SSL SYSCALL error: EOF detected',
         'SQLSTATE[HY000] [2002] Connection timed out',
         'SSL: Connection timed out',
-        'SQLSTATE[HY000]: General error: 1105 The last transaction was aborted due to Seamless Scaling. Please retry.',
+    ];
+
+    /**
+     * 可重试的错误标识字符（语句已被服务端回滚，可安全重试）.
+     * @var string[]
+     */
+    protected array $retryMatchStr = [
+        'Resource deadlock avoided',
+        'Deadlock found when trying to get lock',
+        'Lock wait timeout exceeded',
+        'query_wait_timeout',
+        'The last transaction was aborted due to Seamless Scaling',
     ];
 
     /**
@@ -167,13 +184,17 @@ abstract class PDOConnection extends Connection
     public function getCursor(string $sql, array $bindings = []): Generator
     {
         $statement = $this->executeStatement($sql, $bindings);
-        while ($result = $statement->fetch(PDO::FETCH_ASSOC)) {
-            yield new ExecuteResult(
-                executeSql: $this->executeSql,
-                executeBindings: $this->executeBindings,
-                executeTime: $this->executeTime,
-                resultSet: $result,
-            );
+        try {
+            while ($result = $statement->fetch(PDO::FETCH_ASSOC)) {
+                yield new ExecuteResult(
+                    executeSql: $this->executeSql,
+                    executeBindings: $this->executeBindings,
+                    executeTime: $this->executeTime,
+                    resultSet: $result,
+                );
+            }
+        } finally {
+            $statement->closeCursor();
         }
     }
 
@@ -186,31 +207,69 @@ abstract class PDOConnection extends Connection
      */
     public function executeStatement(string $sql, array $bindings = []): PDOStatement
     {
-        try {
+        $this->executeSql = $sql;
+        $this->executeBindings = $bindings;
+
+        $retryTimes = (int)$this->getConfig('retry_times', 1);
+        $inTransaction = $this->inTransaction();
+        $attempt = 0;
+
+        while (true) {
+            $started = false;
             $beginTime = microtime(true);
-            $this->executeSql = $sql;
-            $this->executeBindings = $bindings;
-            $prepare = $this->pdo->prepare($sql);
+            try {
+                $prepare = $this->prepareStatement($sql, $bindings);
+                $started = true;
+                $prepare->execute();
+                break;
+            } catch (\PDOException $e) {
+                $isBreak = $this->isBreak($e);
 
-            if (!empty($bindings)) {
-                $prepare = $this->bindValue($prepare, $bindings);
+                if ($isBreak) {
+                    $this->close();
+                    if ($started) {
+                        throw new StatementOutcomeUnknownException(
+                            $e, $this->config, $this->buildSql($sql, $bindings), 10500, $e
+                        );
+                    }
+                }
+
+                // 事务中的语句不可重试：断线后事务已丢失，重试会造成部分提交
+                if ($attempt >= $retryTimes || $inTransaction || !($isBreak || $this->isRetryable($e))) {
+                    throw new PDOException($e, $this->config, $this->buildSql($sql, $bindings), 10500, $e);
+                }
+
+                $attempt++;
             }
-
-            $this->eventDispatcher->dispatch(new StatementPrepared($this, $prepare));
-
-            $prepare->execute();
-
-            $this->executeTime = (float)number_format((microtime(true) - $beginTime), 6);
-
-            $this->eventDispatcher->dispatch(new QueryExecuted($this, $this->executeSql, $this->executeBindings, $this->executeTime));
-
-            return $prepare;
-        } catch (\PDOException $e) {
-            if ($this->isBreak($e)) {
-                $this->release();
-            }
-            throw new PDOException($e, $this->config, $this->buildSql($sql, $bindings));
         }
+
+        $this->executeTime = round(microtime(true) - $beginTime, 6);
+        $this->dispatch(new QueryExecuted($this, $sql, $bindings, $this->executeTime));
+        return $prepare;
+    }
+
+    /**
+     * 准备语句并绑定参数
+     * @param string $sql
+     * @param array $bindings
+     * @return PDOStatement
+     * @throws Throwable
+     */
+    protected function prepareStatement(string $sql, array $bindings = []): PDOStatement
+    {
+        if (!$this->isConnected()) {
+            $this->connect();
+        }
+
+        $prepare = $this->pdo->prepare($sql);
+
+        if (!empty($bindings)) {
+            $prepare = $this->bindValue($prepare, $bindings);
+        }
+
+        $this->dispatch(new StatementPrepared($this, $prepare));
+
+        return $prepare;
     }
 
     /**
@@ -243,32 +302,100 @@ abstract class PDOConnection extends Connection
      */
     public function buildSql(string $sql, array $bindings = []): string
     {
+        $positional = [];
+        $named = [];
         foreach ($bindings as $key => $value) {
-            $type = $this->getBindType($value);
-            if ($type === PDO::PARAM_STR) {
-                $value = '\'' . addcslashes((string)$value, "'") . '\'';
+            if (is_numeric($key)) {
+                $positional[] = $value;
+            } else {
+                $named[$key] = $value;
             }
-
-            if (!is_array($value)) {
-                $value = (string)$value;
-            }
-
-            $sql = is_numeric($key) ?
-                $this->replacePlaceholder($sql, '?', $value) :
-                $this->replacePlaceholder($sql, ':' . $key, $value);
         }
 
-        return trim($sql);
+        $result = '';
+        $length = strlen($sql);
+        $index = 0;
+        $position = 0;
+        $quote = null;
+
+        while ($index < $length) {
+            $char = $sql[$index];
+
+            if ($quote !== null) {
+                $result .= $char;
+                if ($char === '\\' && $index + 1 < $length) {
+                    $result .= $sql[$index + 1];
+                    $index += 2;
+                    continue;
+                }
+                if ($char === $quote) {
+                    $quote = null;
+                }
+                $index++;
+                continue;
+            }
+
+            if ($char === "'" || $char === '"' || $char === '`') {
+                $quote = $char;
+                $result .= $char;
+                $index++;
+                continue;
+            }
+
+            if ($char === '?' && array_key_exists($position, $positional)) {
+                $result .= $this->quoteValue($positional[$position]);
+                $position++;
+                $index++;
+                continue;
+            }
+
+            if ($char === ':'
+                && preg_match('/:([a-zA-Z_][a-zA-Z0-9_]*)/A', $sql, $matches, 0, $index) === 1
+                && array_key_exists($matches[1], $named)) {
+                $result .= $this->quoteValue($named[$matches[1]]);
+                $index += strlen($matches[0]);
+                continue;
+            }
+
+            $result .= $char;
+            $index++;
+        }
+
+        return trim($result);
     }
 
-    protected function replacePlaceholder(string $sql, string $placeholder, string $value): string
+    /**
+     * 转义绑定值，仅用于日志与异常信息
+     * @param mixed $value
+     * @return string
+     */
+    protected function quoteValue(mixed $value): string
     {
-        $position = strpos($sql, $placeholder);
-        if ($position === false) {
-            return $sql;
+        return match (true) {
+            $value === null => 'NULL',
+            is_bool($value) => $value ? '1' : '0',
+            is_int($value), is_float($value) => (string)$value,
+            is_string($value) => $this->quoteString($value),
+            is_array($value) => $this->quoteString((string)json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)),
+            is_object($value) => $this->quoteString(get_debug_type($value)),
+            default => $this->quoteString((string)$value),
+        };
+    }
+
+    /**
+     * @param string $value
+     * @return string
+     */
+    protected function quoteString(string $value): string
+    {
+        if ($this->isConnected()) {
+            $quoted = $this->pdo->quote($value);
+            if (is_string($quoted)) {
+                return $quoted;
+            }
         }
 
-        return substr_replace($sql, $value, $position, strlen($placeholder));
+        return "'" . str_replace(['\\', "'"], ['\\\\', "\\'"], $value) . "'";
     }
 
     /**
@@ -314,35 +441,31 @@ abstract class PDOConnection extends Connection
             $schema = $this->getConfig('database') . '.' . $table;
         }
 
-        if (!isset($this->schemaInfo[$schema]) || $force) {
-            $cacheKey = $this->getSchemaCacheKey($schema);
-            if (!isset(Schema::$cache[$cacheKey])) {
-                Schema::$cache[$cacheKey] = $this->getTableColumnInfo($table);
+        $cacheKey = $this->getSchemaCacheKey($schema);
+        if ($force || !isset(Schema::$cache[$cacheKey])) {
+            Schema::$cache[$cacheKey] = $this->getTableColumnInfo($table);
+        }
+        $columnInfo = Schema::$cache[$cacheKey];
+        $type = [];
+        $primaryKey = [];
+        $autoIncr = [];
+        foreach ($columnInfo as $field => $info) {
+            $type[$field] = Schema::getFieldType($info['type']);
+            if ($info['primary_key']) {
+                $primaryKey[] = $field;
             }
-            $columnInfo = Schema::$cache[$cacheKey];
-            $type = [];
-            $primaryKey = [];
-            $autoIncr = [];
-            foreach ($columnInfo as $field => $info) {
-                $type[$field] = Schema::getFieldType($info['type']);
-                if ($info['primary_key']) {
-                    $primaryKey[] = $field;
-                }
-                if ($info['auto_incr']) {
-                    $autoIncr[] = $field;
-                }
+            if ($info['auto_incr']) {
+                $autoIncr[] = $field;
             }
-
-            $this->schemaInfo[$schema] = [
-                'fields' => array_keys($columnInfo),
-                'type' => $type,
-                'primaryKey' => $primaryKey,
-                'autoIncr' => $autoIncr,
-                'raw' => $columnInfo,
-            ];
         }
 
-        return $this->schemaInfo[$schema];
+        return [
+            'fields' => array_keys($columnInfo),
+            'type' => $type,
+            'primaryKey' => $primaryKey,
+            'autoIncr' => $autoIncr,
+            'raw' => $columnInfo,
+        ];
     }
 
     /**
@@ -352,7 +475,8 @@ abstract class PDOConnection extends Connection
      */
     protected function getSchemaCacheKey(string $schema): string
     {
-        return $this->getConfig('host') . ':' . $this->getConfig('port') . '@' . $schema;
+        return static::class . '@' . $this->getConfig('host') . ':' . $this->getConfig('port')
+            . '@' . $this->getConfig('username') . '@' . $schema;
     }
 
     /**
@@ -383,7 +507,7 @@ abstract class PDOConnection extends Connection
     public function beginTransaction(): void
     {
         throw_unless($this->pdo->beginTransaction(), TransactionException::class, 'Transaction begin failed.');
-        $this->getEventDispatcher()->dispatch(new TransactionBeginning($this));
+        $this->dispatch(new TransactionBeginning($this));
     }
 
     /**
@@ -394,7 +518,7 @@ abstract class PDOConnection extends Connection
     public function commit(): void
     {
         throw_unless($this->pdo->commit(), TransactionException::class, 'Transaction commit failed.');
-        $this->getEventDispatcher()->dispatch(new TransactionCommitted($this));
+        $this->dispatch(new TransactionCommitted($this));
     }
 
     /**
@@ -405,7 +529,7 @@ abstract class PDOConnection extends Connection
     public function rollback(): void
     {
         throw_unless($this->pdo->rollBack(), TransactionException::class, 'Transaction rollback failed.');
-        $this->getEventDispatcher()->dispatch(new TransactionRolledBack($this));
+        $this->dispatch(new TransactionRolledBack($this));
     }
 
     /**
@@ -422,7 +546,13 @@ abstract class PDOConnection extends Connection
             $this->commit();
             return $result;
         } catch (Throwable $e) {
-            $this->rollback();
+            if ($this->inTransaction()) {
+                try {
+                    $this->rollback();
+                } catch (Throwable) {
+                    $this->close();
+                }
+            }
             throw $e;
         }
     }
@@ -432,7 +562,7 @@ abstract class PDOConnection extends Connection
      */
     public function inTransaction(): bool
     {
-        return $this->pdo->inTransaction();
+        return $this->isConnected() && $this->pdo->inTransaction();
     }
 
     /**
@@ -474,6 +604,14 @@ abstract class PDOConnection extends Connection
      */
     public function reset(): bool
     {
+        if ($this->inTransaction()) {
+            $this->pdo->rollBack();
+        }
+
+        $this->executeSql = '';
+        $this->executeBindings = [];
+        $this->executeTime = 0.0;
+
         return true;
     }
 
@@ -499,7 +637,8 @@ abstract class PDOConnection extends Connection
      */
     protected function getOptions(): array
     {
-        return $this->options + $this->config['options'];
+        // 用户配置优先，且必须保留 PDO 属性的整型键
+        return ($this->config['options'] ?? []) + $this->options;
     }
 
     /**
@@ -509,8 +648,28 @@ abstract class PDOConnection extends Connection
      */
     protected function isBreak(Throwable $e): bool
     {
+        return $this->matchError($e, $this->breakMatchStr);
+    }
+
+    /**
+     * 是否为可重试的错误
+     * @param Throwable $e
+     * @return bool
+     */
+    protected function isRetryable(Throwable $e): bool
+    {
+        return $this->matchError($e, $this->retryMatchStr);
+    }
+
+    /**
+     * @param Throwable $e
+     * @param string[] $matchStr
+     * @return bool
+     */
+    protected function matchError(Throwable $e, array $matchStr): bool
+    {
         $error = $e->getMessage();
-        foreach ($this->breakMatchStr as $msg) {
+        foreach ($matchStr as $msg) {
             if (false !== stripos($error, $msg)) {
                 return true;
             }

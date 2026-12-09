@@ -142,7 +142,6 @@ class Engine
             WorkerManWorker::initWorker($worker);
         }
 
-        // run() 会完成容器绑定并触发 ON_WORKER_START，PHPUnit 在当前进程执行
         $worker->run(0);
         $worker->stop();
 

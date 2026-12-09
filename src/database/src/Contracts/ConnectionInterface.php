@@ -86,9 +86,9 @@ interface ConnectionInterface extends TransactionInterface
     public function getSchemaInfo(string $table, bool $force = false): array;
 
     /**
-     * @return EventDispatcherInterface
+     * @return EventDispatcherInterface|null
      */
-    public function getEventDispatcher(): EventDispatcherInterface;
+    public function getEventDispatcher(): ?EventDispatcherInterface;
 
     /**
      * @param EventDispatcherInterface $eventDispatcher

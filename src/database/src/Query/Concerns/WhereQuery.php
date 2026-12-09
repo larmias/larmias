@@ -11,6 +11,7 @@ use Closure;
 use function Larmias\Support\is_empty;
 use function strtoupper;
 use function is_array;
+use function is_numeric;
 
 /**
  * @mixin BaseQuery
@@ -42,7 +43,7 @@ trait WhereQuery
         }
 
         foreach ($conditions as $condition) {
-            $this->options['where'][strtoupper($logic)][] = $condition;
+            $this->options['where'][] = ['logic' => strtoupper($logic), 'condition' => $condition];
         }
 
         return $this;
@@ -244,16 +245,18 @@ trait WhereQuery
         $conditions = [];
         foreach ($where as $key => $value) {
             if (is_array($value)) {
-                $conditions[] = $this->parseWhereOp(...$value);
+                $conditions[] = is_numeric($key)
+                    ? $this->parseWhereOp(...$value)
+                    : $this->parseWhereOp((string)$key, ...$value);
             } else {
-                $conditions[] = $this->parseWhereOp($key, $value);
+                $conditions[] = $this->parseWhereOp((string)$key, $value);
             }
         }
         return $conditions;
     }
 
     /**
-     * @param mixed $field
+     * @param string $field
      * @param mixed|null $op
      * @param mixed|null $value
      * @return mixed

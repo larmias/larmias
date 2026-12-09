@@ -7,6 +7,10 @@ namespace Larmias\Database\Connections;
 use Generator;
 use PDO;
 use Throwable;
+use function array_map;
+use function explode;
+use function implode;
+use function str_replace;
 
 class MysqlConnection extends PDOConnection
 {
@@ -42,16 +46,32 @@ class MysqlConnection extends PDOConnection
      */
     public function cursor(string $sql, array $bindings = [], array $options = []): Generator
     {
-        if (isset($options['unbuffered']) && $options['unbuffered']) {
+        if (!empty($options['unbuffered'])) {
+            $buffered = $this->pdo->getAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY);
             $this->pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false);
             try {
                 yield from $this->getCursor($sql, $bindings);
             } finally {
-                $this->pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, true);
+                $this->pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, $buffered === false ? true : (bool)$buffered);
             }
+
+            return;
         }
 
-        return $this->getCursor($sql, $bindings);
+        yield from $this->getCursor($sql, $bindings);
+    }
+
+    /**
+     * 转义标识符
+     * @param string $name
+     * @return string
+     */
+    public function quoteIdentifier(string $name): string
+    {
+        return implode('.', array_map(
+            static fn(string $segment): string => '`' . str_replace('`', '``', $segment) . '`',
+            explode('.', $name)
+        ));
     }
 
     /**
@@ -62,7 +82,7 @@ class MysqlConnection extends PDOConnection
      */
     public function getTableColumnInfo(string $table): array
     {
-        $sql = 'SHOW FULL COLUMNS FROM ' . $table;
+        $sql = 'SHOW FULL COLUMNS FROM ' . $this->quoteIdentifier($table);
         $result = $this->query($sql)->getResultSet();
         $info = [];
         foreach ($result as $item) {

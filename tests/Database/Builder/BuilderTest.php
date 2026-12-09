@@ -456,9 +456,17 @@ class BuilderTest extends TestCase
         $result = $this->builder->parseWhereOp(['name', '=', 'John']);
         $this->assertEquals('name = ?', $result);
 
-        // IN 操作
+        // IN 操作（整数列表直接内联，不产生绑定）
+        $this->builder->setBindings([]);
         $result = $this->builder->parseWhereOp(['id', 'IN', [1, 2, 3]]);
-        $this->assertStringContainsString('id IN (?,?,?)', $result);
+        $this->assertEquals('id IN (1,2,3)', $result);
+        $this->assertEquals([], $this->builder->getBindings());
+
+        // IN 操作（非整数列表使用占位符）
+        $this->builder->setBindings([]);
+        $result = $this->builder->parseWhereOp(['id', 'IN', ['a', 'b']]);
+        $this->assertEquals('id IN (?,?)', $result);
+        $this->assertEquals(['a', 'b'], $this->builder->getBindings());
 
         // BETWEEN 操作
         $result = $this->builder->parseWhereOp(['age', 'BETWEEN', [18, 65]]);
@@ -471,6 +479,13 @@ class BuilderTest extends TestCase
         // NULL 操作
         $result = $this->builder->parseWhereOp(['deleted_at', '=', null]);
         $this->assertEquals('deleted_at IS NULL', $result);
+    }
+
+    public function testParseWhereOpWithTwoElementCondition(): void
+    {
+        $this->assertSame('deleted_at IS NULL', $this->builder->parseWhereOp(['deleted_at', 'null']));
+        $this->assertSame('deleted_at IS NOT NULL', $this->builder->parseWhereOp(['deleted_at', 'not null']));
+        $this->assertSame([], $this->builder->getBindings());
     }
 
     public function testParseWhereOpRejectsInvalidOperator(): void
@@ -602,5 +617,328 @@ class BuilderTest extends TestCase
 
         $bindings = $this->builder->getBindings();
         $this->assertEquals([1, 2, 3], $bindings);
+    }
+
+    public function testInsertRejectsEmptyData(): void
+    {
+        $this->expectException(QueryException::class);
+        $this->expectExceptionMessage('Insert data cannot be empty');
+
+        $this->builder->insert(['table' => 'users']);
+    }
+
+    public function testInsertRejectsEmptyDataArray(): void
+    {
+        $this->expectException(QueryException::class);
+        $this->expectExceptionMessage('Insert data cannot be empty');
+
+        $this->builder->insert(['table' => 'users', 'data' => []]);
+    }
+
+    public function testInsertAllRejectsEmptyData(): void
+    {
+        $this->expectException(QueryException::class);
+        $this->expectExceptionMessage('Insert data cannot be empty');
+
+        $this->builder->insertAll(['table' => 'users', 'data' => []]);
+    }
+
+    public function testSelectWithoutField(): void
+    {
+        $sqlPrepare = $this->builder->select(['table' => 'users']);
+
+        $this->assertStringContainsString('SELECT * FROM users', $sqlPrepare->getSql());
+    }
+
+    public function testParseWhereOrderedStructure(): void
+    {
+        $result = $this->builder->parseWhere([
+            ['logic' => 'AND', 'condition' => ['name', '=', 'John']],
+            ['logic' => 'OR', 'condition' => ['status', '=', 'active']],
+        ]);
+
+        $this->assertEquals(' WHERE name = ? OR status = ?', $result);
+        $this->assertEquals(['John', 'active'], $this->builder->getBindings());
+    }
+
+    public function testParseWhereOrderedStructureDefaultsToAnd(): void
+    {
+        $result = $this->builder->parseWhere([
+            ['condition' => ['name', '=', 'John']],
+            ['condition' => ['age', '>', 18]],
+        ]);
+
+        $this->assertEquals(' WHERE name = ? AND age > ?', $result);
+    }
+
+    public function testParseWhereListStructure(): void
+    {
+        $result = $this->builder->parseWhere([
+            ['name', '=', 'John'],
+            ['age', '>', 18],
+        ]);
+
+        $this->assertEquals(' WHERE name = ? AND age > ?', $result);
+    }
+
+    public function testParseWhereWithoutFirstLogic(): void
+    {
+        $result = $this->builder->parseWhere([
+            'AND' => [
+                ['name', '=', 'John'],
+                ['age', '>', 18],
+            ],
+        ], false);
+
+        $this->assertEquals('name = ? AND age > ?', $result);
+    }
+
+    public function testParseWhereUppercasesLogicKey(): void
+    {
+        $result = $this->builder->parseWhere([
+            'and' => [['name', '=', 'John']],
+            'or' => [['status', '=', 'active']],
+        ]);
+
+        $this->assertEquals(' WHERE name = ? OR status = ?', $result);
+    }
+
+    public function testParseWhereSkipsEmptyCondition(): void
+    {
+        $query = new StubQuery(['where' => []]);
+
+        $result = $this->builder->parseWhere([
+            'AND' => [
+                fn() => $query,
+                ['name', '=', 'John'],
+            ],
+        ]);
+
+        $this->assertEquals(' WHERE name = ?', $result);
+    }
+
+    public function testParseWhereEmpty(): void
+    {
+        $this->assertEquals('', $this->builder->parseWhere([]));
+    }
+
+    public function testParseOrderStringItems(): void
+    {
+        $this->assertEquals(' ORDER BY name DESC,id', $this->builder->parseOrder(['name DESC', 'id']));
+        $this->assertEquals(' ORDER BY a ASC,b DESC', $this->builder->parseOrder(['a ASC, b DESC']));
+    }
+
+    public function testParseOrderArrayWithMultipleFields(): void
+    {
+        $this->assertEquals(' ORDER BY a,b DESC', $this->builder->parseOrder([['a,b' => 'DESC']]));
+    }
+
+    public function testParseOrderStringRejectsInvalidDirection(): void
+    {
+        $this->expectException(QueryException::class);
+
+        $this->builder->parseOrder(['id DROP']);
+    }
+
+    public function testParseOrderEmpty(): void
+    {
+        $this->assertEquals('', $this->builder->parseOrder([]));
+    }
+
+    public function testParseGroupEmpty(): void
+    {
+        $this->assertEquals('', $this->builder->parseGroup([]));
+    }
+
+    public function testParseWhereInInlinesIntegerList(): void
+    {
+        $this->assertEquals('id IN (1,2,3)', $this->builder->parseWhereOp(['id', 'IN', [1, 2, 3]]));
+        $this->assertEquals([], $this->builder->getBindings());
+
+        $this->assertEquals('id NOT IN (1,2)', $this->builder->parseWhereOp(['id', 'NOT IN', [1, 2]]));
+        $this->assertEquals([], $this->builder->getBindings());
+    }
+
+    public function testParseWhereInBindsNonIntegerList(): void
+    {
+        $this->assertEquals('id IN (?,?)', $this->builder->parseWhereOp(['id', 'IN', ['a', 'b']]));
+        $this->assertEquals(['a', 'b'], $this->builder->getBindings());
+
+        $this->builder->setBindings([]);
+        $this->assertEquals('id IN (?,?)', $this->builder->parseWhereOp(['id', 'IN', '1,2']));
+        $this->assertEquals(['1', '2'], $this->builder->getBindings());
+    }
+
+    public function testParseWhereInWithEmptyValue(): void
+    {
+        $this->assertEquals('1 = 0', $this->builder->parseWhereOp(['id', 'IN', []]));
+        $this->assertEquals('1 = 1', $this->builder->parseWhereOp(['id', 'NOT IN', []]));
+        $this->assertEquals([], $this->builder->getBindings());
+    }
+
+    public function testParseWhereInWithSingleValue(): void
+    {
+        $this->assertEquals('id = ?', $this->builder->parseWhereOp(['id', 'IN', [5]]));
+        $this->assertEquals([5], $this->builder->getBindings());
+
+        $this->builder->setBindings([]);
+        $this->assertEquals('id <> ?', $this->builder->parseWhereOp(['id', 'NOT IN', [5]]));
+        $this->assertEquals([5], $this->builder->getBindings());
+    }
+
+    public function testParseWhereInWithSingleNullValue(): void
+    {
+        $this->assertEquals('id IS NULL', $this->builder->parseWhereOp(['id', 'IN', [null]]));
+        $this->assertEquals('id IS NOT NULL', $this->builder->parseWhereOp(['id', 'NOT IN', [null]]));
+        $this->assertEquals([], $this->builder->getBindings());
+    }
+
+    public function testOptimizeInWithSingleNullValue(): void
+    {
+        $this->assertEquals(['NULL', null], $this->builder->optimize('IN', [null]));
+        $this->assertEquals(['NOT NULL', null], $this->builder->optimize('NOT IN', [null]));
+    }
+
+    public function testOptimizeInKeepsFalsyValue(): void
+    {
+        $this->assertEquals(['=', 0], $this->builder->optimize('IN', [0]));
+        $this->assertEquals(['<>', 0], $this->builder->optimize('NOT IN', [0]));
+        $this->assertEquals(['=', ''], $this->builder->optimize('IN', ['']));
+    }
+
+    public function testParseWhereBetweenWithStringValue(): void
+    {
+        $this->assertEquals('age BETWEEN ? AND ?', $this->builder->parseWhereOp(['age', 'BETWEEN', '18,65']));
+        $this->assertEquals(['18', '65'], $this->builder->getBindings());
+    }
+
+    public function testParseWhereBetweenRejectsSingleStringValue(): void
+    {
+        $this->expectException(QueryException::class);
+
+        $this->builder->parseWhereOp(['age', 'BETWEEN', '18']);
+    }
+
+    public function testParseUnionWithClosure(): void
+    {
+        $query = new StubQuery([], new \Larmias\Database\Entity\SqlPrepare(
+            'SELECT id FROM users WHERE status = ?',
+            ['active']
+        ));
+
+        $result = $this->builder->parseUnion([
+            'type' => 'UNION',
+            'list' => [fn() => $query],
+        ]);
+
+        $this->assertEquals(' UNION SELECT id FROM users WHERE status = ?', $result);
+        $this->assertEquals(['active'], $this->builder->getBindings());
+    }
+
+    public function testParseClosureMergesBindings(): void
+    {
+        $query = new StubQuery([], new \Larmias\Database\Entity\SqlPrepare(
+            'SELECT id FROM users WHERE status = ?',
+            ['active']
+        ));
+
+        $result = $this->builder->parseWhereOp(['id', '=', fn() => $query]);
+
+        $this->assertEquals('id = ( SELECT id FROM users WHERE status = ? )', $result);
+        $this->assertEquals(['active'], $this->builder->getBindings());
+    }
+
+    public function testParseWhereInWithClosure(): void
+    {
+        $query = new StubQuery([], new \Larmias\Database\Entity\SqlPrepare(
+            'SELECT id FROM users WHERE status = ?',
+            ['active']
+        ));
+
+        $result = $this->builder->parseWhereOp(['id', 'IN', fn() => $query]);
+
+        $this->assertEquals('id IN (SELECT id FROM users WHERE status = ?)', $result);
+        $this->assertEquals(['active'], $this->builder->getBindings());
+    }
+
+    public function testParseWhereExistsWithClosure(): void
+    {
+        $query = new StubQuery([], new \Larmias\Database\Entity\SqlPrepare(
+            'SELECT 1 FROM posts WHERE user_id = users.id',
+            []
+        ));
+
+        $result = $this->builder->parseWhereOp(['id', 'EXISTS', fn() => $query]);
+
+        $this->assertEquals('id EXISTS ( SELECT 1 FROM posts WHERE user_id = users.id )', $result);
+    }
+
+    public function testParseWhereExistsRejectsEmptyValue(): void
+    {
+        $this->expectException(QueryException::class);
+        $this->expectExceptionMessage('Exists value must be a non-empty SQL string or query closure');
+
+        $this->builder->parseWhereOp(['id', 'EXISTS', '']);
+    }
+
+    public function testParseWhereItemWithClosure(): void
+    {
+        $query = new StubQuery([
+            'where' => ['AND' => [['name', '=', 'John']]],
+        ]);
+
+        $result = $this->builder->parseWhereItem(fn() => $query);
+
+        $this->assertEquals('( name = ? )', $result);
+        $this->assertEquals(['John'], $this->builder->getBindings());
+    }
+
+    public function testParseJoinWithClosureOn(): void
+    {
+        $query = new StubQuery([
+            'where' => ['AND' => [['posts.user_id', 'COLUMN', ['=', 'users.id']]]],
+        ]);
+
+        $result = $this->builder->parseJoin([
+            ['posts', fn() => $query, 'LEFT'],
+        ]);
+
+        $this->assertEquals(' LEFT JOIN posts ON (posts.user_id = users.id)', $result);
+    }
+
+    public function testParseJoinWithTwoElementOn(): void
+    {
+        $result = $this->builder->parseJoin([
+            ['posts', ['posts.user_id', 'users.id'], 'INNER'],
+        ]);
+
+        $this->assertEquals(' INNER JOIN posts ON posts.user_id = users.id', $result);
+    }
+
+    public function testParseJoinWithExpressionOn(): void
+    {
+        $result = $this->builder->parseJoin([
+            ['posts', new Expression('posts.user_id = users.id AND posts.deleted = ?', [0]), 'LEFT'],
+        ]);
+
+        $this->assertEquals(' LEFT JOIN posts ON posts.user_id = users.id AND posts.deleted = ?', $result);
+        $this->assertEquals([0], $this->builder->getBindings());
+    }
+
+    public function testAggregateRejectsUnsupportedType(): void
+    {
+        $this->expectException(QueryException::class);
+        $this->expectExceptionMessage('Unsupported aggregate type');
+
+        $this->builder->aggregate('FOO', 'id', 'total');
+    }
+
+    public function testCreateSqlPrepareResetsBindings(): void
+    {
+        $this->builder->bind('a');
+        $sqlPrepare = $this->builder->createSqlPrepare('SELECT 1');
+
+        $this->assertEquals(['a'], $sqlPrepare->getBindings());
+        $this->assertEquals([], $this->builder->getBindings());
     }
 }

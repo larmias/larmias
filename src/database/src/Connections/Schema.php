@@ -47,6 +47,21 @@ class Schema
     public static array $cache = [];
 
     /**
+     * 清理表结构缓存
+     * @param string|null $key
+     * @return void
+     */
+    public static function flush(?string $key = null): void
+    {
+        if ($key === null) {
+            static::$cache = [];
+            return;
+        }
+
+        unset(static::$cache[$key]);
+    }
+
+    /**
      * 获取字段类型
      * @param string $type
      * @return string

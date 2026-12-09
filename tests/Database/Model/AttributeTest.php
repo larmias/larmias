@@ -7,6 +7,7 @@ namespace LarmiasTest\Database\Model;
 use InvalidArgumentException;
 use Larmias\Database\Model\Concerns\Attribute;
 use Larmias\Support\Reflection\ClassInvoker;
+use Larmias\Support\Time\Moment;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -85,6 +86,11 @@ class TestModel
     public function getFullNameAttr($value, $name): string
     {
         return strtoupper($value);
+    }
+
+    public function setNicknameAttr(mixed $value, string $name): string
+    {
+        return 'set:' . $value;
     }
 }
 
@@ -400,5 +406,289 @@ class AttributeTest extends TestCase
         $this->assertEquals('string', $modelInvoker->getCastType('name'));
         $this->assertEquals('string', $modelInvoker->getCastType('email'));
         $this->assertNull($modelInvoker->getCastType('nonexistent'));
+    }
+
+    public function testGetAttributeReturnsLoadedRelation(): void
+    {
+        $relation = new \stdClass();
+        ClassInvoker::make($this->model)->setProperty('relations', ['user' => $relation]);
+
+        $this->assertSame($relation, $this->model->getAttribute('user'));
+    }
+
+    public function testRemoveAttributeClearsRelation(): void
+    {
+        $relation = new \stdClass();
+        ClassInvoker::make($this->model)->setProperty('relations', ['user' => $relation]);
+        $this->model->setDataValue('user', 'raw');
+
+        $this->model->removeAttribute('user');
+
+        $this->assertFalse($this->model->getAttribute('user', false) === $relation);
+    }
+
+    public function testSetAttributeCastsTimeValue(): void
+    {
+        $this->model->schema(['create_time' => 'datetime']);
+        $this->model->setAttribute('create_time', new \DateTime('2024-01-02 03:04:05'));
+
+        $this->assertSame('2024-01-02 03:04:05', $this->model->getDataValue('create_time'));
+    }
+
+    public function testGetCastExpression(): void
+    {
+        $this->model->cast(['expire_at' => 'datetime:Y/m/d', 'sort' => 'int']);
+        $this->model->schema(['create_time' => 'datetime', 'remark' => 'string']);
+
+        $this->assertSame('datetime:Y/m/d', $this->model->getCastExpression('expire_at'));
+        $this->assertSame('int', $this->model->getCastExpression('sort'));
+        $this->assertSame('datetime', $this->model->getCastExpression('create_time'));
+        $this->assertSame('string', $this->model->getCastExpression('remark'));
+    }
+
+    public function testIsTimeField(): void
+    {
+        $this->model->schema(['create_time' => 'datetime', 'remark' => 'string']);
+
+        $this->assertTrue($this->model->isTimeField('create_time'));
+        $this->assertFalse($this->model->isTimeField('remark'));
+        $this->assertTrue($this->model->isTimeField('deleted_at'));
+        $this->assertFalse($this->model->isTimeField('username'));
+    }
+
+    public function testRefreshOriginKeepsOnlySchemaFields(): void
+    {
+        $this->model->schema(['name' => 'string']);
+        $this->model->setDataValue('name', 'John');
+        $this->model->setDataValue('temp', 'temp_value');
+
+        $this->model->refreshOrigin();
+
+        $this->assertSame(['name' => 'John'], $this->model->getOrigin());
+    }
+
+    public function testSetAttributeMutator(): void
+    {
+        $this->model->setAttribute('nickname', 'John');
+
+        $this->assertSame('set:John', $this->model->getDataValue('nickname'));
+    }
+
+    public function testMapping(): void
+    {
+        $this->model->mapping(['name' => 'username']);
+        $this->model->setDataValue('username', 'John');
+
+        $this->assertSame('John', $this->model->getAttribute('name'));
+
+        $this->model->mapping(['age' => 'user_age'], true);
+        $this->model->setDataValue('user_age', 30);
+        $this->assertSame(30, $this->model->getAttribute('age'));
+        $this->assertSame('John', $this->model->getAttribute('name'));
+    }
+
+    public function testFilterWritableData(): void
+    {
+        $invoker = ClassInvoker::make($this->model);
+        $this->model->schema(['name' => 'string', 'email' => 'string']);
+        $this->model->guard(['email']);
+
+        $this->assertSame(
+            ['name' => 'John'],
+            $invoker->filterWritableData(['name' => 'John', 'email' => 'john@example.com', 'other' => 'x'])
+        );
+    }
+
+    public function testFilterWritableDataKeepsFillableFields(): void
+    {
+        $invoker = ClassInvoker::make($this->model);
+        $this->model->fillable(['name', 'extra']);
+
+        $this->assertSame(
+            ['name' => 'John', 'extra' => 'x'],
+            $invoker->filterWritableData(['name' => 'John', 'extra' => 'x', 'other' => 'y'])
+        );
+    }
+
+    public function testFilterWritableDataRespectsSchema(): void
+    {
+        $invoker = ClassInvoker::make($this->model);
+        $this->model->schema(['name' => 'string']);
+        $this->model->fillable(['name', 'extra']);
+
+        $this->assertSame(
+            ['name' => 'John'],
+            $invoker->filterWritableData(['name' => 'John', 'extra' => 'x'])
+        );
+    }
+
+    public function testCastReadValueFloatWithArgs(): void
+    {
+        $this->model->cast(['price' => 'float:2']);
+        $this->model->setDataValue('price', '19.999');
+
+        $this->assertSame(20.0, $this->model->getAttribute('price'));
+    }
+
+    public function testCastReadValueTimeWithFormat(): void
+    {
+        $this->model->cast(['expire_at' => 'datetime:Y/m/d']);
+        $this->model->setDataValue('expire_at', '2024-01-02 03:04:05');
+
+        $this->assertInstanceOf(Moment::class, $this->model->getAttribute('expire_at'));
+        $this->assertSame('2024/01/02', $this->model->getAttribute('expire_at')->format());
+    }
+
+    public function testCastReadValueTimeWithoutObjectCast(): void
+    {
+        $this->model->cast(['expire_at' => 'datetime:Y/m/d']);
+        $this->model->timeObjectCast(false);
+        $this->model->setDataValue('expire_at', '2024-01-02 03:04:05');
+
+        $this->assertSame('2024/01/02', $this->model->getAttribute('expire_at'));
+    }
+
+    public function testCastWriteValueTimeTypes(): void
+    {
+        $invoker = ClassInvoker::make($this->model);
+
+        $this->model->cast(['birthday' => 'date', 'create_time' => 'datetime', 'timestamp_at' => 'timestamp']);
+
+        $this->assertSame('2024-01-02', $invoker->castWriteValue('date', '2024-01-02 03:04:05'));
+        $this->assertSame('2024-01-02 03:04:05', $invoker->castWriteValue('datetime', '2024-01-02 03:04:05'));
+        $this->assertSame('2024-01-02 03:04:05', $invoker->castWriteValue('timestamp', '2024-01-02 03:04:05'));
+        $this->assertNull($invoker->castWriteValue('datetime', null));
+        $this->assertNull($invoker->castReadValue('datetime', null));
+    }
+
+    public function testCastReadValueRejectsInvalidJson(): void
+    {
+        $this->model->cast(['meta' => 'json']);
+        $this->model->setDataValue('meta', '{invalid');
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->model->getAttribute('meta');
+    }
+
+    public function testGetCastAndCastMerge(): void
+    {
+        $this->model->cast(['name' => 'string']);
+        $this->assertSame(['name' => 'string'], $this->model->getCast());
+
+        $this->model->cast(['age' => 'int'], true);
+        $this->assertSame(['name' => 'string', 'age' => 'int'], $this->model->getCast());
+
+        $this->model->cast(['age' => 'int']);
+        $this->assertSame(['age' => 'int'], $this->model->getCast());
+    }
+
+    public function testSchemaMerge(): void
+    {
+        $this->model->schema(['id' => 'int']);
+        $this->model->schema(['name' => 'string'], true);
+
+        $this->assertSame(['id' => 'int', 'name' => 'string'], $this->model->getSchema());
+    }
+
+    public function testGetFillableAndGuarded(): void
+    {
+        $this->model->fillable(['name']);
+        $this->model->guard(['password']);
+
+        $this->assertSame(['name'], $this->model->getFillable());
+        $this->assertSame(['password'], $this->model->getGuarded());
+    }
+
+    public function testGetTimeFormat(): void
+    {
+        $this->assertSame('Y-m-d H:i:s', $this->model->getTimeFormat());
+        $this->assertSame('Y-m-d H:i:s', $this->model->getTimeFormat('datetime'));
+        $this->assertSame('Y-m-d', $this->model->getTimeFormat('date'));
+
+        $this->model->dateFormat('Y/m/d H:i');
+        $this->assertSame('Y/m/d H:i', $this->model->getTimeFormat('datetime'));
+        $this->assertSame('Y-m-d', $this->model->getTimeFormat('date'));
+    }
+
+    public function testGetTimeFormatFallsBackToDefault(): void
+    {
+        ClassInvoker::make($this->model)->setProperty('dateFormat', null);
+
+        $this->assertSame(Moment::DEFAULT_FORMAT, $this->model->getTimeFormat());
+    }
+
+    public function testGetTimeClass(): void
+    {
+        $this->assertSame(Moment::class, $this->model->getTimeClass());
+    }
+
+    public function testGetTimeClassRejectsInvalidClass(): void
+    {
+        ClassInvoker::make($this->model)->setProperty('timeClass', \stdClass::class);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->model->getTimeClass();
+    }
+
+    public function testTimeFieldsMerge(): void
+    {
+        $this->model->timeFields(['remark']);
+        $this->assertTrue($this->model->isTimeField('remark'));
+
+        $this->model->timeFields(['publish_time'], true);
+        $this->assertTrue($this->model->isTimeField('remark'));
+        $this->assertTrue($this->model->isTimeField('publish_time'));
+
+        $this->model->timeFields(['other']);
+        $this->assertFalse($this->model->isTimeField('remark'));
+        $this->assertTrue($this->model->isTimeField('other'));
+    }
+
+    public function testGetTimeTypePrecedence(): void
+    {
+        $invoker = ClassInvoker::make($this->model);
+        $this->model->schema([
+            'create_time' => 'datetime',
+            'remark' => 'string',
+            'sort' => 'int',
+        ]);
+
+        $this->assertSame('datetime', $this->model->getTimeType('create_time'));
+        $this->assertNull($this->model->getTimeType('remark'));
+        $this->assertNull($this->model->getTimeType('sort'));
+
+        $this->model->cast(['create_time' => 'date']);
+        $this->assertSame('date', $this->model->getTimeType('create_time'));
+
+        $this->model->cast(['create_time' => 'string']);
+        $this->assertNull($this->model->getTimeType('create_time'));
+
+        $this->assertSame(['datetime', 'Y/m/d'], $invoker->splitCastType('datetime:Y/m/d'));
+        $this->assertSame(['int', null], $invoker->splitCastType('int'));
+        $this->assertTrue($invoker->isTimeType('timestamp'));
+        $this->assertFalse($invoker->isTimeType('int'));
+    }
+
+    public function testMatchTimePattern(): void
+    {
+        $invoker = ClassInvoker::make($this->model);
+
+        $this->assertTrue($invoker->matchTimePattern('created_at'));
+        $this->assertTrue($invoker->matchTimePattern('update_time'));
+        $this->assertTrue($invoker->matchTimePattern('deleted'));
+        $this->assertFalse($invoker->matchTimePattern('username'));
+        $this->assertFalse($invoker->matchTimePattern('at_created'));
+    }
+
+    public function testIsTimeValue(): void
+    {
+        $invoker = ClassInvoker::make($this->model);
+
+        $this->assertTrue($invoker->isTimeValue(Moment::from('2024-01-02 03:04:05')));
+        $this->assertTrue($invoker->isTimeValue(new \DateTime('2024-01-02 03:04:05')));
+        $this->assertTrue($invoker->isTimeValue(1704164645));
+        $this->assertTrue($invoker->isTimeValue('2024-01-02 03:04:05'));
+        $this->assertFalse($invoker->isTimeValue(''));
+        $this->assertFalse($invoker->isTimeValue(null));
     }
 }

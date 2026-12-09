@@ -33,9 +33,9 @@ abstract class Connection extends PoolConnection implements ConnectionInterface
     protected float $executeTime = 0.0;
 
     /**
-     * @var EventDispatcherInterface
+     * @var EventDispatcherInterface|null
      */
-    protected EventDispatcherInterface $eventDispatcher;
+    protected ?EventDispatcherInterface $eventDispatcher = null;
 
     /**
      * @param array $config
@@ -60,9 +60,9 @@ abstract class Connection extends PoolConnection implements ConnectionInterface
     }
 
     /**
-     * @return EventDispatcherInterface
+     * @return EventDispatcherInterface|null
      */
-    public function getEventDispatcher(): EventDispatcherInterface
+    public function getEventDispatcher(): ?EventDispatcherInterface
     {
         return $this->eventDispatcher;
     }
@@ -74,5 +74,15 @@ abstract class Connection extends PoolConnection implements ConnectionInterface
     public function setEventDispatcher(EventDispatcherInterface $eventDispatcher): void
     {
         $this->eventDispatcher = $eventDispatcher;
+    }
+
+    /**
+     * 派发事件，未设置事件分发器时忽略
+     * @param object $event
+     * @return void
+     */
+    protected function dispatch(object $event): void
+    {
+        $this->eventDispatcher?->dispatch($event);
     }
 }

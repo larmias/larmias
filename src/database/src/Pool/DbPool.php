@@ -6,9 +6,11 @@ namespace Larmias\Database\Pool;
 
 use Larmias\Contracts\ContainerInterface;
 use Larmias\Contracts\Pool\ConnectionInterface;
+use Larmias\Database\Connections\Connection;
 use Larmias\Database\Connections\MysqlConnection;
 use Larmias\Database\Connections\SqliteConnection;
 use Larmias\Pool\Pool;
+use Psr\EventDispatcher\EventDispatcherInterface;
 use RuntimeException;
 use Throwable;
 use function str_contains;
@@ -16,6 +18,11 @@ use function class_exists;
 
 class DbPool extends Pool
 {
+    /**
+     * @var EventDispatcherInterface|null
+     */
+    protected ?EventDispatcherInterface $eventDispatcher = null;
+
     /**
      * @param ContainerInterface $container
      * @param array $options
@@ -25,6 +32,15 @@ class DbPool extends Pool
     public function __construct(ContainerInterface $container, array $options = [], protected array $config = [])
     {
         parent::__construct($container, $options);
+    }
+
+    /**
+     * @param EventDispatcherInterface $eventDispatcher
+     * @return void
+     */
+    public function setEventDispatcher(EventDispatcherInterface $eventDispatcher): void
+    {
+        $this->eventDispatcher = $eventDispatcher;
     }
 
     /**
@@ -46,6 +62,10 @@ class DbPool extends Pool
 
         /** @var ConnectionInterface $connection */
         $connection = new $class($this->config);
+
+        if ($this->eventDispatcher !== null && $connection instanceof Connection) {
+            $connection->setEventDispatcher($this->eventDispatcher);
+        }
 
         return $connection;
     }

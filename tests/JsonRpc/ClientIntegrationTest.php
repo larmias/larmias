@@ -15,7 +15,7 @@ use Larmias\Engine\Coroutine\ChannelFactory;
 use Larmias\Engine\Swoole;
 use Larmias\JsonRpc\Client;
 use Larmias\JsonRpc\Providers\JsonRpcServiceProvider;
-use LarmiasTest\Concerns\StartsLocalServer;
+use Larmias\Testing\Traits\StartsLocalServer;
 use LarmiasTest\JsonRpc\Service\UserService;
 use LarmiasTest\TestCase;
 

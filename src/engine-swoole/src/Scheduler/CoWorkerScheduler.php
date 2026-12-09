@@ -34,7 +34,7 @@ class CoWorkerScheduler extends AbstractScheduler
         if ($hooks === null) {
             $hooks = SWOOLE_HOOK_ALL;
             // The 6.3.0 Windows file hook fails to open directories with FilesystemIterator.
-            if (PHP_OS_FAMILY === 'Windows' && SWOOLE_VERSION === '6.3.0') {
+            if (PHP_OS_FAMILY === 'Windows' && version_compare(SWOOLE_VERSION, '6.3.1', '<=')) {
                 $hooks &= ~SWOOLE_HOOK_FILE;
             }
         }

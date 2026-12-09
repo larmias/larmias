@@ -13,8 +13,11 @@ use Larmias\Database\Entity\SqlPrepare;
 use Larmias\Database\Exceptions\QueryException;
 use function array_keys;
 use function array_map;
+use function array_shift;
 use function array_values;
 use function count;
+use function current;
+use function in_array;
 use function explode;
 use function implode;
 use function is_array;
@@ -22,13 +25,14 @@ use function is_numeric;
 use function is_string;
 use function Larmias\Support\is_empty;
 use function preg_match;
+use function preg_split;
 use function rtrim;
 use function sprintf;
 use function str_contains;
 use function str_repeat;
 use function str_replace;
-use function strtolower;
 use function strtoupper;
+use function trim;
 
 abstract class Builder implements BuilderInterface
 {
@@ -89,7 +93,12 @@ abstract class Builder implements BuilderInterface
      */
     public function insert(array $options): SqlPrepareInterface
     {
-        $data = $options['data'];
+        $data = $options['data'] ?? [];
+
+        if (empty($data)) {
+            throw new QueryException('Insert data cannot be empty');
+        }
+
         $fields = array_keys($data);
         $sql = str_replace(['<TABLE>', '<FIELD>', '<DATA>', '<COMMENT>'], [
             $this->parseTable($options['table'], $options['alias'] ?? []),
@@ -108,7 +117,12 @@ abstract class Builder implements BuilderInterface
      */
     public function insertAll(array $options): SqlPrepareInterface
     {
-        $data = $options['data'];
+        $data = $options['data'] ?? [];
+
+        if (empty($data)) {
+            throw new QueryException('Insert data cannot be empty');
+        }
+
         $fields = array_keys(current($data));
         $sqlValues = [];
         foreach ($data as $item) {
@@ -183,7 +197,7 @@ abstract class Builder implements BuilderInterface
     {
         $subject = [
             $this->parseDistinct($options['distinct'] ?? false),
-            $this->parseField($options['field'] ?? ''),
+            $this->parseField($options['field'] ?? []),
             $this->parseTable($options['table'] ?? '', $options['alias'] ?? []),
             $this->parseForceIndex($options['forceIndex'] ?? ''),
             $this->parseJoin($options['join'] ?? [], $options['alias'] ?? []),
@@ -349,20 +363,50 @@ abstract class Builder implements BuilderInterface
     public function parseWhere(array $where, bool $firstLogic = true): string
     {
         $values = [];
-        foreach ($where as $logic => $wheres) {
-            foreach ($wheres as $whereItem) {
-                $condition = $this->parseWhereItem($whereItem);
-                if (is_empty($condition)) {
-                    continue;
-                }
-                if ($firstLogic) {
-                    $values[] = empty($values) ? $this->buildWhere($condition) : $this->buildWhereLogic($condition, $logic);
-                } else {
-                    $values[] = $this->buildWhereLogic($condition, empty($values) ? '' : $logic);
-                }
+
+        foreach ($this->normalizeWhere($where) as [$logic, $whereItem]) {
+            $condition = $this->parseWhereItem($whereItem);
+
+            if (is_empty($condition)) {
+                continue;
+            }
+
+            if (empty($values)) {
+                $values[] = $firstLogic ? $this->buildWhere($condition) : $this->buildWhereLogic($condition, '');
+            } else {
+                $values[] = $this->buildWhereLogic($condition, $logic);
             }
         }
+
         return implode('', $values);
+    }
+
+    /**
+     * 归一化 where 结构（支持有序结构 {logic, condition} 与旧的按 logic 分组结构）
+     * @param array $where
+     * @return array
+     */
+    protected function normalizeWhere(array $where): array
+    {
+        $items = [];
+
+        foreach ($where as $key => $value) {
+            if (is_string($key)) {
+                foreach ((array)$value as $condition) {
+                    $items[] = [strtoupper($key), $condition];
+                }
+                continue;
+            }
+
+            if (is_array($value) && array_key_exists('condition', $value)) {
+                $items[] = [strtoupper((string)($value['logic'] ?? 'AND')), $value['condition']];
+                continue;
+            }
+
+            $items[] = ['AND', $value];
+        }
+
+        return $items;
     }
 
     /**
@@ -406,13 +450,12 @@ abstract class Builder implements BuilderInterface
                 $values[] = $this->parseExpression($order);
             } else if (is_array($order)) {
                 foreach ($order as $key => $value) {
-                    if (str_contains($key, ',')) {
-                        $key = implode(',', array_map(fn($item) => $this->escapeField($item), explode(',', $key)));
-                    }
-                    $values[] = $this->escapeField($key) . ' ' . $this->normalizeOrderDirection((string)$value);
+                    $direction = $this->normalizeOrderDirection((string)$value);
+                    $fields = $this->parseOrderFields((string)$key);
+                    $values[] = implode(',', $fields) . ' ' . $direction;
                 }
             } else {
-                $values[] = $order;
+                $values[] = $this->parseOrderItem((string)$order);
             }
         }
 
@@ -460,7 +503,8 @@ abstract class Builder implements BuilderInterface
 
         foreach ($union['list'] as $u) {
             if ($u instanceof Closure) {
-                $sql[] = $type . ' ' . $this->parseClosure($u);
+                // SQLite 等方言不接受 UNION ( SELECT ... ) 的括号，这里不加
+                $sql[] = $type . ' ' . $this->parseClosure($u, false);
             } elseif (is_string($u)) {
                 $sql[] = $type . ' ( ' . $u . ' )';
             }
@@ -554,7 +598,7 @@ abstract class Builder implements BuilderInterface
 
     /**
      * 解析WHERE ITEM
-     * @param array $where
+     * @param mixed $where
      * @return string
      */
     public function parseWhereItem(mixed $where): string
@@ -582,7 +626,9 @@ abstract class Builder implements BuilderInterface
      */
     public function parseWhereOp(array $where): string
     {
-        [$field, $op, $value] = $where;
+        // 软删除的 null 条件等场景只会给出 [字段, 操作符]
+        [$field, $op] = $where;
+        $value = $where[2] ?? null;
         $field = $this->escapeField($field);
         [$op, $value] = $this->optimize($op, $value);
         $op = $this->validateOperator($op);
@@ -633,14 +679,36 @@ abstract class Builder implements BuilderInterface
         }
 
         if (is_empty($value)) {
-            $value = [''];
-        } else if (is_string($value)) {
+            return $op === 'IN' ? '1 = 0' : '1 = 1';
+        }
+
+        if (is_string($value)) {
             $value = explode(',', $value);
+        }
+
+        if ($this->isIntegerList($value)) {
+            return $this->buildWhereIn($field, implode(',', $value), $op);
         }
 
         $this->bind($value);
 
         return $this->buildWhereIn($field, rtrim(str_repeat('?,', count($value)), ','), $op);
+    }
+
+    /**
+     * 是否全部为整数（可安全内联，减少绑定数量）
+     * @param array $value
+     * @return bool
+     */
+    protected function isIntegerList(array $value): bool
+    {
+        foreach ($value as $item) {
+            if (!is_int($item)) {
+                return false;
+            }
+        }
+
+        return !empty($value);
     }
 
     /**
@@ -706,7 +774,70 @@ abstract class Builder implements BuilderInterface
      */
     protected function parseWhereColumn(string $field, mixed $value): string
     {
-        return $this->buildWhereColumn($field, $this->validateOperator($value[0]), $this->escapeField($value[1]));
+        return $this->buildWhereColumn(
+            $this->escapeColumnIdentifier($field),
+            $this->validateOperator($value[0]),
+            $this->escapeField($value[1])
+        );
+    }
+
+    /**
+     * 仅对普通标识符转义，保留原生表达式
+     * @param string $field
+     * @return string
+     */
+    protected function escapeColumnIdentifier(string $field): string
+    {
+        return preg_match('/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/', trim($field))
+            ? $this->escapeField($field)
+            : $field;
+    }
+
+    /**
+     * 解析单个排序片段（支持 "field" 与 "field DESC"）
+     * @param string $order
+     * @return string
+     */
+    protected function parseOrderItem(string $order): string
+    {
+        $parts = [];
+
+        foreach (explode(',', $order) as $item) {
+            $item = trim($item);
+
+            if ($item === '') {
+                continue;
+            }
+
+            $segments = preg_split('/\s+/', $item);
+            $field = (string)array_shift($segments);
+            $direction = $segments[0] ?? null;
+
+            $parts[] = $this->escapeField($field)
+                . ($direction === null ? '' : ' ' . $this->normalizeOrderDirection($direction));
+        }
+
+        return implode(',', $parts);
+    }
+
+    /**
+     * 解析排序字段（支持 "a,b"）
+     * @param string $fields
+     * @return array
+     */
+    protected function parseOrderFields(string $fields): array
+    {
+        $values = [];
+
+        foreach (explode(',', $fields) as $field) {
+            $field = trim($field);
+
+            if ($field !== '') {
+                $values[] = $this->escapeField($field);
+            }
+        }
+
+        return $values;
     }
 
 
@@ -735,9 +866,17 @@ abstract class Builder implements BuilderInterface
             case 'NOT IN':
                 if (!($value instanceof Closure)) {
                     $value = $this->valueToArray($value);
-                    if (count($value) == 1) {
-                        $op = $op == 'IN' ? '=' : '<>';
-                        $value = current($value) ?: '';
+
+                    if (count($value) === 1) {
+                        $only = array_values($value)[0];
+
+                        if ($only === null) {
+                            $op = $op === 'IN' ? 'NULL' : 'NOT NULL';
+                            $value = null;
+                        } else {
+                            $op = $op === 'IN' ? '=' : '<>';
+                            $value = $only;
+                        }
                     }
                 }
                 break;
@@ -968,7 +1107,14 @@ abstract class Builder implements BuilderInterface
      */
     protected function parseClosure(Closure $closure, bool $sub = true): string
     {
-        return $closure()->buildSql(sub: $sub);
+        $query = $closure();
+        $sqlPrepare = $query->buildPrepare();
+
+        $this->bind($sqlPrepare->getBindings());
+
+        $sql = $sqlPrepare->getSql();
+
+        return $sub ? '( ' . $sql . ' )' : $sql;
     }
 
     public function getBindings(): array

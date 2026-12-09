@@ -427,4 +427,227 @@ class BaseQueryTest extends TestCase
         $this->expectException(\RuntimeException::class);
         $method->invoke($this->baseQuery, 'invalidMethod', []);
     }
+
+    public function testDynamicWhereMagic(): void
+    {
+        $this->baseQuery->__call('whereId', [1]);
+
+        $where = $this->baseQuery->getOptions()['where'];
+        $this->assertSame([['logic' => 'AND', 'condition' => ['id', '=', 1]]], $where);
+    }
+
+    public function testDynamicOrWhereMagic(): void
+    {
+        $this->baseQuery->__call('orWhereName', ['John']);
+
+        $where = $this->baseQuery->getOptions()['where'];
+        $this->assertSame([['logic' => 'OR', 'condition' => ['name', '=', 'John']]], $where);
+    }
+
+    public function testUpdateResetsWriteState(): void
+    {
+        $executeResult = $this->createMock(ExecuteResultInterface::class);
+        $executeResult->method('getRowCount')->willReturn(1);
+        $this->connection->shouldReceive('execute')->andReturn($executeResult);
+
+        $this->baseQuery->table('users')->incr('integral', 1)->where('id', 1);
+        $result = $this->baseQuery->update(['name' => 'John']);
+
+        $this->assertSame(1, $result);
+        $this->assertSame([], $this->baseQuery->getOptions()['incr']);
+        $this->assertSame([], $this->baseQuery->getOptions()['data']);
+    }
+
+    public function testUpdateDoesNotLeakCondition(): void
+    {
+        $executeResult = $this->createMock(ExecuteResultInterface::class);
+        $executeResult->method('getRowCount')->willReturn(1);
+        $this->connection->shouldReceive('execute')->andReturn($executeResult);
+
+        $this->baseQuery->table('users')->where('id', 1);
+        $this->baseQuery->update(['name' => 'John']);
+
+        $this->assertCount(1, $this->baseQuery->getOptions()['where']);
+    }
+
+    public function testDeleteDoesNotLeakCondition(): void
+    {
+        $executeResult = $this->createMock(ExecuteResultInterface::class);
+        $executeResult->method('getRowCount')->willReturn(1);
+        $this->connection->shouldReceive('execute')->andReturn($executeResult);
+
+        $this->baseQuery->table('users')->where('id', 1);
+        $result = $this->baseQuery->delete();
+
+        $this->assertSame(1, $result);
+        $this->assertCount(1, $this->baseQuery->getOptions()['where']);
+    }
+
+    public function testExists(): void
+    {
+        $this->assertTrue($this->baseQuery->exists());
+        $this->assertFalse($this->baseQuery->doesntExist());
+
+        $emptyQuery = new EmptyBaseQuery();
+        $emptyQuery->setConnection($this->connection);
+        $emptyQuery->setBuilder(new TestBuilder());
+
+        $this->assertFalse($emptyQuery->exists());
+        $this->assertTrue($emptyQuery->doesntExist());
+    }
+
+    public function testBuildPrepare(): void
+    {
+        $select = $this->baseQuery->newQuery()->table('users')->where('id', 1)->buildPrepare();
+        $this->assertStringContainsString('SELECT * FROM users WHERE id = ?', $select->getSql());
+        $this->assertSame([1], $select->getBindings());
+
+        $insert = $this->baseQuery->newQuery()->table('users')->data(['name' => 'John'])
+            ->buildPrepare(TestBaseQuery::BUILD_SQL_INSERT);
+        $this->assertStringContainsString('INSERT INTO users(name) VALUES (?)', $insert->getSql());
+        $this->assertSame(['John'], $insert->getBindings());
+
+        $update = $this->baseQuery->newQuery()->table('users')->data(['name' => 'John'])->where('id', 1)
+            ->buildPrepare(TestBaseQuery::BUILD_SQL_UPDATE);
+        $this->assertStringContainsString('UPDATE users SET name = ? WHERE id = ?', $update->getSql());
+        $this->assertSame(['John', 1], $update->getBindings());
+
+        $delete = $this->baseQuery->newQuery()->table('users')->where('id', 1)
+            ->buildPrepare(TestBaseQuery::BUILD_SQL_DELETE);
+        $this->assertStringContainsString('DELETE FROM users WHERE id = ?', $delete->getSql());
+        $this->assertSame([1], $delete->getBindings());
+    }
+
+    public function testBuildPrepareRejectsEmptyInsertData(): void
+    {
+        $this->expectException(QueryException::class);
+        $this->expectExceptionMessage('Insert data cannot be empty');
+
+        $this->baseQuery->table('users')->buildPrepare(TestBaseQuery::BUILD_SQL_INSERT);
+    }
+
+    public function testBuildSqlWithSub(): void
+    {
+        $this->connection->shouldReceive('buildSql')->andReturn('SELECT * FROM users');
+        $this->baseQuery->table('users');
+
+        $this->assertSame('( SELECT * FROM users )', $this->baseQuery->buildSql(sub: true));
+    }
+
+    public function testChunkRejectsInvalidCount(): void
+    {
+        $this->expectException(QueryException::class);
+        $this->expectExceptionMessage('Chunk count must be greater than zero');
+
+        $this->baseQuery->chunk(0, fn() => true);
+    }
+
+    public function testChunkRejectsInvalidOrder(): void
+    {
+        $this->expectException(QueryException::class);
+        $this->expectExceptionMessage('Chunk order must be asc or desc');
+
+        $this->baseQuery->chunk(10, fn() => true, 'id', 'bad');
+    }
+
+    public function testChunkWithEmptyResult(): void
+    {
+        $total = 0;
+
+        $this->assertTrue($this->baseQuery->chunk(10, function ($resultSet) use (&$total) {
+            $total += $resultSet->count();
+            return true;
+        }));
+        $this->assertSame(0, $total);
+    }
+
+    public function testChunkByIdWithEmptyResult(): void
+    {
+        $this->assertTrue($this->baseQuery->chunkById(10, fn() => true));
+    }
+
+    public function testLazyWithEmptyResult(): void
+    {
+        $generator = $this->baseQuery->lazy(10);
+        $this->assertInstanceOf(\Generator::class, $generator);
+        $this->assertSame([], iterator_to_array($generator));
+    }
+
+    public function testCursorWithEmptyResult(): void
+    {
+        $generator = $this->baseQuery->cursor(10);
+        $this->assertInstanceOf(\Generator::class, $generator);
+        $this->assertSame([], iterator_to_array($generator));
+    }
+
+    public function testEachWithEmptyResult(): void
+    {
+        $called = false;
+        $result = $this->baseQuery->each(function () use (&$called) {
+            $called = true;
+        }, 10);
+
+        $this->assertTrue($result);
+        $this->assertFalse($called);
+    }
+
+    public function testPaginateWithEmptyResult(): void
+    {
+        $page = $this->baseQuery->table('users')->paginate(10, 'page', 1);
+
+        $this->assertSame(0, $page->total());
+        $this->assertTrue($page->isEmpty());
+    }
+
+    public function testPaginateRestoresOptions(): void
+    {
+        $this->baseQuery->table('users')->field('id')->orderBy('id', 'desc');
+        $this->baseQuery->paginate(10, 'page', 1);
+
+        $this->assertSame(['id'], $this->baseQuery->getOptions()['field']);
+        $this->assertSame([['id' => 'desc']], $this->baseQuery->getOptions()['order']);
+    }
+
+    public function testSoftDeleteBuildIsIdempotent(): void
+    {
+        $this->baseQuery->table('users')->useSoftDelete('{table}.deleted', ['=', 0], 1);
+
+        $first = $this->baseQuery->buildPrepare();
+        $second = $this->baseQuery->buildPrepare();
+
+        $this->assertSame($first->getSql(), $second->getSql());
+        $this->assertStringContainsString('WHERE users.deleted = ?', $first->getSql());
+        $this->assertSame([0], $first->getBindings());
+        $this->assertSame([], $this->baseQuery->getOptions()['where']);
+    }
+
+    public function testSoftDeleteBuildFieldWithArrayTable(): void
+    {
+        $this->baseQuery->table(['users' => 'u'])->useSoftDelete('{table}.deleted', ['=', 0], 1);
+
+        $sqlPrepare = $this->baseQuery->buildPrepare();
+        $sql = $sqlPrepare->getSql();
+
+        $this->assertStringContainsString('FROM users AS u', $sql);
+        $this->assertStringContainsString('WHERE u.deleted = ?', $sql);
+        $this->assertSame([0], $sqlPrepare->getBindings());
+    }
+}
+
+class EmptyBaseQuery extends \Larmias\Database\Query\BaseQuery
+{
+    public function get(): \Larmias\Contracts\CollectionInterface
+    {
+        return \Larmias\Collection\collect();
+    }
+
+    public function first(): mixed
+    {
+        return null;
+    }
+
+    public function value(string $name, mixed $default = null): mixed
+    {
+        return $default;
+    }
 }

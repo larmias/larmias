@@ -117,8 +117,10 @@ trait SoftDelete
                 ]);
             }
 
-            $this->exists(false);
-            $after();
+            if ($result) {
+                $this->setExists(false);
+                $after();
+            }
 
             return $result;
         });
@@ -140,8 +142,12 @@ trait SoftDelete
             }
             $data = [$this->softDeleteField => $this->softDeleteDefaultValue];
             $result = $this->save($data);
-            $this->exists(true);
-            $after();
+
+            if ($result) {
+                $this->setExists(true);
+                $after();
+            }
+
             return $result;
         });
     }
@@ -166,6 +172,12 @@ trait SoftDelete
      */
     protected function getSoftDeleteFieldType(): string
     {
+        $timeType = $this->getTimeType($this->softDeleteField);
+
+        if ($timeType !== null) {
+            return $this->splitCastType($timeType)[0];
+        }
+
         return $this->cast[$this->softDeleteField] ?? 'integer';
     }
 

@@ -4,71 +4,82 @@ declare(strict_types=1);
 
 namespace Larmias\Database\Model\Relations;
 
-use Closure;
 use Larmias\Database\Model;
 use Larmias\Database\Model\Contracts\CollectionInterface;
-use function is_array;
 
 class HasMany extends Relation
 {
     /**
-     * @param Model $parent
-     * @param string $modelClass
-     * @param string $foreignKey
-     * @param string $localKey
+     * 获取父模型关联键值
+     * @return mixed
      */
-    public function __construct(Model $parent, string $modelClass, string $foreignKey, string $localKey)
+    public function getParentKeyValue(): mixed
     {
-        $this->parent = $parent;
-        $this->modelClass = $modelClass;
-        $this->foreignKey = $foreignKey;
-        $this->localKey = $localKey;
-        $this->query = $this->newModel()->newQuery();
+        return $this->parent->getDataValue($this->localKey);
     }
 
     /**
-     * 初始化查询
+     * 父键约束
      * @return void
      */
-    protected function initQuery(): void
+    protected function addConstraints(): void
     {
-        $this->query->where($this->getForeignKey(), $this->parent->getAttribute($this->getLocalKey()));
-    }
+        $value = $this->getParentKeyValue();
 
-    /**
-     * 关联查询
-     * @param CollectionInterface $resultSet
-     * @param string $relation
-     * @param mixed $option
-     * @return void
-     */
-    public function relationResultSet(CollectionInterface $resultSet, string $relation, mixed $option): void
-    {
-        $query = $this->newModel()->newQuery();
-
-        $localKeyValues = $resultSet->filter(fn(Model $item) => isset($item->{$this->localKey}))
-            ->map(fn(Model $item) => $item->{$this->localKey})
-            ->unique()
-            ->toArray();
-
-        if (empty($localKeyValues)) {
+        if ($value === null) {
+            $this->query->setOptions(['empty_relation' => true], true);
             return;
         }
 
-        if ($option instanceof Closure) {
-            $option($query);
-        } else if (is_array($option) && !empty($option)) {
-            $query->with($option);
+        $this->query->where($this->foreignKey, $value);
+    }
+
+    /**
+     * 预载入约束
+     * @param CollectionInterface $models
+     * @return void
+     */
+    public function addEagerConstraints(CollectionInterface $models): void
+    {
+        $values = $this->collectKeyValues($models, $this->localKey);
+
+        if (empty($values)) {
+            $this->getQuery()->whereRaw('1 = 0');
+            return;
         }
 
-        $data = $query->whereIn($this->foreignKey, $localKeyValues)->get();
+        $this->getQuery()->whereIn($this->foreignKey, $values);
+    }
 
-        if ($data->isNotEmpty()) {
-            /** @var Model $result */
-            foreach ($resultSet as $result) {
-                $result->setRelation($relation, $data->where($this->foreignKey, $result->{$this->localKey}));
-            }
+    /**
+     * 回填预载入结果
+     * @param array $models
+     * @param CollectionInterface $results
+     * @param string $relation
+     * @return void
+     */
+    public function match(array $models, CollectionInterface $results, string $relation): void
+    {
+        $dictionary = [];
+
+        foreach ($results as $result) {
+            $dictionary[$result->getDataValue($this->foreignKey)][] = $result;
         }
+
+        foreach ($models as $model) {
+            $key = $model->getDataValue($this->localKey);
+            $model->setRelation($relation, $this->newModelCollection($dictionary[$key] ?? []));
+        }
+    }
+
+    /**
+     * 存在性查询列
+     * @param string $outerTable
+     * @return array
+     */
+    protected function getExistenceColumns(string $outerTable): array
+    {
+        return [$this->getRelatedReference() . '.' . $this->foreignKey, $outerTable . '.' . $this->localKey];
     }
 
     /**
@@ -77,6 +88,10 @@ class HasMany extends Relation
      */
     public function getRelation(): CollectionInterface
     {
+        if ($this->getParentKeyValue() === null) {
+            return $this->newModelCollection();
+        }
+
         return $this->query()->get();
     }
 
@@ -88,7 +103,39 @@ class HasMany extends Relation
     public function save(array $data = []): ?Model
     {
         $model = $this->newModel($data);
-        $model->setAttribute($this->getForeignKey(), $this->parent->getAttribute($this->getLocalKey()));
+        $this->setForeignAttributes($model);
+
         return $model->save() ? $model : null;
+    }
+
+    /**
+     * 批量保存关联数据
+     * @param iterable $items
+     * @return Model[]
+     */
+    public function saveMany(iterable $items): array
+    {
+        $result = [];
+
+        foreach ($items as $item) {
+            $model = $item instanceof Model ? $item : $this->newModel((array)$item);
+            $this->setForeignAttributes($model);
+
+            if ($model->save()) {
+                $result[] = $model;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * 批量创建关联数据
+     * @param iterable $items
+     * @return Model[]
+     */
+    public function createMany(iterable $items): array
+    {
+        return $this->saveMany($items);
     }
 }

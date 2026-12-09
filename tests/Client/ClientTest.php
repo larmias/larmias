@@ -9,7 +9,7 @@ use Larmias\Client\Socket;
 use Larmias\Client\TcpClient;
 use Larmias\Codec\Protocol\FrameProtocol;
 use Larmias\Contracts\Client\AsyncConnectionInterface;
-use LarmiasTest\Concerns\StartsLocalServer;
+use Larmias\Testing\Traits\StartsLocalServer;
 use LarmiasTest\TestCase;
 use Swoole\Coroutine\Client as SwooleClient;
 

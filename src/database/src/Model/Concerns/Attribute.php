@@ -10,9 +10,6 @@ use Larmias\Contracts\Castable;
 use Larmias\Database\Model;
 use Larmias\Database\Model\Contracts\CastAttributeInterface;
 use Larmias\Stringable\Str;
-use Larmias\Support\Time\Date;
-use Larmias\Support\Time\DateTime;
-use Larmias\Support\Time\Timestamp;
 use Stringable;
 use function array_key_exists;
 use function array_udiff_assoc;
@@ -31,6 +28,8 @@ use function str_contains;
  */
 trait Attribute
 {
+    use TimeAttribute;
+
     /**
      * 数据
      * @var array
@@ -42,6 +41,12 @@ trait Attribute
      * @var array
      */
     protected array $origin = [];
+
+    /**
+     * 已加载的关联
+     * @var array
+     */
+    protected array $relations = [];
 
     /**
      * 数据转换
@@ -95,7 +100,11 @@ trait Attribute
     public function getAttribute(string $name, bool $strict = true): mixed
     {
         $name = $this->getMappingName($name);
-        if (isset($this->get[$name])) {
+        if (array_key_exists($name, $this->relations)) {
+            return $this->relations[$name];
+        }
+
+        if (array_key_exists($name, $this->get)) {
             return $this->get[$name];
         }
 
@@ -119,12 +128,16 @@ trait Attribute
             $value = $this->{$method}($value, $name);
         }
 
-        $castType = $this->getCastType($name);
-        if ($castType) {
+        $castType = $this->getCastExpression($name);
+        if ($castType !== null) {
             $value = $this->castReadValue($castType, $value);
         }
 
-        $this->get[$name] = $value;
+        if ($relationAttr) {
+            $this->setRelation($name, $value);
+        } else {
+            $this->get[$name] = $value;
+        }
 
         return $value;
     }
@@ -133,7 +146,7 @@ trait Attribute
      * 设置属性数据
      * @param string $name
      * @param mixed $value
-     * @return Model|Attribute
+     * @return static
      */
     public function setAttribute(string $name, mixed $value): self
     {
@@ -147,6 +160,10 @@ trait Attribute
             $value = $this->{$method}($value, $name);
         }
 
+        if ($this->isTimeField($name) && $this->isTimeValue($value)) {
+            $value = $this->castToTimeValue($value, $this->getCastExpression($name));
+        }
+
         $this->setDataValue($name, $value);
         return $this;
     }
@@ -154,7 +171,7 @@ trait Attribute
     /**
      * 批量设置属性数据
      * @param array $data
-     * @return Model|Attribute
+     * @return static
      */
     public function setAttributes(array $data): self
     {
@@ -182,7 +199,7 @@ trait Attribute
      */
     public function removeAttribute(string $name): bool
     {
-        unset($this->data[$name], $this->origin[$name], $this->get[$name]);
+        unset($this->data[$name], $this->origin[$name], $this->get[$name], $this->relations[$name]);
         return true;
     }
 
@@ -200,15 +217,14 @@ trait Attribute
         }
 
         if (!empty($this->schema)) {
-            $fields = array_keys($this->schema);
-            $this->origin = array_filter($this->origin, fn($field) => in_array($field, $fields), ARRAY_FILTER_USE_KEY);
+            $this->origin = array_intersect_key($this->origin, $this->schema);
         }
     }
 
     /**
      * 设置数据
      * @param array $data
-     * @return Model|Attribute
+     * @return static
      */
     public function data(array $data = []): self
     {
@@ -219,7 +235,7 @@ trait Attribute
      * 填充数据
      * @param array $data
      * @param bool $raw
-     * @return Model|Attribute
+     * @return static
      */
     public function fill(array $data, bool $raw = false): self
     {
@@ -233,7 +249,7 @@ trait Attribute
 
         $this->refreshOrigin();
         if ($this->getPrimaryValue()) {
-            $this->exists(true);
+            $this->setExists(true);
         }
 
         return $this;
@@ -250,7 +266,7 @@ trait Attribute
     /**
      * @param array $schema
      * @param bool $merge
-     * @return Model|Attribute
+     * @return static
      */
     public function schema(array $schema, bool $merge = false): self
     {
@@ -282,7 +298,7 @@ trait Attribute
      * 设置数据值
      * @param string $name
      * @param mixed $value
-     * @return Model|Attribute
+     * @return static
      */
     public function setDataValue(string $name, mixed $value): self
     {
@@ -323,7 +339,7 @@ trait Attribute
     /**
      * 设置可写字段
      * @param array $fillable
-     * @return Model|Attribute
+     * @return static
      */
     public function fillable(array $fillable): self
     {
@@ -344,7 +360,7 @@ trait Attribute
     /**
      * 设置不可写字段
      * @param array $guarded
-     * @return Model|Attribute
+     * @return static
      */
     public function guard(array $guarded): self
     {
@@ -373,6 +389,16 @@ trait Attribute
         }
 
         return empty($this->getFillable()) && $check;
+    }
+
+    /**
+     * 过滤可写入的字段（不修改模型自身数据）
+     * @param array $data
+     * @return array
+     */
+    protected function filterWritableData(array $data): array
+    {
+        return array_filter($data, fn($key) => $this->isFillable($key), ARRAY_FILTER_USE_KEY);
     }
 
     /**
@@ -405,9 +431,14 @@ trait Attribute
         }
 
         $args = [];
+        $format = null;
         if (str_contains($type, ':')) {
-            [$type, $args] = explode(':', $type);
-            $args = explode(',', $args);
+            [$type, $rest] = explode(':', $type, 2);
+            if ($this->isTimeType($type)) {
+                $format = $rest;
+            } else {
+                $args = explode(',', $rest);
+            }
         }
 
         $typeCast = function (string $type, mixed $value) {
@@ -427,13 +458,11 @@ trait Attribute
         return match ($type) {
             'string', 'bigint' => (string)$value,
             'int', 'integer' => (int)$value,
-            'real', 'float', 'double' => empty($args) ? (float)$value : (float)number_format($value, (int)$args[0], '.', ''),
+            'real', 'float', 'double' => empty($args) ? (float)$value : (float)number_format((float)$value, (int)$args[0], '.', ''),
             'bool', 'boolean' => (bool)$value,
             'array', 'json' => empty($value) ? [] : (is_array($value) ? $value : $this->decodeJson((string)$value, true)),
             'object' => empty($value) ? new \stdClass() : (is_string($value) ? $this->decodeJson($value) : $this->decodeJson(json_encode($value, JSON_THROW_ON_ERROR | JSON_FORCE_OBJECT))),
-            'date' => Date::from($value)->format($args[0] ?? null),
-            'datetime' => DateTime::from($value)->format($args[0] ?? null),
-            'timestamp' => Timestamp::from($value)->getTimestamp(),
+            'date', 'datetime', 'timestamp' => $this->castToTime($value, $type, $format),
             default => $typeCast($type, $value)
         };
     }
@@ -448,9 +477,14 @@ trait Attribute
         }
 
         $args = [];
+        $format = null;
         if (str_contains($type, ':')) {
-            [$type, $args] = explode(':', $type);
-            $args = explode(',', $args);
+            [$type, $rest] = explode(':', $type, 2);
+            if ($this->isTimeType($type)) {
+                $format = $rest;
+            } else {
+                $args = explode(',', $rest);
+            }
         }
 
         $typeCast = function (string $type, mixed $value) {
@@ -475,13 +509,11 @@ trait Attribute
         return match ($type) {
             'string', 'bigint' => (string)$value,
             'int', 'integer' => (int)$value,
-            'real', 'float', 'double' => empty($args) ? (float)$value : (float)number_format($value, (int)$args[0], '.', ''),
+            'real', 'float', 'double' => empty($args) ? (float)$value : (float)number_format((float)$value, (int)$args[0], '.', ''),
             'bool', 'boolean' => $value ? 1 : 0,
             'array', 'json' => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             'object' => json_encode($value, JSON_FORCE_OBJECT | JSON_THROW_ON_ERROR),
-            'date' => Date::from($value)->format($args[0] ?? null),
-            'datetime' => DateTime::from($value)->format($args[0] ?? null),
-            'timestamp' => Timestamp::from($value)->getTimestamp(),
+            'date', 'datetime', 'timestamp' => $this->castToTimeValue($value, $type, $format),
             default => $typeCast($type, $value)
         };
     }

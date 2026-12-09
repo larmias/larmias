@@ -13,7 +13,10 @@ use Larmias\Database\Contracts\DbManagerInterface;
 use Larmias\Database\Model\Collection;
 use Larmias\Database\Model\Concerns\Attribute;
 use Larmias\Database\Model\Concerns\Conversion;
+use Larmias\Database\Model\Concerns\EagerLoading;
 use Larmias\Database\Model\Concerns\ModelEvent;
+use Larmias\Database\Model\Concerns\ModelHelpers;
+use Larmias\Database\Model\Concerns\MorphMap;
 use Larmias\Database\Model\Concerns\RelationShip;
 use Larmias\Database\Model\Concerns\AutoWriteData;
 use Larmias\Database\Model\Contracts\CollectionInterface;
@@ -22,8 +25,6 @@ use Larmias\Database\Model\Contracts\QueryInterface;
 use RuntimeException;
 use Stringable;
 use function array_diff;
-use function array_filter;
-use function array_key_exists;
 use function Larmias\Support\class_basename;
 use function method_exists;
 use function str_contains;
@@ -37,6 +38,9 @@ abstract class Model implements ModelInterface, Arrayable, Jsonable, Stringable,
     use Conversion;
     use AutoWriteData;
     use RelationShip;
+    use EagerLoading;
+    use ModelHelpers;
+    use MorphMap;
     use ModelEvent;
 
     /**
@@ -196,15 +200,21 @@ abstract class Model implements ModelInterface, Arrayable, Jsonable, Stringable,
     public function save(array $data = []): bool
     {
         $this->setAttributes($data);
-        $this->filterWritableData();
+        $this->wasRecentlyCreated = false;
+        $this->changes = [];
 
         return $this->whenFireEvent(['saving', 'saved'], function (Closure $before, Closure $after) {
             if (!$before()) {
                 return false;
             }
+
             $result = $this->isExists() ? $this->updateData() : $this->insertData();
-            $after();
-            $this->refreshOrigin();
+
+            if ($result) {
+                $after();
+                $this->refreshOrigin();
+            }
+
             return $result;
         });
     }
@@ -225,8 +235,11 @@ abstract class Model implements ModelInterface, Arrayable, Jsonable, Stringable,
             }
 
             $result = $this->newQuery()->delete() > 0;
-            $this->exists(false);
-            $after();
+
+            if ($result) {
+                $this->setExists(false);
+                $after();
+            }
 
             return $result;
         });
@@ -246,12 +259,14 @@ abstract class Model implements ModelInterface, Arrayable, Jsonable, Stringable,
             $query = $this->newQuery();
 
             if ($this->incrementing) {
-                $id = $query->data($this->data)->insertGetId();
+                $data = $this->filterWritableData($this->data);
+                $id = $query->data($data)->insertGetId();
                 $exists = !empty($id);
             } else {
-                $id = $this->generateUniqueId();
+                $id = $this->getPrimaryValue() ?? $this->generateUniqueId();
                 $this->setAttribute($this->getPrimaryKey(), $id);
-                $exists = $query->data($this->data)->insert() > 0;
+                $data = $this->filterWritableData($this->data);
+                $exists = $query->data($data)->insert() > 0;
             }
 
             if ($exists) {
@@ -259,10 +274,12 @@ abstract class Model implements ModelInterface, Arrayable, Jsonable, Stringable,
                 if (!isset($this->data[$primaryKey]) || !$this->data[$primaryKey]) {
                     $this->setDataValue($primaryKey, $id);
                 }
+                $this->changes = $data;
+                $this->wasRecentlyCreated = true;
                 $after();
             }
 
-            $this->exists($exists);
+            $this->setExists($exists);
 
             return $exists;
         });
@@ -279,14 +296,11 @@ abstract class Model implements ModelInterface, Arrayable, Jsonable, Stringable,
 
     /**
      * 修改数据
-     * @return bool
      */
     protected function updateData(): bool
     {
         return $this->whenFireEvent(['updating', 'updated'], function (Closure $before, Closure $after) {
-            $data = $this->getChangedData();
-
-            if (empty($data)) {
+            if (empty($this->filterWritableData($this->getChangedData()))) {
                 return true;
             }
 
@@ -294,20 +308,23 @@ abstract class Model implements ModelInterface, Arrayable, Jsonable, Stringable,
                 return false;
             }
 
-            $query = $this->newQuery();
+            // updating 事件可能修改属性，写入前重新计算待更新数据
+            $data = $this->filterWritableData($this->getChangedData());
 
-            $result = $query->data($data)->update() > 0;
+            if (empty($data)) {
+                return true;
+            }
+
+            $result = $this->newQuery()->data($data)->update() > 0;
+
+            if ($result) {
+                $this->changes = $data;
+            }
 
             $after();
 
             return $result;
         });
-    }
-
-    protected function filterWritableData(): void
-    {
-        $this->data = array_filter($this->data, fn($key) => $this->isFillable($key), ARRAY_FILTER_USE_KEY);
-        $this->get = array_filter($this->get, fn($key) => array_key_exists($key, $this->data), ARRAY_FILTER_USE_KEY);
     }
 
     /**
@@ -448,7 +465,7 @@ abstract class Model implements ModelInterface, Arrayable, Jsonable, Stringable,
      * @param bool $exists
      * @return self
      */
-    public function exists(bool $exists): self
+    public function setExists(bool $exists): self
     {
         $this->exists = $exists;
         return $this;

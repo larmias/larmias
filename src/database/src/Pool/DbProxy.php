@@ -10,9 +10,11 @@ use Larmias\Contracts\ContextInterface;
 use Larmias\Database\Contracts\ConnectionInterface;
 use Larmias\Database\Connections\Connection;
 use Larmias\Database\Contracts\ExecuteResultInterface;
+use Larmias\Database\Exceptions\TransactionException;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Throwable;
 use Closure;
+use function Larmias\Support\throw_unless;
 
 class DbProxy implements ConnectionInterface
 {
@@ -27,9 +29,9 @@ class DbProxy implements ConnectionInterface
     protected ContextInterface $context;
 
     /**
-     * @var EventDispatcherInterface
+     * @var EventDispatcherInterface|null
      */
-    protected EventDispatcherInterface $eventDispatcher;
+    protected ?EventDispatcherInterface $eventDispatcher = null;
 
     /**
      * @param ContainerInterface $container
@@ -88,7 +90,15 @@ class DbProxy implements ConnectionInterface
 
     public function cursor(string $sql, array $bindings = [], array $options = []): Generator
     {
-        return $this->call(__FUNCTION__, func_get_args());
+        // 游标在迭代期间持有连接，迭代结束或中断后才归还连接池
+        $connection = $this->getConnection();
+        try {
+            yield from $connection->cursor($sql, $bindings, $options);
+        } finally {
+            if (!$this->context->has($this->getContextKey())) {
+                $connection->release();
+            }
+        }
     }
 
     /**
@@ -133,9 +143,7 @@ class DbProxy implements ConnectionInterface
      */
     public function commit(): void
     {
-        /** @var Transaction $transaction */
-        $transaction = $this->context->get($this->getTransactionContextKey());
-        $transaction->commit();
+        $this->getTransaction()->commit();
     }
 
 
@@ -146,9 +154,20 @@ class DbProxy implements ConnectionInterface
      */
     public function rollback(): void
     {
-        /** @var Transaction $transaction */
+        $this->getTransaction()->rollback();
+    }
+
+    /**
+     * 获取上下文中的事务，未开启事务时抛出异常
+     * @return Transaction
+     * @throws Throwable
+     */
+    protected function getTransaction(): Transaction
+    {
         $transaction = $this->context->get($this->getTransactionContextKey());
-        $transaction->rollback();
+        throw_unless($transaction instanceof Transaction, TransactionException::class, 'Transaction not started');
+
+        return $transaction;
     }
 
 
@@ -165,7 +184,13 @@ class DbProxy implements ConnectionInterface
             $this->commit();
             return $result;
         } catch (Throwable $e) {
-            $this->rollback();
+            if ($this->context->has($this->getTransactionContextKey())) {
+                try {
+                    $this->rollback();
+                } catch (Throwable) {
+                    // Transaction cleanup has run. Preserve the original failure.
+                }
+            }
             throw $e;
         }
     }
@@ -221,12 +246,18 @@ class DbProxy implements ConnectionInterface
     {
         $contextKey = $this->getContextKey();
         if ($this->context->has($contextKey)) {
-            return $this->context->get($contextKey);
+            $connection = $this->context->get($contextKey);
+            if (!$connection->inTransaction()) {
+                throw new TransactionException('Transaction is no longer active');
+            }
+            return $connection;
         }
         /** @var Connection $connection */
         $connection = $this->pool->get();
 
-        $connection->setEventDispatcher($this->getEventDispatcher());
+        if ($this->eventDispatcher !== null) {
+            $connection->setEventDispatcher($this->eventDispatcher);
+        }
 
         return $connection;
     }
@@ -248,9 +279,9 @@ class DbProxy implements ConnectionInterface
     }
 
     /**
-     * @return EventDispatcherInterface
+     * @return EventDispatcherInterface|null
      */
-    public function getEventDispatcher(): EventDispatcherInterface
+    public function getEventDispatcher(): ?EventDispatcherInterface
     {
         return $this->eventDispatcher;
     }
@@ -262,5 +293,6 @@ class DbProxy implements ConnectionInterface
     public function setEventDispatcher(EventDispatcherInterface $eventDispatcher): void
     {
         $this->eventDispatcher = $eventDispatcher;
+        $this->pool->setEventDispatcher($eventDispatcher);
     }
 }

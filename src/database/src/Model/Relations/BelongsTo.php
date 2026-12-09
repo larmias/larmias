@@ -4,55 +4,82 @@ declare(strict_types=1);
 
 namespace Larmias\Database\Model\Relations;
 
-use Larmias\Contracts\CollectionInterface;
 use Larmias\Database\Model;
-use Closure;
+use Larmias\Database\Model\Contracts\CollectionInterface;
 
 class BelongsTo extends OneToOne
 {
     /**
-     * 初始化查询
-     * @return void
+     * 获取父模型关联键值
+     * @return mixed
      */
-    public function initQuery(): void
+    public function getParentKeyValue(): mixed
     {
-        $this->query->where($this->getLocalKey(), $this->parent->getAttribute($this->getForeignKey()));
+        return $this->parent->getDataValue($this->foreignKey);
     }
 
     /**
-     * 关联查询
-     * @param CollectionInterface $resultSet
-     * @param string $relation
-     * @param mixed $option
+     * 父键约束
      * @return void
      */
-    public function relationResultSet(CollectionInterface $resultSet, string $relation, mixed $option): void
+    protected function addConstraints(): void
     {
-        $query = $this->newModel()->newQuery();
+        $value = $this->getParentKeyValue();
 
-        $foreignKeyValues = $resultSet->filter(fn(Model $item) => isset($item->{$this->foreignKey}))
-            ->map(fn(Model $item) => $item->{$this->foreignKey})
-            ->unique()
-            ->toArray();
-
-        if (empty($foreignKeyValues)) {
+        if ($value === null) {
+            $this->query->setOptions(['empty_relation' => true], true);
             return;
         }
 
-        if ($option instanceof Closure) {
-            $option($query);
-        } else if (is_array($option) && !empty($option)) {
-            $query->with($option);
+        $this->query->where($this->localKey, $value);
+    }
+
+    /**
+     * 预载入约束
+     * @param CollectionInterface $models
+     * @return void
+     */
+    public function addEagerConstraints(CollectionInterface $models): void
+    {
+        $values = $this->collectKeyValues($models, $this->foreignKey);
+
+        if (empty($values)) {
+            $this->getQuery()->whereRaw('1 = 0');
+            return;
         }
 
-        $data = $query->whereIn($this->localKey, $foreignKeyValues)->get()->pluck(null, $this->localKey);
-        if ($data->isNotEmpty()) {
-            /** @var Model $result */
-            foreach ($resultSet as $result) {
-                $key = $result->{$this->foreignKey};
-                $result->setRelation($relation, $data[$key] ?? null);
-            }
+        $this->getQuery()->whereIn($this->localKey, $values);
+    }
+
+    /**
+     * 回填预载入结果
+     * @param array $models
+     * @param CollectionInterface $results
+     * @param string $relation
+     * @return void
+     */
+    public function match(array $models, CollectionInterface $results, string $relation): void
+    {
+        $dictionary = [];
+
+        foreach ($results as $result) {
+            $dictionary[$result->getDataValue($this->localKey)] = $result;
         }
+
+        foreach ($models as $model) {
+            $key = $model->getDataValue($this->foreignKey);
+            $model->setRelation($relation, $dictionary[$key] ?? null);
+        }
+    }
+
+    /**
+     * 存在性查询列
+     * @param string $outerTable
+     * @return array
+     */
+    protected function getExistenceColumns(string $outerTable): array
+    {
+        return [$this->getRelatedReference() . '.' . $this->localKey, $outerTable . '.' . $this->foreignKey];
     }
 
     /**
@@ -61,8 +88,36 @@ class BelongsTo extends OneToOne
      */
     public function getRelation(): ?Model
     {
-        /** @var Model $model */
+        if ($this->getParentKeyValue() === null) {
+            return null;
+        }
+
+        /** @var Model|null $model */
         $model = $this->query()->first();
+
         return $model;
+    }
+
+    /**
+     * 关联模型挂载到父模型
+     * @param Model|null $model
+     * @return Model|null
+     */
+    public function associate(?Model $model): ?Model
+    {
+        $this->parent->setAttribute($this->foreignKey, $model?->getAttribute($this->localKey));
+
+        return $model;
+    }
+
+    /**
+     * 解除父模型的外键
+     * @return BelongsTo
+     */
+    public function dissociate(): self
+    {
+        $this->parent->setAttribute($this->foreignKey, null);
+
+        return $this;
     }
 }

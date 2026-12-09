@@ -40,8 +40,9 @@ class DatabaseServiceProvider extends ServiceProvider
 
         Model::maker(function (Model $model) use ($manager) {
             $model->setManager($manager);
-            $schemaInfo = $model->getConnection()->getSchemaInfo($model->getTable());
-            $model->schema($schemaInfo['type'], true);
+
+            $schema = $model->getConnection()->getSchemaInfo($model->getTable());
+            $model->schema($schema['type'], true);
         });
     }
 }

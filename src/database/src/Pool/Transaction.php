@@ -31,11 +31,19 @@ class Transaction implements TransactionInterface
      */
     public function beginTransaction(): void
     {
-        $this->transCount++;
-        if ($this->transCount === 1) {
-            throw_if($this->getConnection()->inTransaction(), TransactionException::class, 'Already in transaction');
-            $this->getConnection()->beginTransaction();
+        if ($this->transCount === 0) {
+            try {
+                $connection = $this->getConnection();
+                throw_if($connection->inTransaction(), TransactionException::class, 'Already in transaction');
+                $connection->beginTransaction();
+            } catch (Throwable $e) {
+                $this->release();
+                throw $e;
+            }
+        } else {
+            $this->requireActiveConnection();
         }
+        $this->transCount++;
     }
 
     /**
@@ -45,13 +53,16 @@ class Transaction implements TransactionInterface
      */
     public function commit(): void
     {
-        if ($this->transCount <= 0 || !$this->getConnection()->inTransaction()) {
-            throw new TransactionException('Transaction committed or rolled back');
-        }
+        $connection = $this->requireActiveConnection();
+
         $this->transCount--;
+
         if ($this->transCount === 0) {
             try {
-                $this->getConnection()->commit();
+                $connection->commit();
+            } catch (Throwable $e) {
+                $connection->close();
+                throw $e;
             } finally {
                 $this->release();
             }
@@ -65,13 +76,16 @@ class Transaction implements TransactionInterface
      */
     public function rollback(): void
     {
-        if ($this->transCount <= 0 || !$this->getConnection()->inTransaction()) {
-            throw new TransactionException('Transaction committed or rolled back');
-        }
+        $connection = $this->requireActiveConnection();
+
         $this->transCount--;
+
         if ($this->transCount === 0) {
             try {
-                $this->getConnection()->rollback();
+                $connection->rollback();
+            } catch (Throwable $e) {
+                $connection->close();
+                throw $e;
             } finally {
                 $this->release();
             }
@@ -84,10 +98,11 @@ class Transaction implements TransactionInterface
      */
     public function release(): void
     {
-        $connection = $this->getConnection();
+        $this->transCount = 0;
+        $connection = $this->getStartedConnection();
         $this->dbProxy->getContext()->destroy($this->dbProxy->getTransactionContextKey());
         $this->dbProxy->getContext()->destroy($this->dbProxy->getContextKey());
-        $connection->release();
+        $connection?->release();
     }
 
     /**
@@ -98,5 +113,26 @@ class Transaction implements TransactionInterface
         return $this->dbProxy->getContext()->remember($this->dbProxy->getContextKey(), function () {
             return $this->dbProxy->getConnection();
         });
+    }
+
+    private function requireActiveConnection(): Connection
+    {
+        $connection = $this->getStartedConnection();
+        if ($connection === null || !$connection->inTransaction()) {
+            $this->release();
+            throw new TransactionException('Transaction committed or rolled back');
+        }
+        return $connection;
+    }
+
+    /**
+     * 获取事务中已持有的连接，不会创建新连接
+     * @return Connection|null
+     */
+    protected function getStartedConnection(): ?Connection
+    {
+        $connection = $this->dbProxy->getContext()->get($this->dbProxy->getContextKey());
+
+        return $connection instanceof Connection ? $connection : null;
     }
 }
