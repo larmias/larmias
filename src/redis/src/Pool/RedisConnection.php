@@ -9,7 +9,9 @@ use Larmias\Pool\Connection as BaseConnection;
 use RuntimeException;
 use Throwable;
 use Redis;
+use RedisException;
 use function array_merge;
+use function strtolower;
 
 class RedisConnection extends BaseConnection implements ConnectionInterface
 {
@@ -22,18 +24,24 @@ class RedisConnection extends BaseConnection implements ConnectionInterface
         'auth' => null,
         'db' => 0,
         'timeout' => 0.0,
+        'read_timeout' => 0.0,
         'options' => [],
     ];
 
     /**
-     * @var Redis
+     * @var Redis|null
      */
-    protected Redis $redis;
+    protected ?Redis $redis = null;
 
     /**
      * @var int
      */
     protected int $database = 0;
+
+    protected bool $watched = false;
+
+    // A native handle can outlive the borrower and bypass session tracking.
+    protected bool $nativeHandleExposed = false;
 
     /**
      * @param array $config
@@ -50,23 +58,41 @@ class RedisConnection extends BaseConnection implements ConnectionInterface
     public function connect(): bool
     {
         $redis = $this->createRedis((string)$this->config['host'], (int)$this->config['port'], (float)$this->config['timeout']);
-        $options = $this->config['options'] ?? [];
+        try {
+            $options = $this->config['options'] ?? [];
+            $readTimeout = (float)$this->config['read_timeout'];
+            if ($readTimeout !== 0.0) {
+                $options += [Redis::OPT_READ_TIMEOUT => $readTimeout];
+            }
+            foreach ($options as $name => $value) {
+                $this->assertRedisResult($redis->setOption($name, $value), $redis, 'Failed to set Redis option.');
+            }
 
-        foreach ($options as $name => $value) {
-            $redis->setOption($name, $value);
-        }
+            $auth = $this->config['auth'];
+            if ($auth !== null && $auth !== '') {
+                $this->assertRedisResult($redis->auth($auth), $redis, 'Redis authentication failed.');
+            }
 
-        if (isset($this->config['auth']) && $this->config['auth'] !== '') {
-            $redis->auth($this->config['auth']);
-        }
-
-        $db = (int)$this->config['db'];
-        if ($db > 0) {
-            $redis->select($db);
-            $this->setDatabase($db);
+            $db = (int)$this->config['db'];
+            if ($db !== 0) {
+                $this->assertRedisResult($redis->select($db), $redis, 'Redis database selection failed.');
+            }
+            if ($this->redis !== null) {
+                $this->close();
+            }
+            $this->database = $db;
+        } catch (Throwable $e) {
+            // 建连成功后若初始化失败，必须关闭 socket，避免连接泄漏
+            try {
+                $redis->close();
+            } catch (Throwable) {
+            }
+            throw $e;
         }
 
         $this->redis = $redis;
+        $this->watched = false;
+        $this->nativeHandleExposed = false;
 
         return true;
     }
@@ -77,11 +103,23 @@ class RedisConnection extends BaseConnection implements ConnectionInterface
      */
     public function reset(): bool
     {
-        $db = (int)$this->config['db'];
-        if ($db !== $this->database) {
-            $this->setDatabase($db);
-            return $this->redis->select($db) !== false;
+        if ($this->redis === null) {
+            return false;
         }
+
+        if ($this->redis->getMode() !== Redis::ATOMIC && !$this->redis->discard()) {
+            return false;
+        }
+        if (($this->watched || $this->nativeHandleExposed) && !$this->redis->unwatch()) {
+            return false;
+        }
+        $this->watched = false;
+
+        $db = (int)$this->config['db'];
+        if ($this->redis->getDbNum() !== $db && !$this->redis->select($db)) {
+            return false;
+        }
+        $this->database = $db;
         return true;
     }
 
@@ -91,7 +129,7 @@ class RedisConnection extends BaseConnection implements ConnectionInterface
     public function ping(): bool
     {
         try {
-            return (bool)$this->redis->ping();
+            return $this->redis !== null && (bool)$this->redis->ping();
         } catch (Throwable) {
             return false;
         }
@@ -127,18 +165,29 @@ class RedisConnection extends BaseConnection implements ConnectionInterface
      */
     public function close(): bool
     {
-        $result = $this->redis->close();
-        if ($result) {
-            unset($this->redis);
+        if (!isset($this->redis)) {
+            return true;
         }
-        return $result;
+        $redis = $this->redis;
+        $this->redis = null;
+        $this->watched = false;
+        $this->nativeHandleExposed = false;
+        return $redis->close();
+    }
+
+    public function closeIfExposed(): void
+    {
+        if ($this->nativeHandleExposed) {
+            $this->close();
+        }
     }
 
     /**
-     * @return Redis
+     * @return Redis|null 未建立连接时返回 null
      */
-    public function getRaw(): Redis
+    public function getRaw(): ?Redis
     {
+        $this->nativeHandleExposed = $this->redis !== null;
         return $this->redis;
     }
 
@@ -147,7 +196,7 @@ class RedisConnection extends BaseConnection implements ConnectionInterface
      */
     public function getDatabase(): int
     {
-        return $this->database;
+        return $this->redis?->getDbNum() ?? $this->database;
     }
 
     /**
@@ -156,6 +205,9 @@ class RedisConnection extends BaseConnection implements ConnectionInterface
      */
     public function setDatabase(int $db): void
     {
+        if ($this->redis !== null) {
+            $this->assertRedisResult($this->redis->select($db), $this->redis, 'Redis database selection failed.');
+        }
         $this->database = $db;
     }
 
@@ -184,6 +236,22 @@ class RedisConnection extends BaseConnection implements ConnectionInterface
     }
 
     /**
+     * @param mixed $result
+     * @param Redis $redis
+     * @param string $fallbackMessage
+     * @return void
+     * @throws RedisException
+     */
+    protected function assertRedisResult(mixed $result, Redis $redis, string $fallbackMessage): void
+    {
+        if ($result !== false) {
+            return;
+        }
+
+        throw new RedisException($redis->getLastError() ?: $fallbackMessage);
+    }
+
+    /**
      * @param string $name
      * @param array $arguments
      * @return mixed
@@ -191,6 +259,16 @@ class RedisConnection extends BaseConnection implements ConnectionInterface
      */
     public function __call(string $name, array $arguments)
     {
-        return $this->redis->{$name}(...$arguments);
+        if ($this->redis === null) {
+            throw new RuntimeException('Redis connection is not established.');
+        }
+        $result = $this->redis->{$name}(...$arguments);
+        if ($result === $this->redis) {
+            $this->nativeHandleExposed = true;
+        }
+        if (strtolower($name) === 'watch' && $result !== false) {
+            $this->watched = true;
+        }
+        return $result;
     }
 }

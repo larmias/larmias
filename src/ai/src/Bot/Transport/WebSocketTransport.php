@@ -136,7 +136,8 @@ class WebSocketTransport implements TransportInterface
                 return;
             }
 
-            $sleep = min(0.02, $remaining);
+            // 剩余时间可能不足 1ms 最低不小于 0.001 的时长
+            $sleep = max(0.001, min(0.02, $remaining));
             $timer = Runtime::getTimer();
 
             if ($timer !== null && Runtime::isCo()) {

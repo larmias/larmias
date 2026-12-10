@@ -33,7 +33,7 @@ class RedisFactory implements RedisFactoryInterface
     public function get(?string $name = null): ConnectionInterface
     {
         if (is_null($name)) {
-            $name = $this->config->get('default', 'default');
+            $name = $this->config->get('redis.default', 'default');
         }
 
         if (!isset($this->proxies[$name])) {

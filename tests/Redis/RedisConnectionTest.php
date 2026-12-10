@@ -17,6 +17,7 @@ class RedisConnectionTest extends TestCase
         'auth' => null,
         'db' => 0,
         'timeout' => 0.0,
+        'read_timeout' => 0.0,
         'options' => [],
     ];
 

@@ -836,24 +836,34 @@ $users->convertNameType(2);
 
 ### 关联
 
-关联方法定义在 `Model\Concerns\RelationShip`：
+关联方法定义在 `Model\Concerns\RelationShip`，返回值均为 `Model\Relations\*` 关联对象。关联对象本身是查询构造器，可继续链式调用 `where()` / `orderBy()` / `field()`；用**属性**访问得到模型或集合（`$user->messages`），用**方法**访问得到关联对象（`$user->messages()`）。
+
+支持的关联：
+
+| 方法 | 关系 | 属性读取结果 |
+| --- | --- | --- |
+| `hasOne()` | 一对一 | `?Model` |
+| `belongsTo()` | 反向一对一 | `?Model` |
+| `hasMany()` | 一对多 | `Model\Collection` |
+| `belongsToMany()` | 多对多 | `Model\Collection` |
+| `hasOneThrough()` | 远程一对一 | `?Model` |
+| `hasManyThrough()` | 远程一对多 | `Model\Collection` |
+| `morphOne()` | 多态一对一 | `?Model` |
+| `morphMany()` | 多态一对多 | `Model\Collection` |
+| `morphTo()` | 多态反向 | `?Model` |
+| `morphToMany()` / `morphedByMany()` | 多态多对多（正向 / 反向） | `Model\Collection` |
+
+::: tip 键名建议显式声明
+各关联按约定推导外键与本地键（见下文各节），但推导依赖 `$name` 与类名，可能与实际表结构不符，建议显式传入。
+:::
+
+#### 一对一（hasOne）
 
 ```php
 public function hasOne(string $modelClass, string $foreignKey = '', string $localKey = ''): HasOne;
-public function belongsTo(string $modelClass, string $foreignKey = '', string $localKey = ''): BelongsTo;
-public function hasMany(string $modelClass, string $foreignKey = '', string $localKey = ''): HasMany;
-public function belongsToMany(string $modelClass, string $middleClass, string $foreignKey = '', string $localKey = ''): BelongsToMany;
 ```
 
-默认键规则：
-
-| 关联 | 默认 foreignKey | 默认 localKey |
-| --- | --- | --- |
-| `hasOne` / `hasMany` | `snake($this->name)_id` | 当前模型主键 |
-| `belongsTo` | `snake(关联模型类名)_id` | 关联模型主键 |
-| `belongsToMany` | `snake(关联模型类名)_id` | `snake($this->name)_id` |
-
-建议显式传键，避免 `$name` 与类名推导不符合预期。
+默认外键 `snake($this->name)_id`，本地键为当前模型主键。
 
 ```php
 class User extends Model
@@ -862,18 +872,24 @@ class User extends Model
     {
         return $this->hasOne(UserInfo::class, 'user_id', 'id');
     }
-
-    public function messages(): HasMany
-    {
-        return $this->hasMany(Message::class, 'user_id', 'id');
-    }
-
-    public function roles(): BelongsToMany
-    {
-        return $this->belongsToMany(Role::class, 'user_role', 'role_id', 'user_id');
-    }
 }
 
+$user = User::find(1);
+$info = $user->userInfo;                                   // ?Model，无匹配返回 null
+$info = $user->userInfo()->where('status', 1)->first();    // 关联对象可继续链式
+$info = $user->userInfo()->save(['age' => 18]);            // 写入关联记录并自动填充外键，返回模型或 null
+$info = $user->userInfo()->create(['age' => 18]);          // save() 的别名
+```
+
+#### 反向一对一（belongsTo）
+
+```php
+public function belongsTo(string $modelClass, string $foreignKey = '', string $localKey = ''): BelongsTo;
+```
+
+默认外键 `snake(关联模型类名)_id`，本地键为关联模型主键。外键在**当前模型**的表上。
+
+```php
 class UserInfo extends Model
 {
     public function user(): BelongsTo
@@ -881,21 +897,304 @@ class UserInfo extends Model
         return $this->belongsTo(User::class, 'user_id', 'id');
     }
 }
+
+$info = UserInfo::find(1);
+$user = $info->user;                   // ?Model，按 $info->user_id 查找
+$info->user()->associate($user);       // 把关联模型主键写入 $info->user_id
+$info->save();                         // associate() 只改属性，需保存才落库
+$info->user()->dissociate();           // 外键置 null
 ```
 
-#### 读取关联
+#### 一对多（hasMany）
 
 ```php
-$user = User::find(1);
-
-$user->userInfo;             // HasOne 结果，?Model
-$user->messages;             // HasMany 结果，Model\Collection
-$user->roles;                // BelongsToMany 结果，Model\Collection
-
-// 关联本身也是查询构造器，可继续链式
-$user->messages()->where('is_read', 0)->orderBy('id', 'desc')->get();
-$user->userInfo()->field('id,user_id,address')->first();
+public function hasMany(string $modelClass, string $foreignKey = '', string $localKey = ''): HasMany;
 ```
+
+默认外键 `snake($this->name)_id`，本地键为当前模型主键。
+
+```php
+class User extends Model
+{
+    public function messages(): HasMany
+    {
+        return $this->hasMany(Message::class, 'user_id', 'id');
+    }
+}
+
+$user = User::find(1);
+$messages = $user->messages;                                   // Model\Collection，无匹配为空集合
+$messages = $user->messages()->where('is_read', 0)->orderBy('id', 'desc')->get();
+
+$user->messages()->save(['content' => 'hello']);               // 写入一条，返回 ?Model
+$user->messages()->saveMany([['content' => 'a'], ['content' => 'b']]); // 批量写入，返回 Model[]
+$user->messages()->createMany([['content' => 'c']]);           // saveMany() 的别名
+```
+
+#### 多对多（belongsToMany）
+
+```php
+public function belongsToMany(string $modelClass, string $middleClass, string $foreignKey = '', string $localKey = ''): BelongsToMany;
+```
+
+`$foreignKey` 是中间表指向关联模型的外键，默认 `snake(关联模型类名)_id`；`$localKey` 是中间表指向当前模型的外键，默认 `snake($this->name)_id`。`$middleClass` 可以是中间表名，也可以是继承 `Pivot` 的模型类；未找到类时按表名创建 `Pivot`，默认关闭自动时间戳。
+
+```php
+class User extends Model
+{
+    public function roles(): BelongsToMany
+    {
+        return $this->belongsToMany(Role::class, 'user_role', 'role_id', 'user_id');
+    }
+}
+
+$user = User::find(1);
+$roles = $user->roles;                  // Model\Collection
+$role = $user->roles()->first();
+```
+
+**中间表字段**：默认读取 `foreignKey` / `localKey` 两列，其他列需显式声明；挂在 `pivot`（或 `as()` 名字）关联上，`toArray()` 一并输出。
+
+```php
+public function roles(): BelongsToMany
+{
+    return $this->belongsToMany(Role::class, 'user_role', 'role_id', 'user_id')
+        ->withPivot('level')          // 追加读取的中间表字段
+        ->wherePivot('level', 1)      // 中间表过滤条件
+        ->as('membership');           // 自定义中间表关联名
+}
+
+$user->roles()->withPivot('created_at')->get();   // 也可链式追加
+$roles = $user->roles()->get();
+$roles[0]->membership->user_id;                  // 中间表外键
+$roles[0]->membership->level;                    // as() 指定后的名字
+```
+
+**写入中间表**：
+
+```php
+$user->roles()->attach(1, ['level' => 9]);        // 成功写入一条返回 Pivot，零条返回 []
+$user->roles()->attach([1, 2, 3]);                // 写入一条返回 Pivot，其他情况返回数组
+$user->roles()->save([1, 2, 3]);                  // attach() 的别名
+$user->roles()->attach(['name' => 'x']);          // 传关联数组会先创建关联模型再附加
+$user->roles()->attachIfNotExists([1, 2]);        // 已存在的跳过
+$user->roles()->attached(1);                      // 查询中间表记录，返回 ?Pivot
+$user->roles()->detach([1, 2]);                   // 只删中间表，返回影响行数
+$user->roles()->detach([1, 2], true);             // 同时删除关联模型（destroy）
+$user->roles()->detach();                         // 清空当前模型的全部关联
+
+$user->roles()->sync([1, 3, 5]);                         // 差异增删，返回 attached/detached/updated
+$user->roles()->sync([1 => ['level' => 9], 3]);          // 已存在的记录会更新中间表字段
+$user->roles()->syncWithoutDetaching([1, 2, 3]);         // 只附加不解除
+$user->roles()->toggle([2, 3]);                          // 存在则解除、不存在则附加
+```
+
+::: tip 中间表别名是每个关联独立的
+多对多关联的中间表在 SQL 里使用唯一别名（`pivot_1`、`pivot_2`…），因此嵌套链里出现多个多对多、或同一查询里 join 多个多对多都不会互相遮蔽。模型上用到的关联名仍是 `pivot`（或 `as()` 指定的名字）。
+:::
+
+#### 远程一对一（hasOneThrough）
+
+```php
+public function hasOneThrough(
+    string $modelClass,         // 关联模型
+    string $throughClass,       // 中间模型
+    string $firstKey = '',      // 中间表指向父模型的外键
+    string $secondKey = '',     // 关联表指向中间模型的外键
+    string $localKey = '',      // 父模型本地键
+    string $secondLocalKey = '' // 中间模型本地键
+): HasOneThrough;
+```
+
+默认 `firstKey` 为 `snake($this->name)_id`、`secondKey` 为 `snake(中间模型类名)_id`，两个本地键默认取各自模型主键。
+
+```php
+class Country extends Model
+{
+    public function governor(): HasOneThrough
+    {
+        // users.country_id = countries.id；users.id = governors.user_id
+        return $this->hasOneThrough(Governor::class, User::class, 'country_id', 'user_id', 'id', 'id');
+    }
+}
+
+$country = Country::find(1);
+$governor = $country->governor;                            // ?Model
+$governor = $country->governor()->where('active', 1)->first();
+Country::with('governor')->get();                          // 预载入
+```
+
+#### 远程一对多（hasManyThrough）
+
+参数与 `hasOneThrough()` 一致，返回 `HasManyThrough`，读取结果为集合。父模型 → 中间模型 → 关联模型，用于"查某国家所有用户的所有文章"这类两级跳：
+
+```php
+class Country extends Model
+{
+    public function posts(): HasManyThrough
+    {
+        return $this->hasManyThrough(Post::class, User::class, 'country_id', 'user_id', 'id', 'id');
+    }
+}
+
+$country = Country::find(1);
+$posts = $country->posts;                                  // Model\Collection
+$posts = $country->posts()->where('title', 'x')->get();    // 继续链式
+Country::with('posts')->get();                             // 预载入
+Country::has('posts')->get();                              // EXISTS
+Country::withCount('posts')->get();                        // posts_count
+```
+
+::: tip 远程关联的回填字段
+远程关联预载入需要一个内部字段把结果回填到父模型，该字段不会出现在 `toArray()` 里。
+:::
+
+#### 多态一对一（morphOne）
+
+```php
+public function morphOne(
+    string $modelClass,
+    string $name,
+    string $typeField = '',
+    string $idField = '',
+    string $localKey = ''
+): MorphOne;
+```
+
+用 `{name}_type` + `{name}_id` 两列关联，类型值默认为当前模型类名（可用 `morphMap()` 换成别名）。`typeField` / `idField` 默认由 `$name` 推导，`localKey` 默认为当前模型主键。
+
+```php
+class Post extends Model
+{
+    public function cover(): MorphOne
+    {
+        return $this->morphOne(Image::class, 'imageable');  // imageable_type + imageable_id
+    }
+}
+
+$cover = Post::find(1)->cover;                    // ?Model
+$cover = Post::find(1)->cover()->save(['url' => 'a.png']);
+```
+
+#### 多态一对多（morphMany）
+
+```php
+public function morphMany(
+    string $modelClass,
+    string $name,
+    string $typeField = '',
+    string $idField = '',
+    string $localKey = ''
+): MorphMany;
+```
+
+参数与 `morphOne()` 一致，读取结果为 `Model\Collection`。写入时会自动填充类型字段与外键。
+
+```php
+class Post extends Model
+{
+    public function comments(): MorphMany
+    {
+        return $this->morphMany(Comment::class, 'commentable');
+    }
+}
+
+$comments = Post::find(1)->comments;                       // Model\Collection
+Post::find(1)->comments()->save(['content' => 'hello']);
+```
+
+#### 多态反向（morphTo）
+
+```php
+public function morphTo(string $name = ''): MorphTo;
+```
+
+由当前模型的 `{name}_type` + `{name}_id` 解析出目标模型，`$name` 默认取关联方法名。
+
+```php
+class Comment extends Model
+{
+    public function commentable(): MorphTo
+    {
+        return $this->morphTo();   // 使用 commentable_id / commentable_type
+    }
+}
+
+$comment = Comment::find(1);
+$target = $comment->commentable;   // ?Model，可能为 Post / Video 等
+Comment::with('commentable')->get(); // 按类型分组，每种类型一次查询
+```
+
+::: warning morphTo 的限制
+`morphTo` 的类型要到运行期才知道，所以不支持 `has()/withCount()`，预载入也不接受闭包或嵌套参数（`with('commentable')` 可以直接用）。
+:::
+
+#### 多态多对多（morphToMany / morphedByMany）
+
+```php
+public function morphToMany(
+    string $modelClass,
+    string $name,
+    string $middleClass,
+    string $foreignPivotKey = '',   // 中间表指向父模型的外键，默认 {name}_id
+    string $relatedPivotKey = ''    // 中间表指向关联模型的外键，默认 snake(关联模型类名)_id
+): MorphToMany;
+
+public function morphedByMany(
+    string $modelClass,
+    string $name,
+    string $middleClass,
+    string $foreignPivotKey = '',   // 中间表指向父模型的外键，默认 snake($this->name)_id
+    string $relatedPivotKey = ''    // 中间表指向关联模型的外键，默认 {name}_id
+): MorphToMany;                     // 反向：被哪些模型关联
+```
+
+中间表除两个外键外还需 `{name}_type` 列，查询与写入都会自动带上并过滤类型条件；`withPivot()` / `wherePivot()` / `attach()` / `detach()` / `sync()` 与普通多对多一致。
+
+```php
+class Post extends Model
+{
+    public function tags(): MorphToMany
+    {
+        return $this->morphToMany(Tag::class, 'taggable', 'taggables');
+    }
+}
+
+class Tag extends Model
+{
+    public function posts(): MorphToMany
+    {
+        return $this->morphedByMany(Post::class, 'taggable', 'taggables');
+    }
+}
+
+$post = Post::find(1);
+$post->tags;                              // Model\Collection
+$post->tags()->attach(1);                 // 中间表自动写入 taggable_type
+Post::with('tags')->get();
+Post::has('tags')->get();                 // morphTo 除外，其余关联均支持
+```
+
+#### 多态类型映射（morphMap）
+
+类型字段默认写完整类名；注册别名后写别名，便于重构类名：
+
+```php
+Model::morphMap([
+    'post'  => Post::class,
+    'video' => Video::class,
+]);
+
+Model::morphMap([], false);   // 重置映射（常用于测试之间隔离）
+```
+
+::: warning morphMap 是进程级的
+映射表全局唯一，因为类型字段只是一串字符串，写入端和读取端必须用同一张表解析。
+
+- 只在启动阶段注册（Swoole/Workerman 下运行期修改会影响所有请求）
+- 未注册时类型字段写的是**完整类名**，改命名空间/类名会让历史行失效
+- 生产环境建议注册白名单：未注册的别名会直接抛异常，避免从库里的值实例化任意类
+:::
 
 #### 预载入（with）
 
@@ -986,10 +1285,6 @@ User::withCount('posts.comments.replies')->get();       // replies_count
 - 嵌套关联会把上级关联串成 `EXISTS` 子查询，统计最内层；别名取路径最后一段（`posts.comments` → `comments_count`），可用 `['posts.comments' => 'comment_total']` 自定义
 - 与 `has()` 一致，支持外层 `alias()` 和自关联自动别名
 
-::: tip 中间表别名是每个关联独立的
-多对多关联的中间表在 SQL 里使用唯一别名（`pivot_1`、`pivot_2`…），因此嵌套链里出现多个多对多、或同一查询里 join 多个多对多都不会互相遮蔽。模型上用到的关联名仍是 `pivot`（或 `as()` 指定的名字）。
-:::
-
 #### 后置预载入
 
 ```php
@@ -1000,164 +1295,6 @@ $user->loadMissing('roles');               // 已加载的跳过
 $user->isRelationLoaded('roles');          // 是否已加载
 $user->unsetRelation('roles');             // 丢弃已加载关联
 ```
-
-#### 远程关联（through）
-
-父模型 → 中间模型 → 关联模型，用于"查某国家所有用户的所有文章"这类两级跳：
-
-```php
-public function hasOneThrough(
-    string $modelClass,        // 关联模型
-    string $throughClass,      // 中间模型
-    string $firstKey = '',     // 中间表指向父模型的外键
-    string $secondKey = '',    // 关联表指向中间模型的外键
-    string $localKey = '',     // 父模型本地键
-    string $secondLocalKey = ''// 中间模型本地键
-): HasOneThrough;
-
-public function hasManyThrough(...same...): HasManyThrough;
-```
-
-```php
-class Country extends Model
-{
-    public function posts(): HasManyThrough
-    {
-        return $this->hasManyThrough(Post::class, User::class, 'country_id', 'user_id', 'id', 'id');
-    }
-}
-
-$country->posts;                                  // 该国所有文章
-$country->posts()->where('title', 'x')->get();    // 继续链式
-Country::with('posts')->get();                    // 预载入
-Country::has('posts')->get();                     // EXISTS
-Country::withCount('posts')->get();               // posts_count
-```
-
-::: tip 远程关联的回填字段
-远程关联预载入需要一个内部字段把结果回填到父模型，该字段不会出现在 `toArray()` 里。
-:::
-
-#### 多态关联
-
-用一组字段（`{name}_id` + `{name}_type`）承载多种模型：
-
-```php
-class Post extends Model
-{
-    public function comments(): MorphMany
-    {
-        return $this->morphMany(Comment::class, 'commentable');
-    }
-
-    public function cover(): MorphOne
-    {
-        return $this->morphOne(Image::class, 'imageable');
-    }
-
-    public function tags(): MorphToMany
-    {
-        return $this->morphToMany(Tag::class, 'taggable', 'taggables');
-    }
-}
-
-class Comment extends Model
-{
-    public function commentable(): MorphTo
-    {
-        return $this->morphTo();   // 方法名自动推断 commentable_id / commentable_type
-    }
-}
-
-class Tag extends Model
-{
-    public function posts(): MorphToMany
-    {
-        return $this->morphedByMany(Post::class, 'taggable', 'taggables');
-    }
-}
-```
-
-类型字段默认写完整类名；需要换别名（便于重构类名）时用 `morphMap`：
-
-```php
-Model::morphMap([
-    'post'  => Post::class,
-    'video' => Video::class,
-]);
-```
-
-支持的场景：`with()` 预载入（`morphTo` 按类型分组、每种类型一次查询）、`has()/whereHas()/withCount()`（`morphTo` 除外）、`withPivot/wherePivot`、`attach/detach/sync`（中间表自动写入并过滤类型字段）。
-
-::: warning morphTo 的限制
-`morphTo` 的类型要到运行期才知道，所以不支持 `has()/withCount()`，预载入也不接受闭包或嵌套参数（`with('commentable')` 可以直接用）。
-:::
-
-::: tip morphMap 是进程级的
-映射表全局唯一，因为类型字段只是一串字符串，写入端和读取端必须用同一张表解析。
-
-- 只在启动阶段注册（Swoole/Workerman 下运行期修改会影响所有请求）
-- 未注册时类型字段写的是**完整类名**，改命名空间/类名会让历史行失效
-- 生产环境建议注册白名单：未注册的别名会直接抛异常，避免从库里的值实例化任意类
-- 测试之间用 `Model::morphMap([], false)` 重置，避免互相污染
-:::
-
-#### 保存关联
-
-```php
-// 一对一 / 一对多：自动写入外键
-$user->userInfo()->save(['age' => 18, 'address' => '...']);
-$user->userInfo()->create(['age' => 18]);          // save 的别名
-$user->messages()->save(['content' => 'hello']);
-$user->messages()->saveMany([['content' => 'a'], ['content' => 'b']]);
-$user->messages()->createMany([['content' => 'c']]);
-
-// 反向一对一 / 多：挂载或解除外键
-$info->user()->associate($user);   // 写入外键，返回关联模型
-$info->user()->dissociate();       // 外键置 null
-
-// 多对多：save 等价 attach
-$user->roles()->save([1, 2, 3]);                    // 返回 Pivot[]
-$user->roles()->attach(1, ['created_at' => ...]);   // 返回单个 Pivot
-$user->roles()->attachIfNotExists([1, 2]);          // 已存在的跳过
-$user->roles()->attached(1);                        // ?Pivot
-$user->roles()->detach([1, 2]);                     // 只删中间表
-$user->roles()->detach([1, 2], true);               // 同时删除关联模型（destroy）
-$user->roles()->detach();                           // 清空当前模型全部关联
-
-// 同步（差异增删，返回 attached/detached/updated）
-$changes = $user->roles()->sync([1, 3, 5]);
-// 带中间表字段：已存在的记录会更新中间表字段
-$changes = $user->roles()->sync([1 => ['level' => 9], 3]);
-$changes = $user->roles()->syncWithoutDetaching([1, 2, 3]);
-
-// 切换：已存在则解除，不存在则附加
-$changes = $user->roles()->toggle([2, 3]);   // ['attached' => [...], 'detached' => [...]]
-```
-
-多对多查询会额外读取中间表字段并以 `pivot` 关联挂到模型上：`$role->pivot->user_id`。默认只带 `foreignKey` / `localKey` 两列，其他列要显式声明（写在关联方法里，`with()` 预载入同样生效）：
-
-```php
-class User extends Model
-{
-    public function roles(): BelongsToMany
-    {
-        return $this->belongsToMany(Role::class, 'user_role', 'role_id', 'user_id')
-            ->withPivot('level')
-            ->wherePivot('level', 1)   // 中间表条件
-            ->as('membership');              // 自定义中间表关联名
-    }
-}
-
-$user->roles()->withPivot('created_at')->get();   // 也可以链式追加
-$roles = $user->roles()->get();
-$roles[0]->membership->level;                     // 5
-$roles[0]->membership->created_at;
-```
-
-中间表字段会在 `pivot`（或 `as()` 指定的名字）关联里输出，`toArray()` 一并带上。
-
-`$middleClass` 可以是中间表名，也可以是继承 `Pivot` 的模型类；未找到类时按表名创建 `Pivot`。`Pivot` 默认关闭自动时间戳。
 
 ### 查询作用域
 

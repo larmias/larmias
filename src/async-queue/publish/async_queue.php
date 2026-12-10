@@ -10,7 +10,7 @@ return [
         'redis' => [
             'driver' => \Larmias\AsyncQueue\Driver\Redis::class,
             // redis name
-            'redis_name' => 'default',
+            'redis_name' => env('QUEUE_REDIS_CONNECTION', 'default'),
             // 键前缀
             'prefix' => 'queue:',
             // 队列名称
@@ -25,7 +25,7 @@ return [
         'redisStream' => [
             'driver' => \Larmias\AsyncQueue\Driver\RedisStream::class,
             // redis name
-            'redis_name' => 'default',
+            'redis_name' => env('QUEUE_REDIS_CONNECTION', 'default'),
             // 键前缀
             'prefix' => 'queue:',
             // 队列名称

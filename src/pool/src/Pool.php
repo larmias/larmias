@@ -90,13 +90,16 @@ abstract class Pool implements PoolInterface
         if (!$connection) {
             throw new PoolException('Connection pool exhausted. Cannot establish new connection before wait timeout.');
         }
-        if ($connection->isConnected()) {
-            $connection->reset();
-        } else {
-            $this->disConnection($connection);
-            $connection = $this->getConnection();
+        try {
+            if ($connection->isConnected() && $connection->reset()) {
+                return $connection;
+            }
+        } catch (Throwable) {
+            // A failed health check consumes the popped connection just like a false result.
         }
-        return $connection;
+        // 断连或 reset 失败的连接都不能交给业务，断开后重建
+        $this->disConnection($connection);
+        return $this->getConnection();
     }
 
     /**

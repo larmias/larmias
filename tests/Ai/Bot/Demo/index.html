@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>企业微信机器人控制台</title>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --panel: #ffffff;
+    --border: #e3e6ea;
+    --text: #1f2329;
+    --muted: #6b7280;
+    --accent: #2563eb;
+    --accent-soft: #e8efff;
+    --in: #ffffff;
+    --danger: #dc2626;
+    --warn: #b45309;
+    --ok: #16a34a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181c;
+      --panel: #1e2126;
+      --border: #2c3138;
+      --text: #e6e8eb;
+      --muted: #9aa1ab;
+      --accent: #4f8cff;
+      --accent-soft: #1e2b45;
+      --in: #24272d;
+      --danger: #f87171;
+      --warn: #fbbf24;
+      --ok: #4ade80;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 20px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .title { font-size: 15px; font-weight: 600; }
+  .status { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .dot.connecting { background: var(--warn); animation: blink 1s infinite; }
+  .dot.connected { background: var(--ok); }
+  .dot.reconnecting { background: var(--warn); animation: blink 1s infinite; }
+  .dot.failed, .dot.disconnected, .dot.stalled { background: var(--danger); }
+  @keyframes blink { 50% { opacity: .35; } }
+  .meta-line { color: var(--muted); font-size: 12px; }
+  .spacer { flex: 1; }
+  button {
+    font: inherit;
+    font-size: 13px;
+    padding: 6px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { opacity: .9; color: #fff; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  main { flex: 1; display: flex; min-height: 0; }
+  .chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #messages { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+  .empty { margin: auto; color: var(--muted); text-align: center; font-size: 13px; }
+  .msg { display: flex; flex-direction: column; max-width: 72%; }
+  .msg.in { align-self: flex-start; }
+  .msg.out { align-self: flex-end; align-items: flex-end; }
+  .msg .meta { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; color: var(--muted); font-size: 12px; }
+  .badge { padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; }
+  .badge.event { background: transparent; border: 1px solid var(--border); color: var(--muted); }
+  .bubble {
+    padding: 9px 13px;
+    border-radius: 12px;
+    background: var(--in);
+    border: 1px solid var(--border);
+    white-space: pre-wrap;
+    word-break: break-word;
+    cursor: pointer;
+  }
+  .msg.out .bubble { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .msg.selected .bubble { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .msg.failed .bubble { background: var(--danger); border-color: var(--danger); }
+  .raw { margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .media { margin-top: 6px; font-size: 12px; }
+  .media a { color: var(--accent); text-decoration: none; }
+  .media a:hover { text-decoration: underline; }
+  .msg.out .media a { color: #fff; }
+  .media.error { color: var(--danger); }
+  .media .thumb {
+    display: block;
+    max-width: 220px;
+    max-height: 220px;
+    margin-bottom: 6px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .raw summary { cursor: pointer; }
+  .raw pre {
+    margin: 6px 0 0;
+    padding: 10px;
+    border-radius: 8px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    overflow-x: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .composer { border-top: 1px solid var(--border); background: var(--panel); padding: 12px 20px 16px; }
+  .composer .target { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  .composer .target b { color: var(--text); font-weight: 500; }
+  .row { display: flex; gap: 10px; align-items: flex-end; }
+  textarea {
+    flex: 1;
+    min-height: 44px;
+    max-height: 140px;
+    resize: vertical;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+  }
+  textarea:focus { outline: none; border-color: var(--accent); }
+  .modes { display: flex; gap: 12px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  .modes label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+  aside { width: 300px; border-left: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; }
+  aside h2 { margin: 0; padding: 12px 16px; font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--border); }
+  #logs { flex: 1; overflow-y: auto; padding: 10px 16px; font-size: 12px; line-height: 1.7; }
+  .log { display: flex; gap: 8px; margin-bottom: 4px; }
+  .log time { color: var(--muted); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+  .log.info span { color: var(--muted); }
+  .log.warn span { color: var(--warn); }
+  .log.error span { color: var(--danger); }
+</style>
+</head>
+<body>
+<header>
+  <div class="title">企业微信机器人控制台</div>
+  <div class="status">
+    <i id="dot" class="dot"></i>
+    <span id="statusText">未连接</span>
+  </div>
+  <div class="meta-line" id="botLine">BotID：-</div>
+  <div class="meta-line" id="counterLine">收 0 / 发 0 / 错误 0</div>
+  <div class="spacer"></div>
+  <button id="btnConnect">连接</button>
+  <button id="btnDisconnect">断开</button>
+  <button id="btnClear">清空</button>
+</header>
+
+<main>
+  <section class="chat">
+    <div id="messages"><div class="empty">等待消息…<br>在企业微信里给机器人发一条消息</div></div>
+    <div class="composer">
+      <div class="target" id="target">未选择消息</div>
+      <div class="modes">
+        <label><input type="radio" name="mode" value="send" checked> 主动推送（markdown，按 chatid 发送，不受回调窗口限制）</label>
+        <label><input type="radio" name="mode" value="reply"> 引用回复（text，带 req_id，需尽快发出）</label>
+      </div>
+      <div class="row">
+        <textarea id="text" placeholder="输入要发送的文本，Ctrl + Enter 发送"></textarea>
+        <button class="primary" id="btnSend" disabled>发送</button>
+      </div>
+    </div>
+  </section>
+  <aside>
+    <h2>协议日志</h2>
+    <div id="logs"></div>
+  </aside>
+</main>
+
+<script>
+(function () {
+  var WS_PORT = Number(__WS_PORT__);
+  var socket = null;
+  var retry = 0;
+  var retryTimer = null;
+  var pingTimer = null;
+  var selected = 0;
+  var messages = {};
+
+  var el = {
+    dot: document.getElementById('dot'),
+    statusText: document.getElementById('statusText'),
+    botLine: document.getElementById('botLine'),
+    counterLine: document.getElementById('counterLine'),
+    messages: document.getElementById('messages'),
+    logs: document.getElementById('logs'),
+    target: document.getElementById('target'),
+    text: document.getElementById('text'),
+    send: document.getElementById('btnSend'),
+    connect: document.getElementById('btnConnect'),
+    disconnect: document.getElementById('btnDisconnect'),
+    clear: document.getElementById('btnClear')
+  };
+
+  var STATE_TEXT = {
+    idle: '未连接',
+    connecting: '连接中',
+    connected: '已认证',
+    reconnecting: '重连中',
+    disconnected: '已断开',
+    stalled: '连接超时',
+    failed: '认证失败'
+  };
+
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+
+  function timeText(ts) {
+    var d = new Date((ts || Date.now() / 1000) * 1000);
+    return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function send(payload) {
+    if (!socket || socket.readyState !== 1) {
+      addLog('warn', '控制台尚未连接，指令未发送');
+      return false;
+    }
+    socket.send(JSON.stringify(payload));
+    return true;
+  }
+
+  function setStatus(status) {
+    status = status || {};
+    var state = status.state || 'idle';
+    el.dot.className = 'dot ' + state;
+    el.statusText.textContent = STATE_TEXT[state] || state;
+    el.botLine.textContent = 'BotID：' + (status.bot_id || '-');
+
+    var c = status.counters || {};
+    el.counterLine.textContent = '收 ' + (c.in || 0) + ' / 发 ' + (c.out || 0) + ' / 错误 ' + (c.errors || 0);
+
+    if (state === 'reconnecting' && status.attempt) {
+      el.statusText.textContent = '重连中（第 ' + status.attempt + ' 次）';
+    }
+    if (state === 'failed' && status.last_error) {
+      el.statusText.textContent = '认证失败';
+    }
+  }
+
+  function addLog(level, text, ts) {
+    var line = document.createElement('div');
+    line.className = 'log ' + level;
+    line.innerHTML = '<time>' + timeText(ts) + '</time><span>' + escapeHtml(text) + '</span>';
+    el.logs.appendChild(line);
+    el.logs.scrollTop = el.logs.scrollHeight;
+  }
+
+  function typeLabel(msg) {
+    if (msg.kind === 'event') { return '事件'; }
+    if (msg.direction === 'out') { return '发送'; }
+    return ({ text: '文本', image: '图片', voice: '语音', file: '文件', video: '视频', mixed: '图文', markdown: 'Markdown' })[msg.type] || msg.type || '消息';
+  }
+
+  function formatSize(bytes) {
+    if (typeof bytes !== 'number') { return ''; }
+    if (bytes < 1024) { return bytes + ' B'; }
+    if (bytes < 1024 * 1024) { return (bytes / 1024).toFixed(1) + ' KB'; }
+    return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+  }
+
+  function mediaBox(msg) {
+    if (!msg.media) { return null; }
+
+    var media = msg.media;
+    var box = document.createElement('div');
+    box.className = 'media';
+
+    if (media.state === 'pending') {
+      box.textContent = '文件下载中…';
+      return box;
+    }
+
+    if (media.state === 'error') {
+      box.className = 'media error';
+      box.textContent = '文件不可用：' + (media.error || '未知原因');
+      return box;
+    }
+
+    if (msg.type === 'image') {
+      var img = document.createElement('img');
+      img.className = 'thumb';
+      img.src = media.url;
+      img.alt = media.name || 'image';
+      box.appendChild(img);
+    }
+
+    var link = document.createElement('a');
+    link.href = media.url;
+    link.setAttribute('download', media.name || '');
+    link.textContent = '下载 ' + (media.name || '文件') + '（' + formatSize(media.size) + '）';
+    box.appendChild(link);
+
+    return box;
+  }
+
+  function renderMessage(msg) {
+    var wrap = document.createElement('div');
+    wrap.className = 'msg ' + (msg.direction === 'out' ? 'out' : 'in')
+      + (msg.kind === 'event' ? ' event' : '')
+      + (msg.ok === false ? ' failed' : '');
+    wrap.dataset.seq = msg.seq;
+
+    var who = msg.direction === 'out' ? '我' : (msg.user_id || msg.chat_id || '未知');
+    var badgeClass = msg.kind === 'event' ? 'badge event' : 'badge';
+
+    wrap.innerHTML =
+      '<div class="meta">'
+      + '<span class="' + badgeClass + '">' + escapeHtml(typeLabel(msg)) + '</span>'
+      + '<span>' + escapeHtml(who) + '</span>'
+      + '<span>' + timeText(msg.time) + '</span>'
+      + '</div>'
+      + '<div class="bubble">' + escapeHtml(msg.content) + '</div>'
+      + '<details class="raw"><summary>原始帧</summary><pre>'
+      + escapeHtml(JSON.stringify(msg.raw || {}, null, 2))
+      + '</pre></details>';
+
+    var bubble = wrap.querySelector('.bubble');
+    bubble.addEventListener('click', function () {
+      if (msg.kind !== 'message' || msg.direction !== 'in') { return; }
+      select(msg.seq, wrap);
+    });
+
+    var media = mediaBox(msg);
+    if (media) { wrap.appendChild(media); }
+
+    el.messages.appendChild(wrap);
+    messages[msg.seq] = msg;
+
+    if (msg.ok === false && msg.error) {
+      addLog('error', '发送失败：' + msg.error, msg.time);
+    }
+  }
+
+  function select(seq, node) {
+    selected = seq;
+    Array.prototype.forEach.call(el.messages.querySelectorAll('.msg.selected'), function (item) {
+      item.classList.remove('selected');
+    });
+    node.classList.add('selected');
+
+    var msg = messages[seq] || {};
+    el.target.innerHTML = '回复 <b>' + escapeHtml(msg.user_id || msg.chat_id || '未知') + '</b>'
+      + '（chatid：' + escapeHtml(msg.chat_id || '-') + '）';
+    el.send.disabled = false;
+  }
+
+  function appendMessage(msg) {
+    var empty = el.messages.querySelector('.empty');
+    if (empty) { empty.remove(); }
+
+    var nearBottom = el.messages.scrollHeight - el.messages.scrollTop - el.messages.clientHeight < 120;
+    renderMessage(msg);
+    if (nearBottom) { el.messages.scrollTop = el.messages.scrollHeight; }
+  }
+
+  function updateMessage(msg) {
+    messages[msg.seq] = msg;
+
+    var node = el.messages.querySelector('.msg[data-seq="' + msg.seq + '"]');
+    if (!node) { return; }
+
+    var old = node.querySelector('.media');
+    if (old) { old.remove(); }
+
+    var media = mediaBox(msg);
+    if (media) { node.appendChild(media); }
+  }
+
+  function clearMessages() {
+    el.messages.innerHTML = '<div class="empty">等待消息…<br>在企业微信里给机器人发一条消息</div>';
+    messages = {};
+    selected = 0;
+    el.target.textContent = '未选择消息';
+    el.send.disabled = true;
+  }
+
+  function handle(event) {
+    var name = event.event;
+    var data = event.data || {};
+
+    if (name === 'bootstrap') {
+      clearMessages();
+      (data.messages || []).forEach(appendMessage);
+      setStatus(data.status);
+
+      if (Array.isArray(data.logs) && data.logs.length) {
+        el.logs.innerHTML = '';
+        data.logs.forEach(function (item) {
+          addLog(item.level || 'info', item.text || '', item.time);
+        });
+      }
+
+      addLog('info', '已同步当前状态与 ' + (data.messages || []).length + ' 条历史消息');
+    } else if (name === 'message') {
+      appendMessage(data);
+    } else if (name === 'message.update') {
+      updateMessage(data);
+    } else if (name === 'status') {
+      setStatus(data);
+    } else if (name === 'log') {
+      addLog(data.level || 'info', data.text || '', data.time);
+    } else if (name === 'clear') {
+      clearMessages();
+      addLog('info', '消息已清空');
+    }
+  }
+
+  function connect() {
+    if (socket && (socket.readyState === 0 || socket.readyState === 1)) { return; }
+    clearTimeout(retryTimer);
+    el.dot.className = 'dot connecting';
+    el.statusText.textContent = '控制台连接中';
+
+    socket = new WebSocket('ws://' + location.hostname + ':' + WS_PORT);
+
+    socket.onopen = function () {
+      retry = 0;
+      addLog('info', '控制台已连接');
+      send({ action: 'bootstrap' });
+      pingTimer = setInterval(function () { send({ action: 'ping' }); }, 15000);
+    };
+
+    socket.onmessage = function (e) {
+      try { handle(JSON.parse(e.data)); } catch (err) { addLog('error', '解析下行帧失败：' + err.message); }
+    };
+
+    socket.onclose = function () {
+      clearInterval(pingTimer);
+      el.dot.className = 'dot disconnected';
+      el.statusText.textContent = '控制台已断开';
+      scheduleReconnect();
+    };
+  }
+
+  function scheduleReconnect() {
+    var delay = Math.min(1000 * Math.pow(2, retry), 10000);
+    retry += 1;
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(connect, delay);
+    addLog('warn', '控制台将在 ' + Math.round(delay / 1000) + ' 秒后重连');
+  }
+
+  function sendReply() {
+    var text = el.text.value.trim();
+    if (!text) { return; }
+    if (!selected) {
+      addLog('warn', '请先点击一条入站消息再发送');
+      return;
+    }
+    var mode = document.querySelector('input[name="mode"]:checked').value;
+    if (send({ action: 'reply', id: selected, text: text, mode: mode })) {
+      el.text.value = '';
+    }
+  }
+
+  el.connect.addEventListener('click', function () {
+    send({ action: 'connect' });
+    connect();
+  });
+
+  el.disconnect.addEventListener('click', function () {
+    send({ action: 'disconnect' });
+  });
+
+  el.clear.addEventListener('click', function () {
+    send({ action: 'clear' });
+  });
+
+  el.send.addEventListener('click', sendReply);
+
+  el.text.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      sendReply();
+    }
+  });
+
+  connect();
+})();
+</script>
+</body>
+</html>

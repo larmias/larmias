@@ -42,14 +42,14 @@ class Timer implements TimerInterface
         $this->timeIds[] = $timerId;
         return $timerId;
     }
-    
+
     /**
      * @param float $seconds
      * @return void
      */
     public function sleep(float $seconds): void
     {
-        System::sleep($seconds);
+        System::sleep(max(0.001, $seconds));
     }
 
     /**

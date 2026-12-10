@@ -22,6 +22,19 @@ class RedisPool extends Pool
         parent::__construct($this->container, $options);
     }
 
+    public function release(ConnectionInterface $connection): bool
+    {
+        try {
+            if ($connection instanceof RedisConnection) {
+                $connection->closeIfExposed();
+            }
+        } catch (Throwable $e) {
+            $this->disConnection($connection);
+            throw $e;
+        }
+        return parent::release($connection);
+    }
+
     /**
      * @return ConnectionInterface
      */
