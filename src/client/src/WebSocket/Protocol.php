@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larmias\Client\WebSocket;
 
+use Larmias\Contracts\Protocol\ProtocolException;
 use Larmias\Contracts\ProtocolInterface;
 use RuntimeException;
 use function strlen;
@@ -32,6 +33,10 @@ class Protocol implements ProtocolInterface
             if (strlen($data) < 10) {
                 return 0;
             }
+            // RFC 6455：64 位长度的最高位必须为 0，否则 unpack('J') 会得到负数导致死等
+            if ((ord($data[2]) & 0x80) !== 0) {
+                throw new ProtocolException('Invalid WebSocket frame: payload length exceeds 63 bits');
+            }
             $payloadLen = unpack('J', substr($data, 2, 8))[1];
             $offset = 10;
         }
@@ -41,12 +46,8 @@ class Protocol implements ProtocolInterface
             $offset += 4;
         }
 
-        $totalLength = $offset + $payloadLen;
-        if (strlen($data) < $totalLength) {
-            return 0;
-        }
-
-        return $totalLength;
+        // 返回声明的完整长度，即使 payload 还没收全：ProtocolHandler 需要据此做包大小上限检查
+        return $offset + $payloadLen;
     }
 
     public function pack(mixed $data): string
@@ -64,6 +65,11 @@ class Protocol implements ProtocolInterface
 
     public function unpack(string $data): Frame
     {
-        return Frame::decode($data);
+        try {
+            return Frame::decode($data);
+        } catch (RuntimeException $e) {
+            // 统一成协议异常，调用方才能区分"帧非法"与"读取超时"
+            throw new ProtocolException($e->getMessage(), (int)$e->getCode(), $e);
+        }
     }
 }

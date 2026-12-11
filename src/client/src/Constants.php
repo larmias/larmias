@@ -25,4 +25,9 @@ class Constants
      * @var string
      */
     public const EVENT_CLOSE = 'close';
+
+    /**
+     * @var string
+     */
+    public const EVENT_ERROR = 'error';
 }

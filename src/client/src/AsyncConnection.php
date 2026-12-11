@@ -11,6 +11,7 @@ use Larmias\Contracts\EventLoopInterface;
 use Larmias\Support\Traits\HasEvents;
 use Larmias\Stringable\StringBuffer;
 use Throwable;
+use function microtime;
 
 class AsyncConnection implements AsyncConnectionInterface
 {
@@ -19,6 +20,14 @@ class AsyncConnection implements AsyncConnectionInterface
     public const ON_CLOSE = 'close';
 
     public const ON_EOF = 'eof';
+
+    public const ON_ERROR = 'error';
+
+    /**
+     * 关闭前刷写发送缓冲的时间预算（秒），避免对端消费慢时长时间占用事件循环
+     * @var float
+     */
+    private const FLUSH_BUDGET = 0.1;
 
     /**
      * @var array
@@ -95,9 +104,15 @@ class AsyncConnection implements AsyncConnectionInterface
 
     public function pushData(string $buffer): void
     {
-        $this->protocolHandler->handle($buffer, function (mixed $data) {
-            $this->fireEvent(self::ON_DATA, $data);
-        });
+        try {
+            $this->protocolHandler->handle($buffer, function (mixed $data) {
+                $this->fireEvent(self::ON_DATA, $data);
+            });
+        } catch (Throwable $e) {
+            // 协议解析失败说明字节流已失步，只能断开连接；异常不能逃进事件循环
+            $this->fireEvent(self::ON_ERROR, $e);
+            $this->close();
+        }
     }
 
     /**
@@ -136,6 +151,14 @@ class AsyncConnection implements AsyncConnectionInterface
     public function hasPendingWrites(): bool
     {
         return !$this->sendBuffer->isEmpty();
+    }
+
+    /**
+     * 协议缓冲区里是否还有未组成完整包的字节
+     */
+    public function hasPendingInput(): bool
+    {
+        return $this->protocolHandler->hasPendingBuffer();
     }
 
     /**
@@ -230,6 +253,7 @@ class AsyncConnection implements AsyncConnectionInterface
         if ($this->closed) {
             return true;
         }
+        $this->flushSendBuffer();
         $this->closed = true;
         $this->off();
         $result = $this->socket->close();
@@ -279,5 +303,26 @@ class AsyncConnection implements AsyncConnectionInterface
     public function getFd(): int
     {
         return $this->socket->getFd();
+    }
+
+    /**
+     * 关闭前把已缓冲的数据尽量写出去，避免排队中的帧被静默丢弃
+     *
+     * socket 是非阻塞的，对端消费慢时这里会长时间占用事件循环，因此只给有限的刷写预算。
+     * @return void
+     */
+    protected function flushSendBuffer(): void
+    {
+        $deadline = microtime(true) + self::FLUSH_BUDGET;
+        while (!$this->sendBuffer->isEmpty()) {
+            $length = $this->socket->send($this->sendBuffer->toString());
+            if ($length === false || $length <= 0) {
+                return;
+            }
+            $this->sendBuffer->take($length);
+            if (microtime(true) >= $deadline) {
+                return;
+            }
+        }
     }
 }

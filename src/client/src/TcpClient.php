@@ -103,7 +103,7 @@ class TcpClient
         }
 
         if (!$this->isConnected()) {
-            $this->close();
+            $this->destroy(false);
             return false;
         }
 
@@ -125,7 +125,7 @@ class TcpClient
         $written = 0;
         while ($written < $total) {
             if (!$this->isConnected()) {
-                $this->close();
+                $this->destroy(false);
                 return false;
             }
 
@@ -133,7 +133,7 @@ class TcpClient
             $result = $this->socket->send(substr($data, $written));
             if ($result === false || $result === 0) {
                 if ($deadline > 0 && microtime(true) >= $deadline) {
-                    $this->close();
+                    $this->destroy(false);
                     return false;
                 }
                 $this->sleep();
@@ -158,7 +158,7 @@ class TcpClient
         }
 
         if (!$this->isConnected()) {
-            $this->close();
+            $this->destroy(false);
             return false;
         }
 
@@ -168,18 +168,18 @@ class TcpClient
 
         while ($this->dataQueue->isEmpty()) {
             if (!$this->isConnected()) {
-                $this->close();
+                $this->destroy(false);
                 return false;
             }
             $remaining = $deadline === null ? null : $deadline - hrtime(true) / 1e9;
             if ($remaining !== null && $remaining <= 0) {
                 return false;
             }
-            $data = $remaining !== null && $this->socket instanceof Socket
-                ? $this->socket->recvWithTimeout($length, $remaining)
-                : $this->socket->recv($length);
+            $data = $remaining === null
+                ? $this->socket->recv($length)
+                : $this->recvWithDeadline($length, $remaining);
             if ($data === false || ($data === '' && !$this->socket->isConnected())) {
-                $this->close();
+                $this->destroy(false);
                 return false;
             }
             if ($data === '') {
@@ -214,16 +214,19 @@ class TcpClient
      */
     public function sendAndRecv(string $data, array $options = []): mixed
     {
-        $this->send($data, $options);
+        if ($this->send($data, $options) === false) {
+            return false;
+        }
         return $this->recv($options);
     }
 
     /**
+     * 关闭连接，不会触发重连；需要"断开并按配置重连"请用 destroy(false)
      * @return bool
      */
     public function close(): bool
     {
-        return $this->destroy(false);
+        return $this->doDestroy();
     }
 
     /**
@@ -343,8 +346,13 @@ class TcpClient
         $socketOptions = array_intersect_key($options, array_flip([
             'ssl', 'context', 'rw_timeout', 'blocking', 'read_buffer_size', 'write_buffer_size',
         ]));
-        if ($this->connectionOpen && !$wasAsync && $this->isAsync()) {
+        $shouldAsync = $this->shouldUseAsync();
+        if ($this->connectionOpen && !$wasAsync && $shouldAsync) {
             $this->initAsyncConnection();
+        } elseif ($wasAsync && !$shouldAsync) {
+            // 退回同步模式必须注销事件循环监听，否则异步与同步两条路径会争抢同一个 socket
+            $this->detachAsyncConnection();
+            $this->socket->setOptions(['blocking' => true]);
         }
         if ($socketOptions) {
             $this->socket->setOptions($socketOptions);
@@ -417,7 +425,7 @@ class TcpClient
         $this->options['ping_interval_id'] = $timer->tick($this->options['ping_interval'], function () {
             $this->ping();
             if (!$this->isConnected()) {
-                $this->close();
+                $this->destroy(false);
             }
         });
     }
@@ -461,5 +469,35 @@ class TcpClient
             return;
         }
         Runtime::sleep($seconds);
+    }
+
+    /**
+     * 只为单次读取设置截止时间，读完后还原，不依赖具体 Socket 实现
+     * @param int $length
+     * @param float $remaining
+     * @return string|false
+     */
+    private function recvWithDeadline(int $length, float $remaining): string|false
+    {
+        $resource = $this->socket->exportResource();
+        if (!is_resource($resource)) {
+            return $this->socket->recv($length);
+        }
+
+        $configured = (float)($this->options['rw_timeout'] ?? 0);
+        $timeout = $configured > 0 ? $configured : (float)ini_get('default_socket_timeout');
+        $limit = $timeout > 0 ? min($remaining, $timeout) : $remaining;
+        $microseconds = max(1, (int)ceil($limit * 1000000));
+        stream_set_timeout($resource, intdiv($microseconds, 1000000), $microseconds % 1000000);
+
+        try {
+            return $this->socket->recv($length);
+        } finally {
+            // 只还原显式配置过的 rw_timeout；否则会给原本未设置超时的 socket 装上 default_socket_timeout
+            if ($configured > 0 && is_resource($resource)) {
+                $seconds = (int)$configured;
+                stream_set_timeout($resource, $seconds, (int)(($configured - $seconds) * 1000000));
+            }
+        }
     }
 }

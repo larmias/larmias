@@ -122,7 +122,7 @@ trait AsyncTcp
 
     protected function initAsyncConnection(): void
     {
-        if (!$this->isAsync()) {
+        if (!$this->shouldUseAsync()) {
             return;
         }
 
@@ -165,6 +165,10 @@ trait AsyncTcp
             });
         }
 
+        $this->asyncConn->on(AsyncConnection::ON_ERROR, function (Throwable $e): void {
+            $this->fireEvent(Constants::EVENT_ERROR, $e);
+        });
+
         // 发送门控应当等待写缓冲排空，而不是等待对端回包
         $this->asyncConn->on(AsyncConnectionInterface::ON_BUFFER_DRAIN, function (): void {
             $this->isWait = false;
@@ -173,7 +177,7 @@ trait AsyncTcp
 
         $this->asyncConn->on(AsyncConnection::ON_CLOSE, function (): void {
             if (!$this->suppressCloseEvent) {
-                $this->close();
+                $this->destroy(false);
             }
         });
 
@@ -185,14 +189,15 @@ trait AsyncTcp
 
     /**
      * 按写缓冲排空节奏投递发送队列
+     * @param bool $force 忽略写缓冲门控，把队列全部交给底层连接（关闭前使用，否则排队的数据会被丢弃）
      */
-    protected function flushSendQueue(): void
+    protected function flushSendQueue(bool $force = false): void
     {
         if (!isset($this->sendQueue, $this->asyncConn) || !$this->isConnected()) {
             return;
         }
 
-        $sync = (bool)$this->options['sync_notify'];
+        $sync = !$force && (bool)$this->options['sync_notify'];
         while (!$this->sendQueue->isEmpty()) {
             if ($sync && $this->isWait) {
                 return;
@@ -231,8 +236,9 @@ trait AsyncTcp
 
     /**
      * 清理异步连接、定时器与挂起状态
+     * @param bool $keepConnection 只注销事件循环监听，保留底层 socket（用于退回同步模式）
      */
-    protected function cleanupAsyncConnection(): void
+    protected function cleanupAsyncConnection(bool $keepConnection = false): void
     {
         $timer = Runtime::getTimer();
         if ($this->sendTimerId !== null && $timer) {
@@ -242,9 +248,15 @@ trait AsyncTcp
         $this->isWait = false;
 
         if (isset($this->asyncConn)) {
+            // 关闭前把排队的数据全部交给底层连接，否则关闭帧会被丢弃或插到未排空的数据前面
+            $this->flushSendQueue(true);
             $this->suppressCloseEvent = true;
             try {
-                $this->asyncConn->close();
+                if ($keepConnection) {
+                    $this->asyncConn->off();
+                } else {
+                    $this->asyncConn->close();
+                }
             } finally {
                 $this->suppressCloseEvent = false;
             }
@@ -257,13 +269,55 @@ trait AsyncTcp
 
     }
 
+    /**
+     * 退回同步模式：注销事件循环监听并唤醒挂起的读取者，但保留底层连接
+     */
+    protected function detachAsyncConnection(): void
+    {
+        // 半解析的帧留在异步协议缓冲里，丢弃后同步读会从帧中部开始而永久失步，
+        // 这种状态下拒绝切换，让调用方在帧边界再试
+        if (isset($this->asyncConn) && $this->asyncConn->hasPendingInput()) {
+            throw new RuntimeException('Cannot switch to sync mode while a frame is partially received');
+        }
+
+        $this->cleanupAsyncConnection(true);
+        $this->notifyPendingRecv(false);
+        // 已收未取的数据要转存到同步队列，否则退回同步模式后这些帧会丢失
+        if ($this->received !== null) {
+            while (!$this->received->isEmpty()) {
+                $this->dataQueue->enqueue($this->received->dequeue());
+            }
+        }
+        $this->received = null;
+        $this->readEof = false;
+        $this->eventQueue = [];
+    }
+
     protected function isCo(): bool
     {
         return Runtime::isCo();
     }
 
-    protected function isAsync(): bool
+    /**
+     * 当前连接是否已工作在异步模式。
+     * 模式在建立异步连接时确定，之后不再随协程上下文变化，
+     * 否则 send()/recv() 会与已注册的事件循环监听争抢同一个 socket。
+     */
+    public function isAsync(): bool
     {
-        return Runtime::getEventLoop() !== null && $this->options['async'];
+        return isset($this->asyncConn);
+    }
+
+    /**
+     * 按配置与运行时判断是否应该建立异步连接。
+     * async 为 null 表示自动：仅当存在事件循环且当前在协程里才启用。
+     */
+    protected function shouldUseAsync(): bool
+    {
+        if (Runtime::getEventLoop() === null) {
+            return false;
+        }
+
+        return $this->options['async'] ?? $this->isCo();
     }
 }

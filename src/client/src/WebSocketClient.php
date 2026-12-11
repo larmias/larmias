@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Larmias\Client;
 
+use Larmias\Client\Traits\AssertsHttpTokens;
 use Larmias\Client\WebSocket\Frame;
 use Larmias\Client\WebSocket\Protocol;
 use Larmias\Contracts\Client\SocketInterface;
+use Larmias\Contracts\Protocol\ProtocolException;
 use Larmias\Support\Traits\HasEvents;
 use RuntimeException;
 use Throwable;
@@ -14,12 +16,14 @@ use function array_merge;
 use function base64_encode;
 use function in_array;
 use function is_array;
+use function mb_strcut;
 use function microtime;
 use function parse_url;
 use function preg_match;
 use function random_bytes;
 use function sha1;
 use function str_contains;
+use function strlen;
 use function strpos;
 use function strtolower;
 use function substr;
@@ -28,7 +32,10 @@ use function usleep;
 
 class WebSocketClient
 {
-    use HasEvents;
+    use HasEvents, AssertsHttpTokens;
+
+    /** 握手响应头的大小上限，防止恶意服务端无限追加头部 */
+    private const MAX_HANDSHAKE_SIZE = 65536;
 
     protected array $options = [
         'host' => '127.0.0.1',
@@ -38,7 +45,8 @@ class WebSocketClient
         'ping_data' => '',
         'auto_connect' => false,
         'break_reconnect' => false,
-        'async' => false,
+        // null = 自动：握手时若存在事件循环且处于协程中则启用异步，否则保持同步阻塞
+        'async' => null,
         'protocol' => Protocol::class,
         'wait_sleep' => 0.01,
         'headers' => [],
@@ -47,6 +55,7 @@ class WebSocketClient
         'ssl' => false,
         'ssl_options' => [],
         'event' => [],
+        'max_package_size' => 8 * 1024 * 1024,
     ];
 
     protected ?TcpClient $client = null;
@@ -60,6 +69,18 @@ class WebSocketClient
     protected bool $reconnecting = false;
 
     protected bool $suppressCloseEvent = false;
+
+    protected ?int $heartbeatTimerId = null;
+
+    /**
+     * 最近一次收到任意帧的时间；收到帧即说明对端存活
+     */
+    protected float $lastFrameAt = 0.0;
+
+    /**
+     * 最近一次发出 PING 的时间；它之后没有收到任何帧就判定对端失联
+     */
+    protected float $lastPingAt = 0.0;
 
     public function __construct(array $options = [])
     {
@@ -124,6 +145,7 @@ class WebSocketClient
             return $this->isConnected();
         } catch (Throwable $e) {
             $this->isHandshake = false;
+            $this->stopHeartbeat();
             if ($this->client !== null) {
                 $this->suppressCloseEvent = true;
                 $this->client->destroy();
@@ -175,8 +197,7 @@ class WebSocketClient
         $this->client->setOptions([
             'async' => $this->options['async'],
             'protocol' => $this->options['protocol'],
-            'ping_interval' => $this->options['ping_interval'],
-            'ping_data' => $this->options['ping_data'],
+            'max_package_size' => $this->options['max_package_size'],
             'break_reconnect' => false,
             'recv_timeout' => $this->options['timeout'],
         ]);
@@ -184,6 +205,7 @@ class WebSocketClient
         $client = $this->client;
         $pending = [];
         $this->registerClientEvents($pending);
+        $this->startHeartbeat();
         if ($remainder !== '') {
             $client->pushData($remainder);
         }
@@ -226,6 +248,9 @@ class WebSocketClient
             }
 
             $response .= $data;
+            if (strlen($response) >= self::MAX_HANDSHAKE_SIZE) {
+                throw new RuntimeException('WebSocket handshake response too large');
+            }
         }
 
         return $response;
@@ -246,9 +271,15 @@ class WebSocketClient
 
     protected function buildHandshakeRequest(string $path, array $headers): string
     {
+        $this->assertNoCrlf('path', $path);
         $request = "GET {$path} HTTP/1.1\r\n";
         foreach ($headers as $name => $value) {
-            $request .= "{$name}: {$value}\r\n";
+            $this->assertToken('header name', (string)$name);
+            $values = is_array($value) ? $value : [$value];
+            foreach ($values as $item) {
+                $this->assertNoCrlf('header value of ' . $name, (string)$item);
+            }
+            $request .= $name . ': ' . implode(', ', $values) . "\r\n";
         }
         return $request . "\r\n";
     }
@@ -268,7 +299,7 @@ class WebSocketClient
             return false;
         }
 
-        return trim($matches[1]) === $expectedAccept;
+        return hash_equals($expectedAccept, trim($matches[1]));
     }
 
     /**
@@ -284,7 +315,13 @@ class WebSocketClient
 
     protected function registerClientEvents(?array &$pending = null): void
     {
-        $this->client->on(Constants::EVENT_DATA, function (mixed $data) use (&$pending): void {
+        $client = $this->client;
+
+        $client->on(Constants::EVENT_DATA, function (mixed $data) use (&$pending, $client): void {
+            // 重连后旧连接残留的帧不能再派发到新连接上
+            if ($this->client !== $client) {
+                return;
+            }
             if ($pending !== null) {
                 $pending[] = $data;
                 return;
@@ -292,7 +329,12 @@ class WebSocketClient
             $this->dispatchFrame($data);
         });
 
-        $this->client->on(Constants::EVENT_CLOSE, function (): void {
+        $client->on(Constants::EVENT_CLOSE, function () use ($client): void {
+            if ($this->client !== $client) {
+                return;
+            }
+            // 连接已经没了，心跳必须停，否则 tick 定时器会一直空转并拖住事件循环
+            $this->stopHeartbeat();
             $wasHandshake = $this->isHandshake;
             $this->isHandshake = false;
             if ($this->suppressCloseEvent) {
@@ -300,13 +342,13 @@ class WebSocketClient
             }
             if ($wasHandshake) {
                 $this->fireEvent(Constants::EVENT_CLOSE, $this);
+                $this->tryReconnect();
             }
-            if ($wasHandshake && $this->options['break_reconnect'] && !$this->closing && !$this->reconnecting) {
-                try {
-                    $this->reconnect();
-                } catch (Throwable) {
-                    // 重连失败时 connect() 已清理连接，异常不能逃出事件循环
-                }
+        });
+
+        $client->on(Constants::EVENT_ERROR, function (Throwable $e) use ($client): void {
+            if ($this->client === $client) {
+                $this->fireEvent(Constants::EVENT_ERROR, $e);
             }
         });
     }
@@ -335,7 +377,15 @@ class WebSocketClient
             return null;
         }
 
-        $result = $this->client->recv($options);
+        try {
+            $result = $this->client->recv($options);
+        } catch (ProtocolException $e) {
+            // 同步模式下帧由 TcpClient 内部协议处理器解码，解析失败会从这里抛出；
+            // 字节流已失步，只能按协议错误处理并断开，异常不能交给调用方
+            $this->failProtocol($e);
+            return null;
+        }
+
         if ($result === false || $result === null) {
             return null;
         }
@@ -345,18 +395,62 @@ class WebSocketClient
         } else {
             try {
                 $frame = Frame::decode((string)$result);
-            } catch (Throwable) {
+            } catch (Throwable $e) {
+                $this->failProtocol($e instanceof ProtocolException ? $e : new ProtocolException($e->getMessage(), (int)$e->getCode(), $e));
                 return null;
             }
         }
 
         // 先派发数据再处理控制帧，保证业务先拿到帧、再收到 CLOSE
-        if (!$this->options['async']) {
-            // 同步模式下由 recv 派发数据事件，异步模式已在客户端事件里派发
-            $this->fireEvent(Constants::EVENT_DATA, $frame);
-        }
+        // 拉取模式下底层不会派发事件（数据直接交给等待者），所以两种模式都由这里派发
+        $this->fireEvent(Constants::EVENT_DATA, $frame);
         $this->handleFrame($frame);
         return $frame;
+    }
+
+    /**
+     * 接收一条完整消息，自动重组分片；控制帧已由 handleFrame 处理并跳过
+     */
+    public function recvMessage(array $options = []): ?Frame
+    {
+        $payload = '';
+        $opcode = null;
+
+        while (true) {
+            $frame = $this->recv($options);
+            if ($frame === null) {
+                return null;
+            }
+
+            if ($frame->isControl()) {
+                continue;
+            }
+
+            if ($frame->getOpcode() === Frame::OPCODE_CONTINUATION) {
+                if ($opcode === null) {
+                    $this->fireEvent(
+                        Constants::EVENT_ERROR,
+                        new RuntimeException('Invalid WebSocket frame: unexpected continuation')
+                    );
+                    return null;
+                }
+                $payload .= $frame->getPayload();
+            } else {
+                if ($opcode !== null) {
+                    // 上一条分片消息尚未收完就出现新的数据帧，字节流已失步
+                    $this->failProtocol(new ProtocolException(
+                        'Invalid WebSocket frame: unexpected data frame before continuation'
+                    ));
+                    return null;
+                }
+                $opcode = $frame->getOpcode();
+                $payload = $frame->getPayload();
+            }
+
+            if ($frame->isFin()) {
+                return Frame::create($payload, $opcode, true, false);
+            }
+        }
     }
 
     /**
@@ -364,11 +458,95 @@ class WebSocketClient
      */
     protected function handleFrame(Frame $frame): void
     {
+        // 收到任意帧都说明对端存活，心跳据此判定失联
+        $this->lastFrameAt = microtime(true);
+
         if ($frame->isPing()) {
             $this->pong($frame->getPayload());
         } elseif ($frame->isClose()) {
             // 关闭帧不交给用户事件重复处理，统一由这里完成关闭握手
             $this->shutdown(false, $frame->getCloseCode() ?: 1000, $frame->getCloseReason(), true);
+            $this->tryReconnect();
+        }
+    }
+
+    /**
+     * 协议解析失败：派发 error 事件后彻底关闭连接
+     *
+     * 协议错误说明字节流已失步，重连后同样无法继续，因此这里刻意不调用 tryReconnect()，
+     * break_reconnect 对协议错误不生效。
+     */
+    protected function failProtocol(Throwable $e): void
+    {
+        $this->fireEvent(Constants::EVENT_ERROR, $e);
+        $this->shutdown(true, 1002, '', true);
+    }
+
+    /**
+     * 断线后按 break_reconnect 重连；重连失败时 connect() 已清理连接，异常不能逃出事件循环
+     */
+    protected function tryReconnect(): void
+    {
+        if (!$this->options['break_reconnect'] || $this->closing || $this->reconnecting) {
+            return;
+        }
+
+        try {
+            $this->reconnect();
+        } catch (Throwable) {
+        }
+    }
+
+    protected function startHeartbeat(): void
+    {
+        $this->stopHeartbeat();
+
+        $timer = Runtime::getTimer();
+        if (!$this->options['ping_interval'] || $timer === null) {
+            return;
+        }
+
+        // 同步模式下帧只能靠用户主动 recv() 消费，心跳发出的 PING 收不到回包也读不到，
+        // 定时器会把健康连接误判为失联，因此只在异步（事件驱动）模式下启动
+        if ($this->client === null || !$this->client->isAsync()) {
+            return;
+        }
+
+        $this->heartbeatTimerId = $timer->tick($this->options['ping_interval'], function (): void {
+            $this->heartbeat();
+        });
+    }
+
+    protected function stopHeartbeat(): void
+    {
+        $timer = Runtime::getTimer();
+        if ($this->heartbeatTimerId !== null && $timer !== null) {
+            $timer->del($this->heartbeatTimerId);
+        }
+        $this->heartbeatTimerId = null;
+        $this->lastFrameAt = 0.0;
+        $this->lastPingAt = 0.0;
+    }
+
+    /**
+     * 发送 PING 控制帧；上一个 PING 发出后没有收到任何帧则判定对端失联
+     */
+    protected function heartbeat(): void
+    {
+        if (!$this->isConnected()) {
+            // 连接已断开，定时器没有继续存在的意义，否则会空转到进程退出
+            $this->stopHeartbeat();
+            return;
+        }
+
+        if ($this->lastPingAt > 0.0 && $this->lastFrameAt <= $this->lastPingAt) {
+            $this->shutdown(false, 1000, '', true);
+            $this->tryReconnect();
+            return;
+        }
+
+        if ($this->ping($this->options['ping_data'])) {
+            $this->lastPingAt = microtime(true);
         }
     }
 
@@ -435,26 +613,26 @@ class WebSocketClient
         $wasHandshake = $this->isHandshake;
         $client = $this->client;
 
-        if ($wasHandshake && $client !== null && $client->isConnected()) {
-            $closeFrame = Frame::close($code, $reason);
-            $closeFrame->setMasked(true);
-            $payload = $closeFrame->encode();
+        $this->stopHeartbeat();
 
-            if ($this->options['async']) {
-                // 异步模式下 send() 只是入队，紧接着的 destroy() 会清空队列，
-                // 关闭帧必须直接写出，否则对端永远收不到正常关闭
-                $client->getSocket()->send($payload);
-            } else {
-                $client->send($payload, ['rawData' => true]);
+        if ($wasHandshake && $client !== null && $client->isConnected()) {
+            try {
+                // 关闭帧必须走 TcpClient 的发送队列，直接写 socket 会插到尚未排空的数据前面
+                $client->send($this->encodeCloseFrame($code, $reason), ['rawData' => true]);
+            } catch (Throwable) {
+                // 关闭帧构造或发送失败不能挡住后续的资源释放
             }
         }
 
         $this->isHandshake = false;
         if ($client !== null) {
             $this->suppressCloseEvent = true;
-            $client->destroy($destroyClient);
-            $this->suppressCloseEvent = false;
-            $this->client = null;
+            try {
+                $client->destroy($destroyClient);
+            } finally {
+                $this->suppressCloseEvent = false;
+                $this->client = null;
+            }
         }
 
         if ($fireClose && $wasHandshake) {
@@ -462,6 +640,21 @@ class WebSocketClient
         }
 
         return true;
+    }
+
+    /**
+     * 编码关闭帧；reason 超出控制帧容量时按 UTF-8 边界截断，避免 close() 抛异常
+     */
+    protected function encodeCloseFrame(int $code, string $reason): string
+    {
+        // 控制帧 payload 上限 125 字节，其中前 2 字节是关闭码
+        if (strlen($reason) > 123) {
+            $reason = mb_strcut($reason, 0, 123, 'UTF-8');
+        }
+
+        $closeFrame = Frame::close($code, $reason);
+        $closeFrame->setMasked(true);
+        return $closeFrame->encode();
     }
 
     /**
@@ -484,11 +677,12 @@ class WebSocketClient
 
     public function setOptions(array $options = []): self
     {
-        $this->options = array_merge($this->options, $options);
-
+        // 先解析 uri 再合并：同批显式传入的 host/port/path/ssl 应当覆盖 uri
         if (isset($options['uri'])) {
             $this->parseUri($options['uri']);
         }
+
+        $this->options = array_merge($this->options, $options);
 
         return $this;
     }
@@ -537,8 +731,14 @@ class WebSocketClient
 
     public function __destruct()
     {
-        if ($this->client !== null) {
+        if ($this->client === null) {
+            return;
+        }
+
+        try {
             $this->shutdown(true, 1000, '', false);
+        } catch (Throwable) {
+            // 析构中抛异常是致命错误
         }
     }
 }

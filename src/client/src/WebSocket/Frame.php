@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Larmias\Client\WebSocket;
 
 use RuntimeException;
+use function in_array;
+use function intdiv;
+use function str_repeat;
 
 class Frame
 {
@@ -62,6 +65,8 @@ class Frame
 
     public function encode(): string
     {
+        $this->assertControlFrameValid();
+
         $frame = '';
 
         $firstByte = ($this->fin ? 0x80 : 0x00);
@@ -113,6 +118,18 @@ class Frame
         $frame->setRsv3(($firstByte & 0x10) >> 4);
         $frame->setOpcode($firstByte & 0x0F);
 
+        $opcode = $frame->getOpcode();
+        if (!in_array($opcode, [
+            self::OPCODE_CONTINUATION,
+            self::OPCODE_TEXT,
+            self::OPCODE_BINARY,
+            self::OPCODE_CLOSE,
+            self::OPCODE_PING,
+            self::OPCODE_PONG,
+        ], true)) {
+            throw new RuntimeException('Invalid WebSocket frame: unsupported opcode ' . $opcode);
+        }
+
         $secondByte = ord($data[1]);
         $frame->setMasked(($secondByte & 0x80) !== 0);
 
@@ -129,8 +146,16 @@ class Frame
             if (strlen($data) < 10) {
                 throw new RuntimeException('Invalid WebSocket frame: incomplete length');
             }
+            // RFC 6455：64 位长度的最高位必须为 0
+            if ((ord($data[2]) & 0x80) !== 0) {
+                throw new RuntimeException('Invalid WebSocket frame: payload length exceeds 63 bits');
+            }
             $payloadLen = unpack('J', substr($data, 2, 8))[1];
             $offset = 10;
+        }
+
+        if ($opcode >= 0x8 && (!$frame->isFin() || $payloadLen > 125)) {
+            throw new RuntimeException('Invalid WebSocket frame: malformed control frame');
         }
 
         if ($frame->isMasked()) {
@@ -181,15 +206,32 @@ class Frame
 
     protected function applyMask(string $data, string $mask): string
     {
-        $masked = '';
-        $dataLen = strlen($data);
-        $maskLen = strlen($mask);
-
-        for ($i = 0; $i < $dataLen; $i++) {
-            $masked .= $data[$i] ^ $mask[$i % $maskLen];
+        $length = strlen($data);
+        $maskLength = strlen($mask);
+        if ($length === 0 || $maskLength === 0) {
+            return $data;
         }
 
-        return $masked;
+        // 整串按字节异或，避免逐字节循环
+        return $data ^ substr(str_repeat($mask, intdiv($length, $maskLength) + 1), 0, $length);
+    }
+
+    /**
+     * RFC 6455：控制帧不得分片，payload 不得超过 125 字节
+     */
+    private function assertControlFrameValid(): void
+    {
+        if ($this->opcode < 0x8) {
+            return;
+        }
+
+        if (!$this->fin) {
+            throw new RuntimeException('Control frames must not be fragmented');
+        }
+
+        if (strlen($this->payload) > 125) {
+            throw new RuntimeException('Control frame payload must not exceed 125 bytes');
+        }
     }
 
     public function isFin(): bool
@@ -303,6 +345,11 @@ class Frame
     public function isPong(): bool
     {
         return $this->opcode === self::OPCODE_PONG;
+    }
+
+    public function isControl(): bool
+    {
+        return $this->opcode >= 0x8;
     }
 
     public function getCloseCode(): int

@@ -5,8 +5,8 @@
 ## 主要特性
 
 - TCP 客户端：连接管理、收发数据、心跳、断线重连、自定义协议
-- HTTP 客户端：PSR-7 响应、JSON/表单、文件上传下载、重定向、SSE 流式响应
-- WebSocket 客户端：握手、帧编解码、Ping/Pong、关闭握手、自动重连
+- HTTP 客户端：PSR-7 响应、JSON/表单、文件上传下载、重定向、Cookie、SSE 流式响应
+- WebSocket 客户端：握手、帧编解码、分片重组、Ping/Pong、关闭握手、心跳与自动重连
 - 同步/异步双模式：无事件循环时可同步使用，接入 Swoole / Workerman 事件循环后可异步使用
 - 连接池代理：TCP 客户端支持通过连接池复用连接，并在协程上下文中保持连接
 
@@ -45,6 +45,7 @@ TCP 与 WebSocket 客户端共用一组事件名，定义在 `Larmias\Client\Con
 | `Constants::EVENT_DATA` | `data` | 收到一包数据时触发 |
 | `Constants::EVENT_RECONNECT` | `reconnect` | 重连成功后触发 |
 | `Constants::EVENT_CLOSE` | `close` | 连接关闭时触发 |
+| `Constants::EVENT_ERROR` | `error` | 连接或协议处理异常时触发，回调参数为 `Throwable` |
 
 可以通过 `on()` 注册，也可以在构造参数里通过 `event` 一次传入：
 
@@ -104,5 +105,6 @@ class PipeProtocol extends TextProtocol
 - 连接失败会抛出 `Larmias\Contracts\Client\ClientException`（底层 socket 创建失败）。
 - URL / URI 非法、参数不合法会抛出 `InvalidArgumentException`。
 - 请求超时、响应不完整、流式模式缺少事件循环等会抛出 `RuntimeException`。
+- 协议解析失败会触发 `error` 事件并关闭连接（同步与异步模式一致）。
 
 建议在使用完成后调用 `close()` 或 `destroy()` 主动释放连接；客户端析构时也会尝试关闭底层连接。

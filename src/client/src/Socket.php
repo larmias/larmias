@@ -6,9 +6,24 @@ namespace Larmias\Client;
 
 use Larmias\Contracts\Client\ClientException;
 use Larmias\Contracts\Client\SocketInterface;
+use function in_array;
+use function str_contains;
 
 class Socket implements SocketInterface
 {
+    /**
+     * 这些错误说明目标明确不可达，重试同一目标不会成功
+     * @var int[]
+     */
+    private const NON_RETRYABLE_ERRNO = [
+        111,   // ECONNREFUSED (Linux/macOS)
+        101,   // ENETUNREACH (Linux/macOS)
+        113,   // EHOSTUNREACH (Linux/macOS)
+        10061, // WSAECONNREFUSED (Windows)
+        10051, // WSAENETUNREACH (Windows)
+        10065, // WSAEHOSTUNREACH (Windows)
+    ];
+
     /**
      * @var resource
      */
@@ -98,30 +113,8 @@ class Socket implements SocketInterface
             return '';
         }
 
-        return $data;
-    }
 
-    /** Limit one blocking read without changing the configured timeout for later I/O. */
-    public function recvWithTimeout(int $length, float $remaining): string|false
-    {
-        if (!is_resource($this->socket)) {
-            return $this->recv($length);
-        }
-        $timeout = (float)$this->options['rw_timeout'];
-        if ($timeout <= 0) {
-            $timeout = (float)ini_get('default_socket_timeout');
-        }
-        $limit = $timeout > 0 ? min($remaining, $timeout) : $remaining;
-        $microseconds = max(1, (int)ceil($limit * 1000000));
-        stream_set_timeout($this->socket, intdiv($microseconds, 1000000), $microseconds % 1000000);
-        try {
-            return $this->recv($length);
-        } finally {
-            if (is_resource($this->socket)) {
-                $seconds = (int)$timeout;
-                stream_set_timeout($this->socket, $seconds, (int)(($timeout - $seconds) * 1000000));
-            }
-        }
+        return $data;
     }
 
     /**
@@ -183,8 +176,8 @@ class Socket implements SocketInterface
      */
     protected function createSocket(string $host, int $port, float $timeout = 0): mixed
     {
-        $socket = function () use ($host, $port, $timeout) {
-            set_error_handler(fn() => null);
+        $socket = function (float $attemptTimeout) use ($host, $port) {
+            set_error_handler(fn() => false);
             $context = null;
             if (!empty($this->options['context'])) {
                 $context = stream_context_create($this->options['context']);
@@ -192,7 +185,7 @@ class Socket implements SocketInterface
             $scheme = $this->options['ssl'] ? 'ssl://' : 'tcp://';
             $conn = stream_socket_client(
                 $scheme . $host . ':' . $port, $errCode, $errMsg,
-                $timeout, STREAM_CLIENT_CONNECT, $context
+                $attemptTimeout, STREAM_CLIENT_CONNECT, $context
             );
             restore_error_handler();
             if (!is_resource($conn)) {
@@ -202,18 +195,47 @@ class Socket implements SocketInterface
         };
 
         $beginTime = microtime(true);
+        $lastError = null;
 
         while (true) {
+            // 单次尝试只能用剩余预算，否则多次重试会让总耗时成倍超出 $timeout
+            $remaining = $timeout > 0 ? $timeout - (microtime(true) - $beginTime) : $timeout;
+            if ($timeout > 0 && $remaining <= 0) {
+                throw $lastError ?? new ClientException('Connection timed out');
+            }
+
             try {
-                return $this->setSocketOptions($socket(), $this->options);
+                return $this->setSocketOptions($socket($remaining), $this->options);
             } catch (ClientException $e) {
-                // $timeout 是 float，`0.0 === 0` 为 false，必须用大小比较判断"不重试"
-                if ($timeout <= 0 || microtime(true) - $beginTime >= $timeout) {
+                $lastError = $e;
+                // 被拒绝、不可达或域名解析失败时重试不会成功，直接抛出，避免白等满 $timeout
+                if ($timeout <= 0 || !$this->isRetryableConnectError($e)) {
                     throw $e;
                 }
-                usleep(100000);
+                $remaining = $timeout - (microtime(true) - $beginTime);
+                if ($remaining <= 0) {
+                    throw $e;
+                }
+                usleep((int)min(100000, $remaining * 1000000));
             }
         }
+    }
+
+    /**
+     * 连接失败是否值得重试
+     * @param ClientException $e
+     * @return bool
+     */
+    protected function isRetryableConnectError(ClientException $e): bool
+    {
+        // ClientException 把 errno 存在 errCode 上，getCode() 恒为 0
+        $code = $e->getErrCode();
+        if (in_array($code, self::NON_RETRYABLE_ERRNO, true)) {
+            return false;
+        }
+
+        // errCode 为 0 通常是 DNS 解析失败，重试同样不会成功
+        return !($code === 0 && str_contains($e->getMessage(), 'getaddrinfo'));
     }
 
     protected function setSocketOptions(mixed $socket, array $options): mixed

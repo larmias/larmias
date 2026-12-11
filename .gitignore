@@ -3,7 +3,7 @@
 /vendor
 /package
 /runtime
-/tests/App/runtime/assistant/
+/tests/App/runtime/
 /projects
 *.log
 .workbuddy

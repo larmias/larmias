@@ -57,12 +57,17 @@ class ProtocolHandler
                     $this->currPackageLen = $this->protocol->input($this->buffer->toString());
                 }
 
-                if ($this->currPackageLen <= 0 || $this->currPackageLen > $this->buffer->size()) {
+                if ($this->currPackageLen <= 0) {
                     break;
                 }
 
+                // 必须在等待更多数据之前检查，否则超长声明长度会被无限缓冲
                 if ($this->maxPackageSize > 0 && $this->currPackageLen > $this->maxPackageSize) {
                     throw new ProtocolException('Error package length = ' . $this->currPackageLen);
+                }
+
+                if ($this->currPackageLen > $this->buffer->size()) {
+                    break;
                 }
 
                 $packageData = $this->buffer->peek(0, $this->currPackageLen);
@@ -110,6 +115,15 @@ class ProtocolHandler
     public function getMaxPackageSize(): int
     {
         return $this->maxPackageSize;
+    }
+
+    /**
+     * 缓冲区里是否还有未组成完整包的数据
+     * @return bool
+     */
+    public function hasPendingBuffer(): bool
+    {
+        return !$this->buffer->isEmpty();
     }
 
     /**

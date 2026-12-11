@@ -6,17 +6,22 @@ namespace Larmias\Client;
 
 use Closure;
 use InvalidArgumentException;
+use Larmias\Client\Http\CookieJar;
 use Larmias\Client\Http\Protocol;
 use Larmias\Client\Http\Response;
 use Larmias\Client\Http\StreamParser;
+use Larmias\Client\Traits\AssertsHttpTokens;
 use Larmias\Contracts\ProtocolInterface;
 use Larmias\Support\ProtocolHandler;
+use Larmias\Support\Traits\HasEvents;
 use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
 use Throwable;
 
 class HttpClient
 {
+    use HasEvents, AssertsHttpTokens;
+
     protected array $options = [
         'host' => '127.0.0.1',
         'port' => 80,
@@ -35,6 +40,7 @@ class HttpClient
         'stream' => false,
         'stream_callback' => null,
         'async' => false,
+        'cookies' => false,
     ];
 
     protected ?TcpClient $client = null;
@@ -45,6 +51,8 @@ class HttpClient
     protected ?StreamParser $streamParser = null;
 
     protected ?Closure $streamCallback = null;
+
+    private ?CookieJar $cookieJar = null;
 
     public function __construct(array $options = [])
     {
@@ -63,11 +71,15 @@ class HttpClient
             throw new InvalidArgumentException('Invalid URL: ' . $url);
         }
 
-        $scheme = strtolower($parsedUrl['scheme'] ?? 'http');
+        $scheme = strtolower((string)($parsedUrl['scheme'] ?? 'http'));
+        if (!in_array($scheme, ['http', 'https'], true)) {
+            throw new InvalidArgumentException('Unsupported URL scheme: ' . $scheme);
+        }
         $host = (string)$parsedUrl['host'];
         $defaultPort = $scheme === 'https' ? 443 : 80;
         $port = (int)($parsedUrl['port'] ?? $defaultPort);
-        $path = $parsedUrl['path'] ?? '/';
+        $cookiePath = $parsedUrl['path'] ?? '/';
+        $path = $cookiePath;
 
         $query = $this->mergeQuery($parsedUrl['query'] ?? '', (array)$options['query']);
         if ($query !== '' || isset($parsedUrl['query'])) {
@@ -109,6 +121,18 @@ class HttpClient
             $this->setHeader($headers, 'Host', $host . ($port === $defaultPort ? '' : ':' . $port));
         }
 
+        if (!$this->hasHeader($headers, 'User-Agent')) {
+            $this->setHeader($headers, 'User-Agent', 'Larmias-HttpClient');
+        }
+
+        $useCookies = !empty($options['cookies']);
+        if ($useCookies && !$this->hasHeader($headers, 'Cookie')) {
+            $cookie = $this->getCookieJar()->headerFor($host, $cookiePath, $scheme === 'https');
+            if ($cookie !== '') {
+                $this->setHeader($headers, 'Cookie', $cookie);
+            }
+        }
+
         $stream = (bool)$options['stream'];
         $timeout = (float)($options['timeout'] ?? 3);
         $asyncRead = !$stream && Runtime::getEventLoop() !== null && Runtime::isCo()
@@ -148,7 +172,16 @@ class HttpClient
         $isHead = $method === 'HEAD';
         $this->closeStream();
 
-        $defaultProtocol = $isHead || ($options['protocol'] ?? Protocol::class) === Protocol::class;
+        // 不能用 ??：显式传入的 null 会被当成"未设置"，必须直接取值再判断
+        $protocol = $options['protocol'];
+        if ($protocol === null) {
+            $protocol = Protocol::class;
+        }
+        if (!is_string($protocol)) {
+            throw new InvalidArgumentException('protocol must be a class name string');
+        }
+
+        $defaultProtocol = $isHead || $protocol === Protocol::class;
         $tcpOptions = [
             'host' => $host,
             'port' => $port,
@@ -163,6 +196,17 @@ class HttpClient
 
         if ($stream && Runtime::getEventLoop() === null) {
             throw new RuntimeException('Stream request requires an event loop');
+        }
+
+        // 需要等响应头到达才能返回真实状态码，非协程环境无法让出执行权
+        if ($stream && !Runtime::isCo()) {
+            throw new RuntimeException('Stream request requires a coroutine runtime');
+        }
+
+        // awaitStreamResponse() 靠 Runtime::sleep() 让出执行权，没有定时器时它是空操作，
+        // 等待响应头会退化成忙等直到超时
+        if ($stream && Runtime::getTimer() === null) {
+            throw new RuntimeException('Stream request requires a timer');
         }
 
         $client = new TcpClient($tcpOptions);
@@ -180,6 +224,8 @@ class HttpClient
 
         if ($stream) {
             $this->client = $client;
+            // 连接与等待响应头共用同一个截止时间，否则最坏耗时会翻倍
+            $deadline = $timeout > 0 ? microtime(true) + $timeout : 0.0;
             try {
                 $client->connect();
                 if ($this->client !== $client) {
@@ -187,7 +233,7 @@ class HttpClient
                 }
                 $this->initStream($options);
                 $client->send($request);
-                return new Response(200, [], '');
+                return $this->awaitStreamResponse($client, $deadline);
             } catch (Throwable $e) {
                 if ($this->client === $client) {
                     $this->closeStream();
@@ -202,14 +248,14 @@ class HttpClient
         $this->requests[$id] = $client;
         try {
             $client->connect();
-            $custom = $defaultProtocol ? null : new $options['protocol']();
+            $custom = $defaultProtocol ? null : new $protocol();
             if (!isset($this->requests[$id]) || !$client->send($custom ? $custom->pack($request) : $request)) {
                 throw new RuntimeException('HTTP request send failed');
             }
             if ($asyncRead) {
                 $client->setOptions(['async' => true, 'buffered_recv' => true]);
             }
-            $response = $this->readResponse($client, $asyncRead, $isHead, $timeout, $custom);
+            $response = $this->readResponse($client, $asyncRead, $isHead, $timeout, $custom, $options['sink'] ?? null);
         } finally {
             unset($this->requests[$id]);
             $client->destroy();
@@ -217,6 +263,10 @@ class HttpClient
 
         if (!$response instanceof ResponseInterface) {
             throw new RuntimeException('Failed to get valid HTTP response');
+        }
+
+        if ($useCookies) {
+            $this->getCookieJar()->store($response->getHeader('Set-Cookie'), $host, $cookiePath);
         }
 
         return $this->handleRedirects($response, $url, $options);
@@ -274,27 +324,50 @@ class HttpClient
             'files' => $files,
             'form_data' => (array)($options['form_data'] ?? []),
         ];
-        unset($options['form_data'], $options['json']);
+        // 必须显式置空：request() 会用实例默认值补齐未设置的键，只 unset 挡不住实例级 json
+        $options['json'] = null;
+        unset($options['form_data']);
         return $this->request($url, array_merge($options, ['method' => 'POST']));
     }
 
     /**
-     * 下载文件到本地路径
+     * 下载文件到本地路径，响应体直接流式写入磁盘，不进内存
      */
     public function download(string $url, string $savePath, array $options = []): ResponseInterface
     {
-        $response = $this->request($url, $options);
-        $body = (string)$response->getBody();
-        if ($body !== '') {
-            $directory = dirname($savePath);
-            if (!is_dir($directory) && !mkdir($directory, 0777, true)) {
-                throw new RuntimeException('Failed to create directory: ' . $directory);
-            }
-            if (file_put_contents($savePath, $body) === false) {
-                throw new RuntimeException('Failed to write file: ' . $savePath);
-            }
+        $directory = dirname($savePath);
+        if (!is_dir($directory) && !mkdir($directory, 0755, true)) {
+            throw new RuntimeException('Failed to create directory: ' . $directory);
         }
+
+        // 先写临时文件，成功后再改名，避免失败时在目标路径留下空文件或半截内容
+        $temporaryPath = $savePath . '.part';
+        $handle = fopen($temporaryPath, 'wb');
+        if ($handle === false) {
+            throw new RuntimeException('Failed to open file: ' . $temporaryPath);
+        }
+
+        try {
+            $options['sink'] = $handle;
+            $response = $this->request($url, $options);
+        } catch (Throwable $e) {
+            fclose($handle);
+            @unlink($temporaryPath);
+            throw $e;
+        }
+
+        fclose($handle);
+        if (!rename($temporaryPath, $savePath)) {
+            @unlink($temporaryPath);
+            throw new RuntimeException('Failed to write file: ' . $savePath);
+        }
+
         return $response;
+    }
+
+    public function getCookieJar(): CookieJar
+    {
+        return $this->cookieJar ??= new CookieJar();
     }
 
     public function getOptions(): array
@@ -355,12 +428,42 @@ class HttpClient
         $client = $this->client;
 
         $client->on(Constants::EVENT_CLOSE, function () use ($client, $parser): void {
-            if ($this->client === $client) {
+            if ($this->client !== $client) {
+                return;
+            }
+            try {
                 $parser->finish();
+            } catch (Throwable $e) {
+                // 服务端提前断开属于流式请求的常态，异常不能逃进事件循环
+                $this->fireEvent(Constants::EVENT_ERROR, $e);
+            } finally {
+                // 底层连接已关闭，这里只释放引用，避免 getClient() 继续返回已销毁的客户端
+                $this->client = null;
+                $this->streamParser = null;
+                $this->streamCallback = null;
+            }
+        });
+        $client->on(Constants::EVENT_ERROR, function (Throwable $e) use ($client): void {
+            // 底层协议/解析错误必须原样转发，否则只会被转换后的 "Truncated HTTP response" 覆盖
+            if ($this->client === $client) {
+                $this->fireEvent(Constants::EVENT_ERROR, $e);
             }
         });
         $client->on(Constants::EVENT_DATA, function (mixed $data) use ($parser, $callback, $client): void {
-            foreach ($parser->push((string)$data) as $event) {
+            try {
+                $events = $parser->push((string)$data);
+            } catch (Throwable $e) {
+                // 解析失败时原始错误要保留下来，异常不能逃进事件循环
+                $this->fireEvent(Constants::EVENT_ERROR, $e);
+                $client->close();
+                return;
+            }
+
+            foreach ($events as $event) {
+                // 响应头由 request() 返回，不能再混进流式回调
+                if ($event instanceof Response) {
+                    continue;
+                }
                 call_user_func($callback, $event, $client);
             }
             if ($parser->isComplete()) {
@@ -369,11 +472,45 @@ class HttpClient
         });
     }
 
+    /**
+     * 等响应头到达后返回真实响应，调用方才能拿到状态码与响应头
+     * @param float $deadline 绝对截止时间（microtime），0 表示不限
+     */
+    private function awaitStreamResponse(TcpClient $client, float $deadline): ResponseInterface
+    {
+        $parser = $this->streamParser;
+
+        while ($parser->getResponse() === null) {
+            if ($this->client !== $client || !$client->isConnected()) {
+                throw new RuntimeException('HTTP stream closed before response headers');
+            }
+            if ($deadline > 0 && microtime(true) >= $deadline) {
+                throw new RuntimeException('HTTP response timed out');
+            }
+            Runtime::sleep(0.01);
+        }
+
+        return $parser->getResponse();
+    }
+
     protected function buildRequest(string $method, string $path, array $headers, string $body, string $version): string
     {
+        $this->assertToken('method', $method);
+        $this->assertNoCrlf('path', $path);
+        if (preg_match('/^\d\.\d$/', $version) !== 1) {
+            throw new InvalidArgumentException('Invalid HTTP version: ' . $version);
+        }
+
         $request = sprintf('%s %s HTTP/%s', $method, $path, $version) . "\r\n";
         foreach ($headers as $name => $value) {
-            $request .= sprintf('%s: %s', $name, is_array($value) ? implode(', ', $value) : $value) . "\r\n";
+            $this->assertToken('header name', (string)$name);
+            $values = is_array($value) ? $value : [$value];
+            foreach ($values as $item) {
+                $this->assertNoCrlf('header value of ' . $name, (string)$item);
+            }
+            // Cookie 多值必须用 '; ' 分隔，其余头按 RFC 7230 用 ', '
+            $separator = strcasecmp((string)$name, 'Cookie') === 0 ? '; ' : ', ';
+            $request .= sprintf('%s: %s', $name, implode($separator, $values)) . "\r\n";
         }
         return $request . "\r\n" . $body;
     }
@@ -412,7 +549,42 @@ class HttpClient
 
         $options['query'] = [];
         $options['_redirect_count'] = $redirects + 1;
-        return $this->request($this->resolveRedirectUrl($url, $location), $options);
+
+        $target = $this->resolveRedirectUrl($url, $location);
+        // 跨源跳转不能带上原站点的凭据
+        if ($this->originOf($target) !== $this->originOf($url)) {
+            $options['headers'] = $this->removeHeader(
+                (array)($options['headers'] ?? []),
+                ['Authorization', 'Proxy-Authorization', 'Cookie']
+            );
+            $options['auth'] = null;
+        }
+
+        // 上一跳的响应体已经写进 sink，跳转后必须清空，否则最终内容会追加在后面
+        if (is_resource($options['sink'] ?? null)) {
+            rewind($options['sink']);
+            ftruncate($options['sink'], 0);
+        }
+
+        return $this->request($target, $options);
+    }
+
+    /**
+     * 归一化的 scheme://host:port，用于判断跳转是否跨源
+     * @param string $url
+     * @return string
+     */
+    protected function originOf(string $url): string
+    {
+        $parsed = parse_url($url);
+        if ($parsed === false || !isset($parsed['host'])) {
+            return '';
+        }
+
+        $scheme = strtolower((string)($parsed['scheme'] ?? 'http'));
+        $port = (int)($parsed['port'] ?? ($scheme === 'https' ? 443 : 80));
+
+        return $scheme . '://' . strtolower((string)$parsed['host']) . ':' . $port;
     }
 
     /**
@@ -501,9 +673,13 @@ class HttpClient
         return $body . '--' . $boundary . '--' . "\r\n";
     }
 
-    private function readResponse(TcpClient $client, bool $async, bool $head, float $timeout, ?ProtocolInterface $custom): mixed
+    private function readResponse(TcpClient $client, bool $async, bool $head, float $timeout, ?ProtocolInterface $custom, mixed $sink = null): mixed
     {
-        $protocol = $custom === null ? new Protocol($head) : null;
+        if ($custom !== null && is_resource($sink)) {
+            throw new InvalidArgumentException('sink is not supported with a custom protocol');
+        }
+
+        $protocol = $custom === null ? new Protocol($head, $sink) : null;
         $handler = $custom === null ? null : new ProtocolHandler($custom);
         $socket = $client->getSocket();
         $deadline = $timeout > 0 ? hrtime(true) / 1e9 + $timeout : null;

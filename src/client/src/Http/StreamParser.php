@@ -8,6 +8,9 @@ use RuntimeException;
 
 class StreamParser
 {
+    /** 响应头块大小上限，防止异常服务端让客户端无限缓冲头部 */
+    private const MAX_HEADER_SIZE = 65536;
+
     private string $buffer = '';
     private bool $headersParsed = false;
     private bool $chunked = false;
@@ -17,9 +20,16 @@ class StreamParser
     private ?int $chunkSize = null;
     private ?int $remaining = null;
     private string $sseBuffer = '';
+    private ?Response $response = null;
 
     public function __construct(private bool $head = false, private bool $decodeSse = true)
     {
+    }
+
+    /** 已解析出的响应头，流式请求用它返回真实状态码与响应头 */
+    public function getResponse(): ?Response
+    {
+        return $this->response;
     }
 
     /** @return array<int, Response|SseEvent|string> */
@@ -30,7 +40,14 @@ class StreamParser
         while (!$this->headersParsed) {
             $end = $this->findBlockEnd($this->buffer);
             if ($end === null) {
+                // 还没看到头部结束符，此时 buffer 里全是头部字节
+                if (strlen($this->buffer) > self::MAX_HEADER_SIZE) {
+                    throw new RuntimeException('HTTP response headers too large');
+                }
                 return [];
+            }
+            if ($end[0] > self::MAX_HEADER_SIZE) {
+                throw new RuntimeException('HTTP response headers too large');
             }
             $header = substr($this->buffer, 0, $end[0]);
             $this->buffer = substr($this->buffer, $end[0] + $end[1]);
@@ -54,6 +71,7 @@ class StreamParser
                 $headers[$firstName][] = trim($value);
             }
             $response = new Response($status, $headers, '', $match[1], $match[3] ?? null);
+            $this->response = $response;
             $events[] = $response;
             $this->headersParsed = true;
             $this->complete = $this->head || in_array($status, [101, 204, 304], true);

@@ -5,9 +5,9 @@
 ## 主要特性
 
 - 同步 `send()` / `recv()` / `sendAndRecv()`，超时可控制
-- `connect` / `data` / `close` / `reconnect` 事件
+- `connect` / `data` / `close` / `reconnect` / `error` 事件
 - 心跳探测与自动重连
-- 自定义协议处理粘包/拆包
+- 自定义协议处理粘包/拆包，可限制单包大小
 - 事件循环下的异步收发与协程挂起
 - SSL 连接与连接池代理
 
@@ -34,7 +34,7 @@ $response = $client->sendAndRecv('ping');
 $client->close();
 ```
 
-`connect()` 在已连接时不会重复建连；`send()` 返回写入字节数，`false` 表示发送失败；`recv()` 返回解包后的数据，超时或未连接返回 `false`。
+`connect()` 在已连接时不会重复建连；`send()` 返回写入字节数，`false` 表示发送失败；`recv()` 返回解包后的数据，超时或未连接返回 `false`。建连失败抛出 `ClientException`：连接被拒绝、目标不可达或域名解析失败会立即抛出，不再重试；其余错误（如连接超时）会在 `timeout` 预算内重试。
 
 ## 配置项
 
@@ -55,13 +55,15 @@ $client->close();
 | `ping_handler` | `null` | 自定义心跳回调，设置后覆盖默认逻辑 |
 | `ping_timeout` | `1.0` | 心跳等待超时（秒） |
 | `break_reconnect` | `false` | 被动断开后是否自动重连 |
-| `async` | `false` | 启用异步模式，需要事件循环 |
+| `async` | `false` | `null` 表示自动：存在事件循环且处于协程时启用异步；`true` 请求异步，仍需事件循环 |
+| `buffered_recv` | `false` | 异步模式下缓冲已到达的数据，等待协程注册接收 |
 | `sync_notify` | `true` | 异步发送时等待写缓冲排空 |
 | `event` | `[]` | 事件名到回调的映射 |
 | `ssl` | `false` | 是否使用 SSL 连接 |
+| `context` | `[]` | 创建 socket 时使用的 stream context |
 | `wait_sleep` | `0.01` | 同步空读时的等待间隔（秒） |
 
-可通过 `setOptions()` / `getOptions()` 在运行时调整，`getSocket()` 可获取底层 socket。
+`blocking`、`read_buffer_size`、`write_buffer_size` 等选项会透传给底层 socket。可通过 `setOptions()` / `getOptions()` 在运行时调整，`getSocket()` 可获取底层 socket。
 
 ## 自定义协议
 
@@ -122,6 +124,10 @@ $client->on(Constants::EVENT_CLOSE, function () {
     echo "closed\n";
 });
 
+$client->on(Constants::EVENT_ERROR, function (\Throwable $e) {
+    echo "error: {$e->getMessage()}\n";
+});
+
 $client->on(Constants::EVENT_RECONNECT, function () {
     echo "reconnected\n";
 });
@@ -140,6 +146,8 @@ $client = new TcpClient([
     ],
 ]);
 ```
+
+`error` 事件在异步模式下协议解析失败时触发，回调参数为 `Throwable`，随后连接关闭。
 
 ## 心跳与重连
 
@@ -164,7 +172,7 @@ echo $client->isLastPongMatched() ? 'pong matched' : 'pong mismatched';
 $client->reconnect();
 ```
 
-`close()` 只关闭连接；`destroy()` 关闭并释放资源，当 `break_reconnect` 为 `true` 时 `destroy(false)` 会触发重连。
+`close()` 与 `destroy(true)` 只关闭连接，不触发重连；`destroy(false)` 在 `break_reconnect` 为 `true` 时重连。重连成功才触发 `reconnect` 事件。
 
 ## 异步与协程
 
@@ -197,7 +205,9 @@ $client->recv([
 ]);
 ```
 
-在协程环境中可直接 `recv()`，当前协程会挂起等待数据或超时；超时会抛出 `RuntimeException`。`buffered_recv` 选项用于把数据缓冲到队列，避免协程尚未注册等待者时丢包。
+`async` 为 `null` 时，存在事件循环且当前处于协程即启用异步；模式在连接建立时确定，之后可通过 `setOptions()` 切换。协程中直接 `recv()` 会挂起当前协程；启用 `buffered_recv` 可避免数据先于等待者到达时丢包，此时读取超时会抛出 `RuntimeException`。同步 `recv()` 超时仍返回 `false`。
+
+从异步切回同步时，已解码但未取走的数据会转存到同步队列；如果异步协议缓冲区里还有没拼完的半个包，切换会抛出 `RuntimeException`（字节流会从帧中部开始而永久失步），需要在帧边界再切。
 
 ## SSL 连接
 
