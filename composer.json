@@ -223,6 +223,7 @@
             "providers": [
                 "Larmias\\Pipeline\\Providers\\PipelineServiceProvider",
                 "Larmias\\Ai\\Providers\\AiServiceProvider",
+                "Larmias\\Ai\\Mcp\\Server\\Providers\\McpServerServiceProvider",
                 "Larmias\\AsyncQueue\\Providers\\QueueServiceProvider",
                 "Larmias\\Auth\\Providers\\AuthServiceProvider",
                 "Larmias\\Cache\\Providers\\CacheServiceProvider",

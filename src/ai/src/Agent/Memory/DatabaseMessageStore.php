@@ -34,6 +34,8 @@ class DatabaseMessageStore implements MessageStoreInterface
 
     protected ?string $connection;
 
+    protected string $agent;
+
     /**
      * @param array<string, mixed> $config
      */
@@ -41,6 +43,7 @@ class DatabaseMessageStore implements MessageStoreInterface
     {
         $this->table = (string) ($config['table'] ?? self::DEFAULT_TABLE);
         $this->connection = isset($config['connection']) ? (string) $config['connection'] : null;
+        $this->agent = (string) ($config['agent'] ?? '');
     }
 
     public function loadActive(string $threadId): array
@@ -82,7 +85,8 @@ class DatabaseMessageStore implements MessageStoreInterface
     public function append(string $threadId, Message $message): void
     {
         try {
-            $this->query()->insert([
+            $this->rawQuery()->insert([
+                'agent' => $this->agent,
                 'thread_id' => $threadId,
                 'message_id' => $message->getId(),
                 'role' => (string) $message->getRole(),
@@ -143,6 +147,14 @@ class DatabaseMessageStore implements MessageStoreInterface
     }
 
     protected function query(): Query
+    {
+        return $this->rawQuery()->where('agent', $this->agent);
+    }
+
+    /**
+     * 不带 Agent 过滤的查询，插入时使用.
+     */
+    protected function rawQuery(): Query
     {
         /** @var Query $query */
         $query = $this->db->newQuery($this->db->connection($this->connection));

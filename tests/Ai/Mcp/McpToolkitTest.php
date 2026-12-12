@@ -88,7 +88,7 @@ class McpToolkitTest extends McpTestCase
             $toolkit = new McpToolkit(
                 'fake',
                 $this->client($this->transport([$this->toolItem('search')])),
-                new CallSequencer(),
+                $this->sequencer(),
                 'gh.',
                 '远程检索服务的用法说明'
             );
@@ -116,7 +116,7 @@ class McpToolkitTest extends McpTestCase
     public function testZeroCacheTtlRefetchesToolList(): void
     {
         $transport = $this->transport([$this->toolItem('search')], 2);
-        $toolkit = new McpToolkit('fake', $this->client($transport), new CallSequencer(), null, null, 0.0);
+        $toolkit = new McpToolkit('fake', $this->client($transport), $this->sequencer(), null, null, 0.0);
 
         $toolkit->tools();
         $toolkit->tools();
@@ -129,7 +129,7 @@ class McpToolkitTest extends McpTestCase
         $toolkit = new McpToolkit(
             'down',
             static fn (): McpClient => throw new McpException('unreachable'),
-            new CallSequencer()
+            $this->sequencer()
         );
 
         $this->expectException(AiException::class);
@@ -143,7 +143,7 @@ class McpToolkitTest extends McpTestCase
         $toolkit = new McpToolkit(
             'down',
             static fn (): McpClient => throw new McpException('unreachable'),
-            new CallSequencer(),
+            $this->sequencer(),
             null,
             null,
             60.0,
@@ -162,7 +162,7 @@ class McpToolkitTest extends McpTestCase
     {
         // 初始化与 tools/list 有应答，tools/call 没有应答，调用时抛 McpException
         $transport = $this->transport([$this->toolItem('search')], 1, 0);
-        $toolkit = new McpToolkit('fake', $this->client($transport), new CallSequencer(), null, null, 60.0, false);
+        $toolkit = new McpToolkit('fake', $this->client($transport), $this->sequencer(), null, null, 60.0, false);
         $tool = $toolkit->tools()[0];
 
         $tool->setInputs(['query' => 'hello']);
@@ -180,7 +180,7 @@ class McpToolkitTest extends McpTestCase
         $toolkit = new McpToolkit(
             'fake',
             $this->client($this->transport([$this->toolItem('a.b'), $this->toolItem('a/b')])),
-            new CallSequencer(),
+            $this->sequencer(),
             'x.'
         );
 
@@ -216,9 +216,104 @@ class McpToolkitTest extends McpTestCase
         $this->assertSame(['fake', 'fake'], $sequencer->keys);
     }
 
+    public function testAddedLocalToolsAreClonedOnEveryResolve(): void
+    {
+        $toolkit = $this->toolkit($this->transport([]));
+        $toolkit->add(new SampleTool(new SampleService('local')));
+
+        $first = $toolkit->tools()[0];
+        $second = $toolkit->tools()[0];
+
+        $this->assertNotSame($first, $second);
+        $this->assertSame('sample_lookup', $first->getName());
+    }
+
+    public function testDestructiveToolsRequireApproval(): void
+    {
+        $item = $this->toolItem('search');
+        $item['annotations'] = ['destructiveHint' => true];
+
+        $tool = $this->toolkit($this->transport([$item]))->tools()[0];
+
+        $this->assertSame(true, $tool->requiresApproval());
+    }
+
+    public function testToolsWithoutAnnotationsRequireApproval(): void
+    {
+        $tool = $this->toolkit($this->transport([$this->toolItem('search')]))->tools()[0];
+
+        // 协议默认 destructiveHint 为 true，未声明注解的工具按可能破坏处理
+        $this->assertSame(true, $tool->requiresApproval());
+    }
+
+    public function testReadOnlyToolsSkipApproval(): void
+    {
+        $item = $this->toolItem('search');
+        $item['annotations'] = ['readOnlyHint' => true];
+
+        $tool = $this->toolkit($this->transport([$item]))->tools()[0];
+
+        $this->assertSame(false, $tool->requiresApproval());
+    }
+
+    public function testNonDestructiveToolsSkipApproval(): void
+    {
+        $item = $this->toolItem('search');
+        $item['annotations'] = ['destructiveHint' => false];
+
+        $tool = $this->toolkit($this->transport([$item]))->tools()[0];
+
+        $this->assertSame(false, $tool->requiresApproval());
+    }
+
+    public function testApproveAllMarksRemoteTools(): void
+    {
+        $tool = $this->toolkit($this->transport([$this->toolItem('search')]))
+            ->approveAll()
+            ->tools()[0];
+
+        $this->assertSame(true, $tool->requiresApproval());
+    }
+
+    public function testEmbeddedResourceContentIsMappedToText(): void
+    {
+        $transport = new FakeMcpTransport(
+            [
+                'jsonrpc' => '2.0',
+                'id' => 1,
+                'result' => [
+                    'protocolVersion' => '2025-06-18',
+                    'capabilities' => ['tools' => []],
+                    'serverInfo' => ['name' => 'fake', 'version' => '1.0.0'],
+                ],
+            ],
+            ['jsonrpc' => '2.0', 'id' => 2, 'result' => ['tools' => [$this->toolItem('read')]]],
+            [
+                'jsonrpc' => '2.0',
+                'id' => 3,
+                'result' => [
+                    'content' => [[
+                        'type' => 'resource',
+                        'resource' => [
+                            'uri' => 'file:///notes.txt',
+                            'mimeType' => 'text/plain',
+                            'text' => 'embedded content',
+                        ],
+                    ]],
+                ],
+            ],
+        );
+
+        $tool = (new McpToolkit('fake', $this->client($transport), $this->sequencer()))->tools()[0];
+        $tool->setInputs(['query' => 'hello']);
+        $tool->execute();
+
+        $this->assertStringContainsString('embedded content', (string) $tool->getResult());
+    }
+
     protected function toolkit(FakeMcpTransport $transport): McpToolkit
     {
-        return new McpToolkit('fake', $this->client($transport), new CallSequencer());
+        return new McpToolkit('fake', $this->client($transport), $this->sequencer());
     }
 
     protected function client(FakeMcpTransport $transport): McpClient

@@ -16,9 +16,12 @@ use Larmias\Guzzle\Handler\CoroutineHandler;
 use NeuronAI\HttpClient\Curl\CurlHttpClient;
 use NeuronAI\HttpClient\Guzzle\GuzzleHttpClient;
 use NeuronAI\HttpClient\HttpClientInterface;
+use Psr\Log\LoggerInterface;
 use Throwable;
 
+use function array_map;
 use function class_exists;
+use function strtoupper;
 
 /**
  * 依据配置与当前运行环境选择 HTTP 客户端实现。
@@ -31,18 +34,24 @@ class HttpClientFactory
 
     /**
      * 创建 HTTP 客户端.
+     *
+     * @param bool $retry 是否按配置包装重试；MCP 传输必须关闭，工具调用重复执行会产生副作用
      */
-    public function make(): HttpClientInterface
+    public function make(bool $retry = true): HttpClientInterface
     {
         $driver = (string) $this->getConfig('http.client', 'auto');
+        // 探测一次即可：auto 分支与 native() 都会用到，重复探测会多建一个 channel
+        $supported = $this->supported();
 
-        return match ($driver) {
-            'larmias', 'native' => $this->native(),
+        $client = match ($driver) {
+            'larmias', 'native' => $this->native($supported),
             'guzzle' => $this->guzzle(),
             'curl' => $this->curl(),
-            'auto' => $this->supported() ? $this->native() : $this->curl(),
+            'auto' => $supported ? $this->native($supported) : $this->curl(),
             default => throw new AiException("Unsupported AI http client [{$driver}]."),
         };
+
+        return $retry ? $this->retry($client) : $client;
     }
 
     /**
@@ -64,7 +73,8 @@ class HttpClientFactory
         }
 
         try {
-            $this->container->get(ChannelFactoryInterface::class)->make(1);
+            // 探测用的 channel 用完即关，避免在常驻进程里堆积
+            $this->container->get(ChannelFactoryInterface::class)->make(1)->close();
 
             return true;
         } catch (Throwable) {
@@ -72,9 +82,9 @@ class HttpClientFactory
         }
     }
 
-    protected function native(): HttpClientInterface
+    protected function native(bool $supported): HttpClientInterface
     {
-        if (! $this->supported()) {
+        if (! $supported) {
             throw new AiException('The larmias http client requires an event loop and channel support.');
         }
 
@@ -124,5 +134,42 @@ class HttpClientFactory
     protected function getConfig(string $key, mixed $default = null): mixed
     {
         return $this->config->get('ai.' . $key, $default);
+    }
+
+    /**
+     * times 为 0 时不包装，保持零开销.
+     */
+    protected function retry(HttpClientInterface $client): HttpClientInterface
+    {
+        $times = (int) $this->getConfig('http.retry.times', 0);
+
+        if ($times <= 0) {
+            return $client;
+        }
+
+        $statuses = (array) $this->getConfig('http.retry.statuses', [429, 500, 502, 503, 504]);
+        $methods = (array) $this->getConfig('http.retry.methods', RetryHttpClient::IDEMPOTENT_METHODS);
+
+        return new RetryHttpClient(
+            $client,
+            $times,
+            (float) $this->getConfig('http.retry.delay', 0.5),
+            (float) $this->getConfig('http.retry.max_delay', 8),
+            array_map(static fn (mixed $status): int => (int) $status, $statuses),
+            $this->logger(),
+            array_map(static fn (mixed $method): string => strtoupper((string) $method), $methods),
+            (float) $this->getConfig('http.retry.budget', 0),
+        );
+    }
+
+    protected function logger(): ?LoggerInterface
+    {
+        if (! $this->container->has(LoggerInterface::class) && ! $this->container->exists(LoggerInterface::class)) {
+            return null;
+        }
+
+        $logger = $this->container->get(LoggerInterface::class);
+
+        return $logger instanceof LoggerInterface ? $logger : null;
     }
 }

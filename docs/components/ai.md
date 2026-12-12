@@ -7,7 +7,7 @@ Larmias 的 AI 组件基于 [neuron-ai](https://github.com/inspector-apm/neuron-
 - 统一配置多种模型提供者，支持 neuron 内置别名与任意提供者类名
 - `chat()` / `stream()` 同步与流式调用，消息格式兼容 neuron
 - HTTP 通道自动选择：引擎内走框架协程客户端，普通 CLI 回退到 curl
-- Agent：工具调用、技能（Toolkit）、会话记忆、事件分发、人工审批
+- Agent：工具调用、技能（Toolkit）、会话记忆与列表、历史与用量、结构化输出、长会话压缩、工具按需加载、SSE 事件映射、运行事件与中止、外部工具结果、提示词缓存、人工审批；另有 HTTP 重试、运行日志与工具结果截断
 - RAG：嵌入与向量库装配、Markdown 索引、增量更新
 - Workflow：固定节点图、运行状态持久化、失败重试、中断恢复
 - Bot：企业微信智能机器人长连接接入，支持流式回复与模板卡片，见 [智能机器人](/components/bot)
@@ -63,7 +63,19 @@ return [
         'headers' => [],
         'timeout' => (float) env('AI_HTTP_TIMEOUT', '120'),
         'connect_timeout' => (float) env('AI_HTTP_CONNECT_TIMEOUT', '10'),
+        'retry' => [
+            'times' => 0,              // 首次失败后的重试次数，0 表示关闭
+            'delay' => 0.5,
+            'max_delay' => 8,
+            'statuses' => [429, 500, 502, 503, 504],
+        ],
     ],
+
+    // 运行日志：容器存在 LoggerInterface 时生效
+    'logging' => ['enabled' => true, 'level' => 'debug'],
+
+    // 工具结果截断：0 表示不限制
+    'tools' => ['result_max_chars' => 0],
 
     'agents' => [
         // 'support' => [
@@ -74,7 +86,13 @@ return [
         //     'context_window' => 32000,
         //     'history_trim_ratio' => 0.7,
         //     'tool_max_runs' => 10,
+        //     'max_steps' => 20,
+        //     'lease_timeout' => 600,
         //     'instructions' => null,
+        //     'output_class' => null,      // 结构化输出的默认 DTO
+        //     'instructions_cache' => false,   // 系统提示词启用提供者缓存
+        //     'summarize' => ['max_tokens' => 50000, 'messages_to_keep' => 5],
+        //     'tool_search' => ['top_n' => 5, 'pool' => [\App\Ai\Tools\ReportTool::class]],
         //     'persistence' => 'cache',
         // ],
     ],
@@ -116,6 +134,7 @@ return [
                 'store' => env('AI_MEMORY_STORE'),
                 'prefix' => 'ai:chat:',
                 'ttl' => (int) env('AI_MEMORY_TTL', '604800'),
+                'index' => ['enabled' => false, 'prefix' => 'ai:threads:', 'max' => 200],
             ],
             'database' => [
                 'driver' => DatabaseMessageStore::class,
@@ -235,6 +254,45 @@ echo $response->message()->getContent();
 
 `http.headers` 会作为默认请求头传给所有 HTTP 通道；`http.timeout` 与 `http.connect_timeout` 同时作用于各实现。
 
+### 重试与退避
+
+`http.retry` 只作用于非流式请求（流式响应一旦开始输出就无法安全重放）：
+
+```php
+'http' => [
+    'retry' => [
+        'times' => 2,        // 首次失败后的重试次数，0 表示关闭
+        'delay' => 0.5,      // 首次退避秒数，之后按 2 的幂增长
+        'max_delay' => 8,
+        'statuses' => [429, 500, 502, 503, 504],
+        'methods' => ['GET', 'PUT', 'DELETE'],  // 只重试这些方法
+        'budget' => 0,       // 单次请求的总等待预算（秒），0 表示不限制
+    ],
+],
+```
+
+无响应的网络错误同样会重试；不在 `statuses` 里的 4xx 直接抛出。事件循环内用定时器休眠，纯 CLI 退化为进程内等待。
+
+- 默认只重试幂等方法：`POST` 在「已发出但响应丢失」时重试会让副作用重演（模型重复计费、工具重复执行），需要时把 `POST` 加进 `methods`
+- 上游返回 `Retry-After`（秒或 HTTP 日期）时按它的指示等待，忽略指数退避
+- `budget` 用尽后不再重试，避免多次重试把等待叠加得很长
+- MCP 传输始终不重试：JSON-RPC 的 `tools/call` 重复执行会产生副作用
+
+## 运行日志
+
+容器存在 `Psr\Log\LoggerInterface` 时，Agent 会把 neuron 的可观测事件与每次运行摘要写入日志：
+
+```php
+'logging' => [
+    'enabled' => true,
+    'level' => 'debug',
+],
+```
+
+包含工具调用、推理耗时、schema 生成，以及 `agent.run.finished`（线程、耗时、token 用量、是否中断）。
+
+> 日志上下文来自 neuron 事件，`debug` 级别可能包含提示词与工具入参；生产环境建议改为 `info`，或在 Logger 里做脱敏。
+
 ## 自定义提供者
 
 `driver` 可以是内置别名，也可以是完整类名：
@@ -272,15 +330,27 @@ echo $response->message()->getContent();
 | `Ai::stream($messages, ?string $name = null)` | 流式对话，返回生成器 |
 | `Ai::getConfig(?string $key = null, mixed $default = null)` | 读取 `ai` 配置 |
 | `Ai::agent(string $agent, ?string $threadId = null)` | 装配 Agent（别名或类名） |
+| `Ai::history(string $agent, string $threadId, ?int $limit = null, ?string $before = null)` | 读取线程历史，可向前翻页 |
+| `Ai::clear(string $agent, string $threadId)` | 清空会话并放弃挂起运行 |
+| `Ai::usage(string $agent, string $threadId)` | 线程累计 token 用量 |
+| `Ai::threads(string $agent, ?int $limit = null)` | 会话列表，按最近活跃时间倒序 |
+| `Ai::forgetThread(string $agent, string $threadId)` | 删除会话及其索引 |
+| `Ai::structured(string $agent, $messages, ?string $class = null, int $maxRetries = 1, ?string $threadId = null)` | 结构化输出到 DTO |
+| `Ai::status(string $agent, string $threadId)` | 当前运行快照，无运行时返回 `null` |
+| `Ai::abandon(string $agent, string $threadId)` | 丢弃当前运行 |
 | `Ai::workflow(string $workflow, ?string $runId = null)` | 装配 Workflow（别名或类名） |
 | `Ai::pending(string $agent, string $threadId)` | 列出待审批动作 |
 | `Ai::approve(string $agent, string $threadId)` | 通过全部待审动作 |
 | `Ai::reject(string $agent, string $threadId, ?string $reason = null)` | 驳回全部待审动作 |
 | `Ai::decide(string $agent, string $threadId, array $decisions)` | 按动作 ID 逐个决定 |
+| `Ai::pendingToolResults(string $agent, string $threadId)` | 列出等待外部结果的工具调用 |
+| `Ai::submitToolResults(string $agent, string $threadId, array $results)` | 回填外部工具结果并继续 |
+| `Ai::submitToolResultsStream(string $agent, string $threadId, array $results)` | 回填外部工具结果并流式继续 |
 
 ## 更多
 
 - [Agent：工具、技能、会话与审批](/components/ai/agent)
+- [MCP：外部工具服务与配置](/components/ai/mcp)
 - [RAG：嵌入、向量库与索引](/components/ai/rag)
 - [Workflow：节点图与运行恢复](/components/ai/workflow)
 

@@ -118,8 +118,8 @@ class Response implements ResponseInterface
      */
     public function write(string $data): bool
     {
-        $this->response->write($data);
-        return true;
+        // 连接已关闭时底层返回 false，调用方要靠它识别断连
+        return $this->response->write($data);
     }
 
     /**

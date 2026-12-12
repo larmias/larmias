@@ -9,6 +9,7 @@ use Larmias\Ai\Agent\Agent;
 use Larmias\Ai\Agent\Contracts\AgentManagerInterface;
 use NeuronAI\Agent\AgentState;
 use NeuronAI\Chat\Messages\Message;
+use NeuronAI\Workflow\WorkflowRunSnapshot;
 
 class FakeAgentManager implements AgentManagerInterface
 {
@@ -31,6 +32,64 @@ class FakeAgentManager implements AgentManagerInterface
     }
 
     public function stream(string $name, array|Message|string $messages, ?string $threadId = null): Generator
+    {
+        yield from [];
+    }
+
+    public function history(string $name, string $threadId, ?int $limit = null, ?string $before = null): array
+    {
+        return [];
+    }
+
+    public function clear(string $name, string $threadId): void
+    {
+    }
+
+    public function threads(string $name, ?int $limit = null): array
+    {
+        return [];
+    }
+
+    public function forgetThread(string $name, string $threadId): void
+    {
+    }
+
+    public function usage(string $name, string $threadId): array
+    {
+        return ['input' => 0, 'output' => 0, 'cached' => 0, 'reasoning' => 0, 'total' => 0, 'messages' => 0];
+    }
+
+    public function structured(
+        string $name,
+        array|Message|string $messages,
+        ?string $class = null,
+        int $maxRetries = 1,
+        ?string $threadId = null,
+    ): mixed {
+        return null;
+    }
+
+    public function status(string $name, string $threadId): ?WorkflowRunSnapshot
+    {
+        return null;
+    }
+
+    public function abandon(string $name, string $threadId): bool
+    {
+        return false;
+    }
+
+    public function pendingToolResults(string $name, string $threadId): array
+    {
+        return [];
+    }
+
+    public function submitToolResults(string $name, string $threadId, array $results): AgentState
+    {
+        return new AgentState();
+    }
+
+    public function submitToolResultsStream(string $name, string $threadId, array $results): Generator
     {
         yield from [];
     }

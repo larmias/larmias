@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Larmias\Ai\Workflow\Nodes;
 
+use Generator;
 use Larmias\Ai\Agent\Contracts\AgentManagerInterface;
 use Larmias\Ai\Exceptions\AiException;
 use Larmias\Ai\Workflow\Contracts\WorkflowInput;
 use Larmias\Context\ApplicationContext;
+use NeuronAI\Agent\AgentState;
 use NeuronAI\Chat\Messages\ContentBlocks\TextContent;
+use NeuronAI\Chat\Messages\Stream\Chunks\TextChunk;
 use NeuronAI\Chat\Messages\UserMessage;
 use NeuronAI\Workflow\Events\Event;
 use NeuronAI\Workflow\Node;
@@ -78,13 +81,78 @@ abstract class AgentNode extends Node
 
         $output = (string) ($result->getMessage()?->getContent() ?? '');
 
+        $this->recordOutput($output, $state);
+
+        return $output;
+    }
+
+    /**
+     * 流式执行 Agent，把分片交给上层，生成器返回最终文本.
+     *
+     * 子类用法：
+     *
+     *   public function __invoke(StartEvent $event, WorkflowState $state): Generator
+     *   {
+     *       $output = yield from $this->streamAgent($event, $state);
+     *
+     *       return new Researched($output);
+     *   }
+     *
+     * @return Generator<int, object|string, mixed, string>
+     */
+    protected function streamAgent(Event $event, WorkflowState $state): Generator
+    {
+        $agent = $this->agents()->make($this->agent, $this->threadId($state));
+
+        if ($this->instruction !== null && $this->instruction !== '') {
+            $agent->getInstructions()->addContent(new TextContent($this->instruction));
+        }
+
+        $stream = $agent->stream(new UserMessage($this->prompt($event, $state)));
+        $output = '';
+
+        foreach ($stream as $chunk) {
+            if ($chunk instanceof TextChunk) {
+                $output .= $chunk->content;
+            }
+
+            yield $chunk;
+        }
+
+        $result = $stream->getReturn();
+
+        if (! $result instanceof AgentState) {
+            throw new AiException(sprintf('Agent [%s] did not return a state inside workflow node [%s].', $this->agent, $this->key()));
+        }
+
+        if ($result->isInterrupted()) {
+            throw new AiException(sprintf(
+                'Agent [%s] is waiting for approval inside workflow node [%s]. '
+                . 'Approve or reject it first, then resume the workflow.',
+                $this->agent,
+                $this->key()
+            ));
+        }
+
+        if ($output === '') {
+            $output = (string) ($result->getMessage()?->getContent() ?? '');
+        }
+
+        $this->recordOutput($output, $state);
+
+        return $output;
+    }
+
+    /**
+     * 把本节点的结果写入工作流状态.
+     */
+    protected function recordOutput(string $output, WorkflowState $state): void
+    {
         $outputs = (array) $state->get('agent_outputs', []);
         $outputs[$this->key()] = $output;
 
         $state->set('agent_outputs', $outputs);
         $state->set('last_output', $output);
-
-        return $output;
     }
 
     /**

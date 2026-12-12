@@ -24,6 +24,8 @@ class CacheMessageStore implements MessageStoreInterface
 
     protected int $ttl;
 
+    protected string $agent;
+
     private AtomicStringStoreInterface $atomic;
 
     public function __construct(CacheInterface $cache, array $config = [])
@@ -31,6 +33,7 @@ class CacheMessageStore implements MessageStoreInterface
         $this->atomic = AtomicStore::from($cache);
         $this->prefix = $config['prefix'] ?? self::DEFAULT_PREFIX;
         $this->ttl = (int) ($config['ttl'] ?? self::DEFAULT_TTL);
+        $this->agent = (string) ($config['agent'] ?? '');
     }
 
     public function loadActive(string $threadId): array
@@ -82,7 +85,7 @@ class CacheMessageStore implements MessageStoreInterface
 
     private function messages(string $threadId, bool $active): array
     {
-        $raw = $this->atomic->readAtomic($this->prefix . md5($threadId));
+        $raw = $this->atomic->readAtomic($this->key($threadId));
         $state = $this->decode($raw);
         $deserializer = new MessageDeserializer();
         $messages = [];
@@ -96,7 +99,7 @@ class CacheMessageStore implements MessageStoreInterface
 
     private function update(string $threadId, Closure $mutation): void
     {
-        $key = $this->prefix . md5($threadId);
+        $key = $this->key($threadId);
         $generation = null;
         do {
             $raw = $this->atomic->readAtomic($key);
@@ -122,6 +125,14 @@ class CacheMessageStore implements MessageStoreInterface
             return 0;
         }
         return $expires ? max($this->ttl, max($expires) - time()) : $this->ttl;
+    }
+
+    /**
+     * 会话按 Agent 隔离：同一个线程标识在不同 Agent 下互不可见.
+     */
+    private function key(string $threadId): string
+    {
+        return $this->prefix . ($this->agent === '' ? '' : $this->agent . ':') . md5($threadId);
     }
 
     private function decode(?string $raw): array

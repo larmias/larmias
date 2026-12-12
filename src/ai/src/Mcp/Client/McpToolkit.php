@@ -5,17 +5,19 @@ declare(strict_types=1);
 namespace Larmias\Ai\Mcp\Client;
 
 use Closure;
-use JsonException;
 use Larmias\Ai\Exceptions\AiException;
 use Larmias\Ai\Mcp\Client\Support\CallSequencer;
+use Larmias\Ai\Mcp\Client\Support\McpClientAdapter;
+use Larmias\Ai\Mcp\Client\Support\McpObserver;
 use Larmias\Ai\Mcp\Client\Tool\McpTool;
 use NeuronAI\MCP\McpClient;
-use NeuronAI\MCP\McpException;
 use NeuronAI\Tools\ToolInterface;
 use NeuronAI\Tools\Toolkits\ToolkitInterface;
+use Throwable;
 
 use function array_merge;
 use function array_values;
+use function implode;
 use function in_array;
 use function is_array;
 use function is_string;
@@ -32,7 +34,8 @@ use function substr;
  *
  * 与 neuron 自带的 McpConnector 相比，这里按工具名过滤（不是类名）、归一化名称前缀，
  * 并把 tools/list 结果按 TTL 缓存后每次新建工具实例，因此同一个工具包可以被多个 Agent 安全共享。
- * 客户端在真正需要拉取工具列表或调用工具时才建连。
+ * 客户端在真正需要拉取工具列表或调用工具时才建连；add() 的本地工具每次返回克隆，
+ * 避免并发 Agent 共用同一份输入与结果状态。
  */
 class McpToolkit implements ToolkitInterface
 {
@@ -58,12 +61,21 @@ class McpToolkit implements ToolkitInterface
      */
     protected array $added = [];
 
+    protected bool $approveAll = false;
+
+    /**
+     * @var array<int, string>
+     */
+    protected array $approveNames = [];
+
     /**
      * 客户端实例或延迟创建回调，首次使用时解析。
      *
      * @var Closure():McpClient|McpClient
      */
-    protected Closure|McpClient $client;
+    protected Closure|McpClient $clientSource;
+
+    protected ?McpClient $client = null;
 
     /**
      * @var null|array<int, array<string, mixed>>
@@ -71,6 +83,11 @@ class McpToolkit implements ToolkitInterface
     protected ?array $cachedItems = null;
 
     protected ?float $cachedAt = null;
+
+    /**
+     * 写入缓存时远端工具列表的版本，用于 tools/list_changed 失效。
+     */
+    protected ?int $cachedVersion = null;
 
     /**
      * @param Closure():McpClient|McpClient $client 客户端实例或延迟创建回调
@@ -83,13 +100,42 @@ class McpToolkit implements ToolkitInterface
         protected ?string $guidelines = null,
         protected float $cacheTtl = 60.0,
         protected bool $required = true,
+        protected ?McpObserver $observer = null,
     ) {
-        $this->client = $client;
+        $this->clientSource = $client;
     }
 
+    /**
+     * 丢弃已解析的客户端与工具列表缓存，下次访问重新建连。
+     */
+    public function reset(): void
+    {
+        $this->client = null;
+        $this->cachedItems = null;
+        $this->cachedAt = null;
+        $this->cachedVersion = null;
+    }
+
+    /**
+     * 用法说明：配置的 guidelines 在前，服务端 initialize.instructions 在后。
+     *
+     * 只读取已解析客户端的说明，不会为了拿 instructions 而建立连接。
+     */
     public function guidelines(): ?string
     {
-        return $this->guidelines;
+        $parts = [];
+
+        if ($this->guidelines !== null && $this->guidelines !== '') {
+            $parts[] = $this->guidelines;
+        }
+
+        $client = $this->client;
+
+        if ($client instanceof McpClientAdapter && $client->instructions() !== null) {
+            $parts[] = $client->instructions();
+        }
+
+        return $parts === [] ? null : implode("\n\n", $parts);
     }
 
     /**
@@ -120,6 +166,8 @@ class McpToolkit implements ToolkitInterface
 
             $names[$name] = true;
 
+            $annotations = is_array($item['annotations'] ?? null) ? $item['annotations'] : [];
+
             $tool = new McpTool(
                 fn (): McpClient => $this->client(),
                 $this->sequencer,
@@ -127,14 +175,27 @@ class McpToolkit implements ToolkitInterface
                 $item,
                 $name,
                 isset($item['description']) && is_string($item['description']) ? $item['description'] : null,
-                is_array($item['annotations'] ?? null) ? $item['annotations'] : [],
+                $annotations,
                 $this->required,
+                $this->observer,
             );
+
+            // 显式审批配置优先；未配置时按协议注解自动审批，with() 回调仍可覆盖
+            // 协议默认 destructiveHint 为 true、readOnlyHint 为 false：没声明注解的工具按「可能破坏」处理
+            if (
+                $this->approveAll
+                || in_array($remote, $this->approveNames, true)
+                || (($annotations['readOnlyHint'] ?? false) !== true && ($annotations['destructiveHint'] ?? true) === true)
+            ) {
+                $tool->requireApproval();
+            }
 
             $tools[] = isset($this->with[$remote]) ? ($this->with[$remote]($tool) ?? $tool) : $tool;
         }
 
         foreach ($this->added as $tool) {
+            // 本地工具实例可能被多个并发 Agent 复用，每次返回克隆，隔离输入与结果状态
+            $tool = clone $tool;
             $name = $tool->getName();
 
             if (isset($names[$name])) {
@@ -188,6 +249,28 @@ class McpToolkit implements ToolkitInterface
         return $this;
     }
 
+    /**
+     * 所有远端工具都要求审批；added 的本地工具不受影响。
+     */
+    public function approveAll(bool $approve = true): ToolkitInterface
+    {
+        $this->approveAll = $approve;
+
+        return $this;
+    }
+
+    /**
+     * 指定的远端工具要求审批。
+     *
+     * @param array<int, string> $names
+     */
+    public function approve(array $names): ToolkitInterface
+    {
+        $this->approveNames = array_values($names);
+
+        return $this;
+    }
+
     public function add(ToolInterface ...$tools): ToolkitInterface
     {
         $this->added = array_merge($this->added, array_values($tools));
@@ -215,53 +298,97 @@ class McpToolkit implements ToolkitInterface
      */
     protected function items(): array
     {
+        $version = $this->remoteToolsVersion();
+
         if (
             $this->cacheTtl > 0.0
             && $this->cachedItems !== null
             && $this->cachedAt !== null
             && microtime(true) - $this->cachedAt < $this->cacheTtl
+            // 收到 tools/list_changed 后版本变化，缓存立即失效
+            && ($version === null || $version === $this->cachedVersion)
         ) {
             return $this->cachedItems;
         }
 
         try {
             $client = $this->client();
+        } catch (Throwable $e) {
+            // 配置/环境错误（如缺失协程锁）必须暴露，其余照常走必需/可选语义
+            if ($e instanceof AiException) {
+                throw $e;
+            }
+
+            return $this->failed($e);
+        }
+
+        try {
             $items = $this->sequencer->run($this->name, static fn (): array => $client->listTools());
-        } catch (JsonException|McpException $e) {
-            if ($this->required) {
-                throw new AiException(
-                    sprintf('MCP server [%s] tools/list failed: %s', $this->name, $e->getMessage()),
-                    0,
-                    $e
-                );
+        } catch (Throwable $e) {
+            if ($e instanceof AiException) {
+                throw $e;
             }
 
-            // 可选服务失败同样缓存一段时间，避免每个执行段都重连一次
-            if ($this->cacheTtl > 0.0) {
-                $this->cachedItems = [];
-                $this->cachedAt = microtime(true);
-            }
+            $this->observer?->server($this->name, false, $e);
 
-            return [];
+            return $this->failed($e);
         }
 
         if ($this->cacheTtl > 0.0) {
             $this->cachedItems = $items;
             $this->cachedAt = microtime(true);
+            // 记拉取前的版本：拉取过程中到达的 list_changed 已经体现在这份列表里，不能再让缓存失效；
+            // 拉取前客户端还没解析出来时退回拉取后的版本
+            $this->cachedVersion = $version ?? $this->remoteToolsVersion();
         }
 
         return $items;
     }
 
-    protected function client(): McpClient
+    /**
+     * 已解析客户端的工具列表版本；未建连或非适配器客户端返回 null。
+     */
+    protected function remoteToolsVersion(): ?int
     {
+        // 只用已解析的实例，避免为了读版本而建连
         $client = $this->client;
 
-        if ($client instanceof Closure) {
-            $client = $this->client = $client();
+        return $client instanceof McpClientAdapter ? $client->toolsVersion() : null;
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     * @throws AiException
+     */
+    protected function failed(Throwable $e): array
+    {
+        if ($this->required) {
+            throw new AiException(
+                sprintf('MCP server [%s] tools/list failed: %s', $this->name, $e->getMessage()),
+                0,
+                $e
+            );
         }
 
-        return $client;
+        // 可选服务失败同样缓存一段时间，避免每个执行段都重连一次
+        if ($this->cacheTtl > 0.0) {
+            $this->cachedItems = [];
+            $this->cachedAt = microtime(true);
+            // 与成功路径一致记录版本：已建连客户端的版本不是 null，漏写会让空缓存永远不命中
+            $this->cachedVersion = $this->remoteToolsVersion();
+        }
+
+        return [];
+    }
+
+    protected function client(): McpClient
+    {
+        if ($this->client === null) {
+            $source = $this->clientSource;
+            $this->client = $source instanceof Closure ? $source() : $source;
+        }
+
+        return $this->client;
     }
 
     /**

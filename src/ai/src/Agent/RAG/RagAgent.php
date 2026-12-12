@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larmias\Ai\Agent\RAG;
 
+use Larmias\Ai\Agent\Concerns\AgentLifecycle;
 use Larmias\Ai\Agent\Concerns\AgentWiring;
 use Larmias\Ai\Agent\Contracts\AgentInterface;
 use NeuronAI\RAG\RAG as NeuronRag;
@@ -16,5 +17,6 @@ use NeuronAI\RAG\RAG as NeuronRag;
  */
 abstract class RagAgent extends NeuronRag implements AgentInterface
 {
+    use AgentLifecycle;
     use AgentWiring;
 }

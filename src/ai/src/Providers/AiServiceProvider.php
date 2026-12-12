@@ -23,8 +23,10 @@ use Larmias\Ai\Http\HttpClientFactory;
 use Larmias\Ai\Mcp\Client\McpManager;
 use Larmias\Ai\Mcp\Contracts\McpManagerInterface;
 use Larmias\Ai\ProviderFactory;
+use Larmias\Ai\Workflow\Contracts\WorkflowAutoResumeInterface;
 use Larmias\Ai\Workflow\Contracts\WorkflowManagerInterface;
 use Larmias\Ai\Workflow\WorkflowManager;
+use Larmias\Ai\Workflow\WorkflowTimer;
 use Larmias\Framework\ServiceProvider;
 use Throwable;
 
@@ -47,6 +49,8 @@ class AiServiceProvider extends ServiceProvider
             AgentManager::class => AgentManager::class,
             WorkflowManagerInterface::class => WorkflowManager::class,
             WorkflowManager::class => WorkflowManager::class,
+            WorkflowAutoResumeInterface::class => WorkflowTimer::class,
+            WorkflowTimer::class => WorkflowTimer::class,
             TransportFactoryInterface::class => TransportFactory::class,
             BotManagerInterface::class => BotManager::class,
             BotManager::class => BotManager::class,

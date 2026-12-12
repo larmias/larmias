@@ -8,9 +8,15 @@ use Larmias\Ai\Exceptions\AiException;
 use Larmias\Ai\Http\HttpClientFactory;
 use Larmias\Ai\Mcp\Client\McpManager;
 use Larmias\Ai\Mcp\Client\McpToolkit;
+use Larmias\Client\Runtime;
 use Larmias\Config\Config;
 use Larmias\Contracts\ConfigInterface;
+use Larmias\Contracts\Sync\LockerInterface;
 use Larmias\Di\Container;
+use Larmias\Engine\Swoole\Coroutine as SwooleCoroutine;
+use LarmiasTest\Ai\Fixtures\FakeLocker;
+use LarmiasTest\Ai\Fixtures\SampleTool;
+use LarmiasTest\Ai\Fixtures\StubMcpTransport;
 use NeuronAI\MCP\McpClient;
 use NeuronAI\Testing\FakeMcpTransport;
 use PHPUnit\Framework\Attributes\Group;
@@ -133,6 +139,106 @@ class McpManagerTest extends McpTestCase
         });
     }
 
+    public function testOptionalServerFailureIsCachedWithinTtl(): void
+    {
+        $this->runInCoroutine(function (): void {
+            $listCalls = 0;
+
+            $transport = (new StubMcpTransport())->on(
+                'tools/list',
+                static function (array $request) use (&$listCalls): array {
+                    ++$listCalls;
+
+                    return StubMcpTransport::fail($request, -32603, 'boom');
+                }
+            );
+
+            $manager = $this->manager([
+                'fake' => ['transport' => $transport, 'required' => false, 'cache_ttl' => 60],
+            ]);
+
+            $toolkit = $manager->toolkit('fake');
+
+            $this->assertSame([], $toolkit->tools());
+            $this->assertSame([], $toolkit->tools());
+            $this->assertSame(1, $listCalls);
+        });
+    }
+
+    public function testHealthCheckSerializesListRequest(): void
+    {
+        $this->runInCoroutine(function (): void {
+            // 串行器只在协程上下文启用，测试里显式绑定 Swoole 协程并从全局状态恢复
+            $previous = Runtime::getCoroutine();
+            Runtime::setCoroutine(new SwooleCoroutine());
+
+            try {
+                $locker = new FakeLocker();
+                $manager = $this->manager(
+                    ['fake' => ['transport' => $this->transport([$this->toolItem('search')])]],
+                    [],
+                    $locker
+                );
+
+                $this->assertSame(['fake' => true], $manager->healthCheck('fake'));
+                $this->assertSame([
+                    ['lock', 'mcp:client:fake'],
+                    ['unlock', 'mcp:client:fake'],
+                    ['lock', 'fake'],
+                    ['unlock', 'fake'],
+                ], $locker->events);
+            } finally {
+                Runtime::setCoroutine($previous);
+            }
+        });
+    }
+
+    public function testNamesResolveAliasWhenAgentClassIsPassed(): void
+    {
+        $this->runInCoroutine(function (): void {
+            $manager = $this->manager(
+                ['fake' => ['transport' => $this->transport([]), 'agents' => ['support']]],
+                ['support' => ['class' => 'App\Agents\SupportAgent', 'mcp' => ['fake']]]
+            );
+
+            $this->assertSame(['fake'], $manager->names('App\Agents\SupportAgent'));
+        });
+    }
+
+    public function testDisconnectForcesReconnectAndRefetchesTools(): void
+    {
+        $this->runInCoroutine(function (): void {
+            $transport = $this->transport([$this->toolItem('search')]);
+            $manager = $this->manager(['fake' => ['transport' => $transport]]);
+            $toolkit = $manager->toolkit('fake');
+
+            $toolkit->tools();
+
+            // 新会话的请求 id 从 1 重新开始，重连应答也要按新的序号预置
+            $transport->addResponses(
+                $this->initializeResponse(1),
+                $this->toolsResponse(2, [$this->toolItem('search')])
+            );
+
+            $manager->disconnect('fake');
+            $toolkit->tools();
+
+            $transport->assertToolsListCalled(2);
+        });
+    }
+
+    public function testHealthCheckReportsServerState(): void
+    {
+        $this->runInCoroutine(function (): void {
+            $manager = $this->manager([
+                'ok' => ['transport' => $this->transport([$this->toolItem('search')])],
+                'down' => ['transport' => new FakeMcpTransport()],
+            ]);
+
+            $this->assertSame(['ok' => true, 'down' => false], $manager->healthCheck());
+        });
+    }
+
     public function testExcludeFilterDropsNamedTool(): void
     {
         $this->runInCoroutine(function (): void {
@@ -152,11 +258,65 @@ class McpManagerTest extends McpTestCase
         });
     }
 
+    public function testAgentMapFormScopesToolsPerAgent(): void
+    {
+        $this->runInCoroutine(function (): void {
+            $transport = $this->transport([
+                $this->toolItem('search'),
+                $this->toolItem('write', 'Write a file'),
+            ], 2);
+
+            $manager = $this->manager(
+                ['fake' => ['transport' => $transport]],
+                [
+                    'support' => ['mcp' => ['fake' => ['only' => ['write'], 'prefix' => 's_']]],
+                    'viewer' => ['mcp' => ['fake' => ['only' => ['search'], 'prefix' => 'v_']]],
+                ]
+            );
+
+            $names = static fn (array $toolkits): array => array_map(
+                static fn ($toolkit): string => $toolkit->tools()[0]->getName(),
+                $toolkits
+            );
+
+            $this->assertSame(['s_write'], $names($manager->toolkits('support')));
+            $this->assertSame(['v_search'], $names($manager->toolkits('viewer')));
+        });
+    }
+
+    public function testServerHooksAddToolsWithAndApproval(): void
+    {
+        $this->runInCoroutine(function (): void {
+            $manager = $this->manager([
+                'fake' => [
+                    'transport' => $this->transport([
+                        $this->toolItem('search'),
+                        $this->toolItem('write', 'Write a file'),
+                    ]),
+                    'add' => [SampleTool::class],
+                    'approval' => ['search'],
+                    'with' => [
+                        'write' => static fn ($tool) => $tool->requireApproval(),
+                    ],
+                ],
+            ]);
+
+            $tools = [];
+            foreach ($manager->toolkit('fake')->tools() as $tool) {
+                $tools[$tool->getName()] = $tool;
+            }
+
+            $this->assertArrayHasKey('sample_lookup', $tools);
+            $this->assertSame(true, $tools['search']->requiresApproval());
+            $this->assertSame(true, $tools['write']->requiresApproval());
+        });
+    }
+
     /**
      * @param array<string, mixed> $servers
      * @param array<string, mixed> $agents
      */
-    protected function manager(array $servers, array $agents = []): McpManager
+    protected function manager(array $servers, array $agents = [], ?FakeLocker $locker = null): McpManager
     {
         $config = new Config([
             'ai' => [
@@ -171,6 +331,7 @@ class McpManagerTest extends McpTestCase
 
         $container = new Container();
         $container->bind(ConfigInterface::class, $config);
+        $container->bind(LockerInterface::class, $locker ?? new FakeLocker());
 
         return new McpManager($container, $config, new HttpClientFactory($container, $config));
     }

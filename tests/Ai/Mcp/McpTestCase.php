@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Ai\Mcp;
 
+use Larmias\Ai\Mcp\Client\Support\CallSequencer;
+use LarmiasTest\Ai\Fixtures\FakeLocker;
 use LarmiasTest\TestCase;
 use NeuronAI\Testing\FakeMcpTransport;
 
@@ -42,20 +44,11 @@ abstract class McpTestCase extends TestCase
      */
     protected function transport(array $toolItems, int $listCalls = 1, int $toolCalls = 0): FakeMcpTransport
     {
-        $responses = [[
-            'jsonrpc' => '2.0',
-            'id' => 1,
-            'result' => [
-                'protocolVersion' => '2025-06-18',
-                'capabilities' => ['tools' => []],
-                'serverInfo' => ['name' => 'fake', 'version' => '1.0.0'],
-            ],
-        ]];
-
+        $responses = [$this->initializeResponse(1)];
         $id = 2;
 
         for ($i = 0; $i < $listCalls; ++$i) {
-            $responses[] = ['jsonrpc' => '2.0', 'id' => $id++, 'result' => ['tools' => $toolItems]];
+            $responses[] = $this->toolsResponse($id++, $toolItems);
         }
 
         for ($i = 0; $i < $toolCalls; ++$i) {
@@ -67,5 +60,38 @@ abstract class McpTestCase extends TestCase
         }
 
         return new FakeMcpTransport(...$responses);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function initializeResponse(int $id = 1): array
+    {
+        return [
+            'jsonrpc' => '2.0',
+            'id' => $id,
+            'result' => [
+                'protocolVersion' => '2025-06-18',
+                'capabilities' => ['tools' => []],
+                'serverInfo' => ['name' => 'fake', 'version' => '1.0.0'],
+            ],
+        ];
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $toolItems
+     * @return array<string, mixed>
+     */
+    protected function toolsResponse(int $id, array $toolItems): array
+    {
+        return ['jsonrpc' => '2.0', 'id' => $id, 'result' => ['tools' => $toolItems]];
+    }
+
+    /**
+     * 单测里的串行器始终带锁替身，避免在协程引擎下因缺少协程锁而报错。
+     */
+    protected function sequencer(): CallSequencer
+    {
+        return new CallSequencer(new FakeLocker());
     }
 }

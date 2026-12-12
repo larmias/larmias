@@ -58,7 +58,20 @@ $message = Ai::agent('support', 'user:42')->chat('你好')->getMessage();
         'context_window' => 32000,
         'history_trim_ratio' => 0.7,
         'tool_max_runs' => 10,
+        'max_steps' => 20,              // 单次运行最大节点步数
+        'lease_timeout' => 600,         // 运行租约秒数
         'instructions' => null,         // 非空时覆盖类里的提示词
+        'output_class' => null,         // 结构化输出的默认 DTO 类名
+        'instructions_cache' => false,  // 系统提示词启用提供者缓存
+        'middleware' => [],             // 全局中间件类名列表
+        'summarize' => [                // 长会话自动摘要
+            'max_tokens' => 50000,
+            'messages_to_keep' => 5,
+        ],
+        'tool_search' => [              // 工具按需加载
+            'top_n' => 5,
+            'pool' => [\App\Ai\Tools\ReportTool::class],
+        ],
         'persistence' => 'cache',       // 运行状态存储，用于恢复审批
         'skills' => ['report'],         // 挂载的技能别名
     ],
@@ -74,9 +87,16 @@ $message = Ai::agent('support', 'user:42')->chat('你好')->getMessage();
 | `context_window` | 上下文窗口大小 |
 | `history_trim_ratio` | 历史裁剪比例 |
 | `tool_max_runs` | 单次会话工具调用上限 |
+| `max_steps` | 单次运行最大节点步数，防止路由循环失控 |
+| `lease_timeout` | 运行租约秒数，进程被强杀后多久允许恢复 |
 | `instructions` | 覆盖类中 `instructions()` 的提示词 |
+| `output_class` | 结构化输出的默认 DTO 类名，`Ai::structured()` 未显式传类名时使用 |
+| `instructions_cache` | 为 `true` 时把系统提示词标记为提供者缓存，适合长提示词 |
 | `persistence` | 运行状态存储，人工审批跨请求恢复时必须是共享后端 |
 | `skills` | 要挂载的技能别名列表 |
+| `middleware` | 全局中间件类名列表，需实现 `WorkflowMiddleware` |
+| `summarize` | 长会话摘要参数：`max_tokens`、`messages_to_keep`、可选 `prompt` |
+| `tool_search` | 工具按需加载：`top_n` 与 `pool` 工具类名列表 |
 | `store` / `embeddings` | RAG 专用，引用 `ai.rag.stores` / `ai.rag.embeddings.providers` |
 
 ## 工具
@@ -122,6 +142,18 @@ class OrderQueryTool extends Tool
 `Tool` 基类额外提供 `container()` 与 `config()` 两个辅助方法。`tools()` 里可以直接返回工具类名、工具实例或 neuron 的 `Toolkit`；类名会由 `ToolResolver` 通过容器解析，因此构造注入可用。
 
 工具抛出的异常会被 neuron 转成工具结果回填给模型，不会中断整次请求；单个工具的单次会话调用上限由 `tool_max_runs` 控制。
+
+### 结果截断
+
+工具输出过长会把上下文打满，可以全局限制：
+
+```php
+'tools' => [
+    'result_max_chars' => 8000,   // 0 表示不限制
+],
+```
+
+超长文本会截断并在末尾标注被裁掉的字符数；`ToolOutput` 形式的多模态结果不截断。技能与 MCP 工具包同样生效。
 
 ## 技能
 
@@ -172,6 +204,38 @@ class ReportToolkit extends AbstractToolkit
 - `toolkit` 必须是 `ToolkitInterface` 的实现，否则装配时报错。
 - 工具仍然是**全量注册**的：技能多了以后，工具表与指南会固定占用 token，目前没有按需加载。
 - 技能只是工具包，不携带额外文档；需要长文参考资料时请用 RAG。
+
+## 长会话压缩与工具按需加载
+
+运行期治理全部通过配置挂载：
+
+```php
+'agents' => [
+    'support' => [
+        'class' => \App\Ai\SupportAgent::class,
+        'middleware' => [\App\Ai\Middleware\AuditMiddleware::class],
+        'summarize' => [
+            'max_tokens' => 50000,      // 历史超过该 token 数时触发摘要
+            'messages_to_keep' => 5,    // 摘要后保留最近多少条消息
+            'prompt' => null,           // 可选，覆盖默认摘要提示词
+        ],
+        'tool_search' => [
+            'top_n' => 5,
+            'pool' => [\App\Ai\Tools\ReportTool::class, \App\Ai\Skills\ReportToolkit::class],
+        ],
+    ],
+],
+```
+
+- `middleware`：自定义全局中间件，每个类由容器解析，需实现 `NeuronAI\Workflow\Middleware\WorkflowMiddleware`，每次装配新建实例。
+- `summarize`：历史超过 `max_tokens` 时调用模型生成摘要并替换旧消息，摘要复用 Agent 自身的提供者；`max_tokens` 设为 0 可关闭。
+- `tool_search`：`pool` 里的工具不再全量注册，模型通过 `tool_search` 按需检索；`Toolkit` 会被展平为内部工具。
+
+注意：
+
+- `pool` 里的工具不要再写进 `tools()`，否则会重新全量注册，装配时直接抛 `AiException`。
+- 摘要会重写历史并清空已归档消息，需要审计时不要开启；账单请用 `Ai::usage()`，摘要前的消息无法还原。
+- `tool_search` 让工具可用性变得不确定，工具的使用规范请写进 `instructions`。
 
 ## 会话与线程
 
@@ -233,6 +297,120 @@ CREATE TABLE `ai_chat_messages` (
 
 `payload` 存 `Message::jsonSerialize()` 的 JSON，结构由 neuron 维护。数据库后端不设 TTL，留存策略由业务侧清理任务决定。
 
+## 历史、清空与用量
+
+读取历史按消息 ID 向前翻页，`limit` 表示取该位置之前最近的条数：
+
+```php
+use Larmias\Ai\Facade\Ai;
+
+// 最近 20 条
+$messages = Ai::history('support', 'user:42', 20);
+
+foreach ($messages as $message) {
+    echo $message->getRole(), ': ', $message->getContent(), PHP_EOL;
+}
+
+// 继续向前翻页：把当前页第一条的 ID 作为 $before
+$older = Ai::history('support', 'user:42', 20, $messages[0]->getId());
+```
+
+`Ai::clear()` 会删除该线程的全部消息，同时放弃持久化里仍在等待审批的运行，适合“新会话”按钮：
+
+```php
+Ai::clear('support', 'user:42');
+```
+
+`Ai::usage()` 汇总线程累计用量，已归档的消息也计入，可以直接用于计费或额度展示：
+
+```php
+$usage = Ai::usage('support', 'user:42');
+// ['input' => 1200, 'output' => 340, 'cached' => 0, 'reasoning' => 0, 'total' => 1540, 'messages' => 8]
+```
+
+读历史与用量不会装配 Agent，只按 `agents.{别名}.memory` 取会话存储，因此不会创建提供者实例。
+
+### 会话列表
+
+缓存后端默认不维护会话列表，需要在 `ai.memory.stores.cache.index` 打开；数据库后端直接从消息表聚合，无需配置：
+
+```php
+'memory' => [
+    'stores' => [
+        'cache' => [
+            // ...
+            'index' => [
+                'enabled' => true,
+                'max' => 200,          // 最多保留多少个会话
+                'title_length' => 40,  // 标题截断长度
+            ],
+        ],
+    ],
+],
+```
+
+```php
+$threads = Ai::threads('support', 20);
+// [['id' => 'user:42', 'title' => '我的订单到哪了', 'updated_at' => 1765000000], ...]
+
+// 删除消息并移除索引
+Ai::forgetThread('support', 'user:42');
+```
+
+标题取该线程第一条用户消息，后续运行只更新活跃时间。`memory` 后端不提供列表，`Ai::threads()` 返回空数组；数据库后端的 `title` 为空字符串，需要标题时按线程查历史自行生成。
+
+会话按 Agent 隔离：同一个线程标识在不同 Agent 下互不可见，`Ai::threads('support')` 不会列出其他 Agent 的会话，`Ai::forgetThread()` 也不会影响其他 Agent。数据库后端靠消息表的 `agent` 列隔离，升级时需要按 `src/ai/publish/sql/` 的建表语句补列并回填。
+
+## 结构化输出
+
+DTO 用 `SchemaProperty` 描述字段，neuron 会据此生成 JSON Schema 并校验模型输出：
+
+```php
+namespace App\Ai\Dtos;
+
+use NeuronAI\StructuredOutput\SchemaProperty;
+
+final class Ticket
+{
+    #[SchemaProperty(title: '标题', description: '工单标题', required: true)]
+    public string $title = '';
+
+    #[SchemaProperty(title: '优先级', description: '1 到 5', required: true, min: 1, max: 5)]
+    public int $priority = 3;
+}
+```
+
+在配置里指定默认 DTO 后直接调用：
+
+```php
+'agents' => [
+    'support' => [
+        'class' => \App\Ai\SupportAgent::class,
+        'output_class' => \App\Ai\Dtos\Ticket::class,
+    ],
+],
+```
+
+```php
+use Larmias\Ai\Facade\Ai;
+
+$ticket = Ai::structured('support', '帮我建一个登录失败的工单', threadId: 'user:42');
+
+echo $ticket->title, ' / ', $ticket->priority;
+```
+
+也可以显式传类名覆盖配置，第三个参数是校验失败时的重试次数：
+
+```php
+$ticket = Ai::structured('support', $question, \App\Ai\Dtos\Ticket::class, 2, 'user:42');
+```
+
+空值与异常边界：
+
+- 未配置 `output_class` 且调用时未传类名会抛 `AiException`。
+- 模型输出不是合法 JSON 或校验不通过时，按 `maxRetries` 重试，仍失败抛 `AgentException`；无法反序列化为 DTO 时抛 `NeuronAI\StructuredOutput\Deserializer\DeserializerException`。
+- 若运行因工具审批暂停，返回值为 `null`，应改用 `Ai::pending()` 判断，而不是当成反序列化失败。
+
 ## 流式
 
 ```php
@@ -260,6 +438,59 @@ $message = $state->getMessage();
 $steps = $state->getSteps();   // 本轮的消息轨迹
 ```
 
+### 接入 SSE
+
+`StreamTranslator` 把 neuron 分片翻译成前端可读的事件，`meta` / `done` / `error` 由调用方补：
+
+```php
+use Larmias\Ai\Agent\Streaming\StreamTranslator;
+use Larmias\HttpServer\Handler\SseHandler;
+use NeuronAI\Chat\Messages\UserMessage;
+use Throwable;
+
+$agent = Ai::agent('support', 'user:42');
+
+$handler->send([
+    'event' => 'meta',
+    'data' => (string) json_encode(['thread' => $agent->getThreadId()], JSON_UNESCAPED_UNICODE),
+]);
+
+try {
+    $generator = $agent->stream(new UserMessage($question));
+
+    foreach ($generator as $chunk) {
+        $event = StreamTranslator::translate($chunk);
+
+        if ($event === null) {
+            continue;
+        }
+
+        $handler->send([
+            'event' => $event['event'],
+            'data' => (string) json_encode($event['data'], JSON_UNESCAPED_UNICODE),
+        ]);
+    }
+
+    $handler->send(['event' => 'done', 'data' => '{}']);
+} catch (Throwable $e) {
+    $handler->send([
+        'event' => 'error',
+        'data' => (string) json_encode(['message' => $e->getMessage()], JSON_UNESCAPED_UNICODE),
+    ]);
+} finally {
+    $handler->end();
+}
+```
+
+| 分片 | event | data |
+| --- | --- | --- |
+| `TextChunk` | `delta` | `text` |
+| `ReasoningChunk` | `reasoning` | `text` |
+| `ToolCallChunk` | `tool` | `phase=start`、`name`、`input` |
+| `ToolArgumentChunk` | `tool` | `phase=args`、`name`、`delta`、`call_id` |
+| `ToolResultChunk` | `tool` | `phase=done`、`name`、`result` |
+| `ImageChunk` / `AudioChunk` | `image` / `audio` | `content` |
+
 ## 事件
 
 容器中存在 `Psr\EventDispatcher\EventDispatcherInterface` 时，Agent 会被自动挂上事件分发器，neuron 的工具调用与推理事件都能被框架监听器接收：
@@ -269,6 +500,24 @@ $dispatcher->on(\NeuronAI\Agent\Observability\ToolCalled::class, function ($even
     // 记录工具调用耗时与参数
 });
 ```
+
+每次运行结束还会派发 `Larmias\Ai\Agent\Events\AgentRunFinished`，携带线程、用量、耗时与中断状态：
+
+```php
+use Larmias\Ai\Agent\Events\AgentRunFinished;
+
+$dispatcher->on(AgentRunFinished::class, function (AgentRunFinished $event) {
+    // $event->agent、$event->threadId、$event->message
+    // $event->usage: input / output / cached / reasoning / total / messages
+    // $event->duration、$event->interrupted、$event->steps
+});
+```
+
+`chat()`、`stream()`、`structured()` 都会派发；人工审批恢复通过 `Ai::approve()` / `Ai::decide()` 走管理器时也会补发，并在恢复后的那次运行里返回 `interrupted = false`。如果直接调用 `submitApprovalDecisions()->run()` 绕过管理器，则不会派发。
+
+事件走 Agent 自身的 PSR 分发器，因此用 `Ai::agent()` 装配的实例需要容器里存在事件分发器；按量计费建议再配合 `Ai::usage()` 读取线程累计值。
+
+需要直接落盘时，容器存在 `Psr\Log\LoggerInterface` 即会按 `ai.logging` 自动记录 neuron 事件与运行摘要，详见 [AI 组件](/components/ai#运行日志)。
 
 ## 人工审批
 
@@ -352,6 +601,67 @@ foreach ($manager->decideStream('support', 'user:42', [
 ```
 
 `memory` 存储只存在于当前进程：会话用 `memory` 时调用 `pending()` / `approve()` 会直接抛 `AiException`，而不是在恢复时出现难懂的消息序列异常。运行状态默认保留七天，可通过 `ttl` 调整。
+
+## 运行状态与中止
+
+`Ai::status()` 返回当前运行快照，没有运行或已完成释放时返回 `null`；`Ai::abandon()` 丢弃运行：
+
+```php
+use NeuronAI\Workflow\WorkflowStatus;
+
+$run = Ai::status('support', 'user:42');
+
+if ($run?->status === WorkflowStatus::Suspended) {
+    // 暂停中的运行：审批或外部工具结果未决
+    echo $run->interrupt?->getMessage();
+}
+
+// 前端“停止生成”
+Ai::abandon('support', 'user:42');
+```
+
+边界：
+
+- 运行正在等待审批或外部工具结果时，`abandon()` 会抛 `AgentException`，必须先用 `approve()` / `reject()` / `submitToolResults()` 结清。
+- 已完成的运行需要先 `acknowledge()` 释放，`abandon()` 会被拒绝。
+- 跨请求读取或中止依赖共享的运行状态存储（`ai.workflow.persistence`），与审批要求一致。
+
+## 外部工具结果
+
+有些工具的执行属于前端或外部系统（打开页面、读取本地文件、人工填表）。这类工具继承 `NeuronAI\Tools\FrontendTool`，模型调用时运行会暂停并等待结果：
+
+```php
+use NeuronAI\Tools\FrontendTool;
+
+class OpenPageTool extends FrontendTool
+{
+    public function __construct()
+    {
+        parent::__construct('open_page', '在浏览器中打开页面', [
+            'type' => 'object',
+            'properties' => ['url' => ['type' => 'string']],
+            'required' => ['url'],
+        ]);
+    }
+}
+```
+
+```php
+$state = Ai::agent('support', 'user:42')->chat(new UserMessage('打开订单页'));
+
+if ($state->isInterrupted()) {
+    foreach (Ai::pendingToolResults('support', 'user:42') as $call) {
+        // $call->getCallId()、$call->getName()、$call->getInputs()
+    }
+}
+
+// 回填结果：调用 ID => ['result' => ...]，失败用 ['error' => '说明']
+$state = Ai::submitToolResults('support', 'user:42', [
+    'call_open' => ['result' => '已打开'],
+]);
+```
+
+结果必须恰好包含 `result` 或 `error` 之一，`error` 必须是字符串。回填后模型收到工具结果继续推理；需要边回填边流式输出时用 `Ai::submitToolResultsStream()`。
 
 ## 注意事项
 

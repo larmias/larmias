@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace Larmias\Ai\Mcp\Client\Support;
 
 use Closure;
+use Larmias\Ai\Exceptions\AiException;
 use Larmias\Client\Runtime;
 use Larmias\Contracts\Sync\LockerInterface;
+
+use function sprintf;
 
 /**
  * 同一 MCP 会话上的请求串行器。
@@ -17,6 +20,13 @@ use Larmias\Contracts\Sync\LockerInterface;
  */
 class CallSequencer
 {
+    /**
+     * 键 => 持有锁的协程 id，用于识别同一协程内的重入.
+     *
+     * @var array<string, int>
+     */
+    private array $held = [];
+
     public function __construct(private readonly ?LockerInterface $locker = null)
     {
     }
@@ -25,21 +35,40 @@ class CallSequencer
      * @template T
      * @param Closure():T $callback
      * @return T
+     * @throws AiException
      */
     public function run(string $key, Closure $callback): mixed
     {
         // 通道锁在没有协程的环境里不能阻塞，此时也不存在并发，直接执行
-        if ($this->locker === null || ! Runtime::isCo()) {
+        if (! Runtime::isCo()) {
+            return $callback();
+        }
+
+        if ($this->locker === null) {
+            throw new AiException(sprintf(
+                'MCP requests need %s in a coroutine worker. Register the coroutine service provider '
+                . 'so concurrent calls on the same session stay serialized.',
+                LockerInterface::class
+            ));
+        }
+
+        $coroutineId = Runtime::getCoroutine()?->id() ?? 0;
+
+        // 服务端反向请求的处理器在持锁期间被调用，它再访问同一服务时不能重复加锁，否则死锁
+        if ($coroutineId > 0 && ($this->held[$key] ?? 0) === $coroutineId) {
             return $callback();
         }
 
         if (! $this->locker->lock($key)) {
-            return $callback();
+            throw new AiException('Unable to acquire the MCP request lock.');
         }
+
+        $this->held[$key] = $coroutineId;
 
         try {
             return $callback();
         } finally {
+            unset($this->held[$key]);
             $this->locker->unlock($key);
         }
     }

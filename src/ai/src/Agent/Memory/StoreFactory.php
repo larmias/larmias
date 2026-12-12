@@ -25,7 +25,10 @@ class StoreFactory
     {
     }
 
-    public function make(?string $name = null): MessageStoreInterface
+    /**
+     * @param string $agent 会话按 Agent 隔离，传入后同一个线程标识在不同 Agent 下互不可见
+     */
+    public function make(?string $name = null, string $agent = ''): MessageStoreInterface
     {
         $name = $name ?: (string) $this->config->get('ai.memory.default', 'memory');
         $config = (array) $this->config->get('ai.memory.stores.' . $name, []);
@@ -34,6 +37,7 @@ class StoreFactory
             throw new AiException(sprintf('AI memory store [%s] is not configured.', $name));
         }
 
+        $config['agent'] = $agent;
         $driver = (string) ($config['driver'] ?? $name);
 
         if ($driver === 'memory' || $driver === InMemoryMessageStore::class) {
@@ -59,6 +63,42 @@ class StoreFactory
         }
 
         return $store;
+    }
+
+    /**
+     * 依据会话存储创建线程索引；进程内存储或未启用索引时返回空实现.
+     *
+     * @param string $agent 索引按 Agent 隔离，不同 Agent 不会看到彼此的线程
+     */
+    public function index(?string $name = null, string $agent = ''): ThreadIndexInterface
+    {
+        $name = $name ?: (string) $this->config->get('ai.memory.default', 'memory');
+        $config = (array) $this->config->get('ai.memory.stores.' . $name, []);
+
+        if ($config === []) {
+            throw new AiException(sprintf('AI memory store [%s] is not configured.', $name));
+        }
+
+        $driver = (string) ($config['driver'] ?? $name);
+        $index = (array) ($config['index'] ?? []);
+        $config['agent'] = $agent;
+
+        if ($driver === 'cache' || $driver === CacheMessageStore::class) {
+            if (! ($index['enabled'] ?? false)) {
+                return new NullThreadIndex();
+            }
+
+            return new CacheThreadIndex($this->cache($config['store'] ?? null), $index + [
+                'agent' => $agent,
+                'ttl' => (int) ($config['ttl'] ?? CacheMessageStore::DEFAULT_TTL),
+            ]);
+        }
+
+        if ($driver === 'database' || $driver === DatabaseMessageStore::class) {
+            return new DatabaseThreadIndex($this->db(), $config);
+        }
+
+        return new NullThreadIndex();
     }
 
     public function cache(?string $name = null): CacheInterface

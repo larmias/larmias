@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larmias\Ai\Agent;
 
+use Larmias\Ai\Agent\Concerns\AgentLifecycle;
 use Larmias\Ai\Agent\Concerns\AgentWiring;
 use Larmias\Ai\Agent\Contracts\AgentInterface;
 use NeuronAI\Agent\Agent as NeuronAgent;
@@ -15,5 +16,6 @@ use NeuronAI\Agent\Agent as NeuronAgent;
  */
 abstract class Agent extends NeuronAgent implements AgentInterface
 {
+    use AgentLifecycle;
     use AgentWiring;
 }

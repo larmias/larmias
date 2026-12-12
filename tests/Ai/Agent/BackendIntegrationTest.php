@@ -9,11 +9,16 @@ use Larmias\Ai\Agent\Persistence\CachePersistence;
 use Larmias\Cache\Cache;
 use Larmias\Cache\Driver\File;
 use Larmias\Di\Container;
+use Larmias\Support\FileSystem;
 use NeuronAI\Chat\Messages\UserMessage;
 use PDO;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Redis;
+
+use function is_dir;
+use function mkdir;
+use function proc_open;
 
 #[Group('unit')]
 /**
@@ -25,6 +30,14 @@ class BackendIntegrationTest extends TestCase
     public function testFileWorkersCompeteForSameVersionAndMessage(): void
     {
         $dir = LARMIAS_RUNTIME_PATH . '/cas-workers';
+
+        // 上一轮运行留下的控制记录会让 initializeIfAbsent 失败，4 个 worker 全部抢不到锁
+        if (is_dir($dir)) {
+            (new FileSystem())->deleteDirectory($dir);
+        }
+
+        mkdir($dir, 0775, true);
+
         $processes = [];
         $flow = new CachePersistence(new Cache(new File(new Container(), ['path' => $dir])));
         $flow->initializeIfAbsent('flow', 'control', 'initial');

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larmias\Ai\Agent\Skills;
 
 use Larmias\Ai\Exceptions\AiException;
+use Larmias\Ai\Support\AgentAlias;
 use Larmias\Contracts\ConfigInterface;
 use Larmias\Contracts\ContainerInterface;
 use NeuronAI\Tools\Toolkits\ToolkitInterface;
@@ -51,6 +52,7 @@ class SkillManager
      */
     public function names(string $agent): array
     {
+        $agent = AgentAlias::resolve($this->config, $agent);
         $names = [];
 
         foreach ((array) $this->config->get('ai.agents.' . $agent . '.skills', []) as $skill) {

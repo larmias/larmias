@@ -26,9 +26,8 @@ class SseHandler implements SseHandlerInterface
      */
     public function write(string|Stringable $data): bool
     {
-        $this->response->write((string)$data);
-
-        return true;
+        // 连接已关闭时返回 false，订阅表据此摘掉死连接
+        return $this->response->write((string)$data);
     }
 
     public function send(string|Stringable|array $data): bool

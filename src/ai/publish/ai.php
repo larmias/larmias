@@ -47,6 +47,28 @@ return [
         'connect_timeout' => (float) env('AI_HTTP_CONNECT_TIMEOUT', '10'),
         // 所有请求都会带上的头，请求自身的头按名称覆盖（不区分大小写）
         'headers' => [],
+        // 非流式请求重试：times 为 0 时不重试；流式响应无法安全重放，不参与重试
+        'retry' => [
+            'times' => (int) env('AI_HTTP_RETRY_TIMES', '0'),
+            'delay' => (float) env('AI_HTTP_RETRY_DELAY', '0.5'),
+            'max_delay' => (float) env('AI_HTTP_RETRY_MAX_DELAY', '8'),
+            'statuses' => [429, 500, 502, 503, 504],
+            // 只重试这些方法；POST 重复执行会让副作用重演，需要时显式放行
+            'methods' => ['GET', 'PUT', 'DELETE'],
+            // 单次请求的总等待预算（秒），0 表示不限制；上游返回 Retry-After 时按它等待
+            'budget' => (float) env('AI_HTTP_RETRY_BUDGET', '0'),
+        ],
+    ],
+
+    // 运行日志：容器存在 Psr\Log\LoggerInterface 时生效
+    'logging' => [
+        'enabled' => (bool) env('AI_LOGGING', 'true'),
+        'level' => env('AI_LOG_LEVEL', 'debug'),   // neuron 事件与运行结束摘要
+    ],
+
+    // 工具结果截断：0 表示不限制，超长结果会截断并标注
+    'tools' => [
+        'result_max_chars' => (int) env('AI_TOOL_RESULT_MAX_CHARS', '0'),
     ],
 
     // 对外机器人：目前支持企业微信智能机器人（WebSocket 长连接）
@@ -83,6 +105,20 @@ return [
         //     'thread' => 'user_id',          // 从 Context 中取线程标识的字段名
         //     'context_window' => 32000,
         //     'tool_max_runs' => 10,
+        //     'max_steps' => 20,              // 单次运行最大节点步数，防止循环失控
+        //     'lease_timeout' => 600,         // 运行租约秒数，进程被杀后多久允许恢复
+        //     'output_class' => \App\Ai\Dtos\Answer::class,   // 结构化输出的默认 DTO
+        //     'instructions_cache' => true,   // 系统提示词启用提供者缓存（OpenAI/Anthropic 等）
+        //     'middleware' => [],             // 全局中间件类名列表
+        //     'summarize' => [                // 长会话自动摘要
+        //         'max_tokens' => 50000,
+        //         'messages_to_keep' => 5,
+        //     ],
+        //     'tool_search' => [              // 工具按需加载，pool 里的工具不要再写进 tools()
+        //         'top_n' => 5,
+        //         'pool' => [\App\Ai\Tools\ReportTool::class],
+        //     ],
+        //     'mcp' => ['remote'],            // 也支持 ['remote' => ['only' => ['search'], 'prefix' => 'support_']]
         // ],
     ],
 
@@ -137,7 +173,7 @@ return [
     ],
 
     // MCP：把外部 MCP 服务的工具挂到 Agent。
-    // 声明支持双向：Agent 配置里写 mcp 列表，或服务侧写 agents 列表（含 "*" 表示全部）
+    // 声明支持双向：Agent 配置里写 mcp（列表，或「服务 => 覆盖项」映射），或服务侧写 agents（含 "*" 表示全部）
     'mcp' => [
         'client' => [
             // 单次请求超时，秒；服务配置里的 timeout 优先
@@ -146,6 +182,62 @@ return [
             'cache_ttl' => (float) env('AI_MCP_CACHE_TTL', '60'),
             // 服务不可用时是否中断对话；服务配置里的 required 优先
             'required' => (bool) env('AI_MCP_REQUIRED', 'true'),
+        ],
+
+        // MCP Server 端：把 Larmias 工具以 MCP 协议暴露给外部客户端
+        'server' => [
+            'server' => env('MCP_HTTP_SERVER', 'http'),  // 挂到哪个 HTTP server
+            'path' => env('MCP_PATH', '/mcp'),
+            'middleware' => [],
+            'scan' => [],              // 额外扫描 #[McpTool] 的目录
+            'page_size' => 50,
+            'max_body_size' => 1048576,
+            'max_response_size' => 4194304,   // 单条响应上限，字节；0 表示不限制
+            'auth' => [
+                'mode' => env('MCP_AUTH_MODE', 'none'),   // none|token|signature
+                'token' => env('MCP_TOKEN', ''),
+                'header' => env('MCP_AUTH_HEADER', 'Authorization'),
+                // signature：请求头传时间戳与 hex(hmac_sha256(timestamp . "\n" . body, secret))
+                'signature_secret' => env('MCP_SIGNATURE_SECRET', ''),
+                'signature_window' => 300,                // 允许的时间偏差，秒；0 表示不校验
+                'signature_header' => 'X-MCP-Signature',
+                'timestamp_header' => 'X-MCP-Timestamp',
+            ],
+            'rate_limit' => [
+                'enabled' => (bool) env('MCP_RATE_LIMIT_ENABLED', 'false'),
+                'max' => 120,          // 每个窗口允许的请求数
+                'window' => 60,        // 窗口长度，秒
+                'store' => null,       // 为空时使用默认缓存，缓存不可用时退化为进程内计数
+                'prefix' => 'mcp:rate:',
+            ],
+            'origin' => ['allow' => []],
+            'session' => [
+                'driver' => env('MCP_SESSION_DRIVER', 'none'), // none|memory|cache
+                'store' => null,
+                'prefix' => 'mcp:session:',
+                'ttl' => 1800,
+            ],
+            'stdio' => [
+                'max_line_length' => 1048576,
+            ],
+            'sse' => [
+                'enabled' => (bool) env('MCP_SSE_ENABLED', 'true'),
+                'keep_alive' => 15,
+                'max_stream_seconds' => 300,
+            ],
+            'protocol' => [
+                'versions' => ['2025-06-18', '2025-03-26', '2024-11-05'],
+            ],
+            'client_request_timeout' => 30,   // 服务端向客户端发起 roots/sampling 请求的等待秒数
+            'server_info' => ['name' => 'larmias', 'version' => ''],
+            // 实现 McpToolHandlerInterface 的工具类
+            'tools' => [],
+            // 继承 Larmias\Ai\Agent\Tools\Tool 的工具类，会自动适配
+            'ai_tools' => [],
+            // 实现 McpResourceHandlerInterface 的资源类
+            'resources' => [],
+            // 实现 McpPromptHandlerInterface 的提示词类
+            'prompts' => [],
         ],
 
         'servers' => [
@@ -160,6 +252,9 @@ return [
             //     'guidelines' => '',      // 追加到系统提示词的用法说明
             //     'required' => true,      // false 时服务不可用则跳过该服务工具，不中断对话
             //     'cache_ttl' => 60,       // 覆盖全局 tools/list 缓存秒数，0 表示不缓存
+            //     'with' => [],            // 远端工具名 => 回调，可就地修改工具或返回替代实例
+            //     'add' => [],             // 本地工具类名列表，追加到该服务工具包
+            //     'approval' => false,     // true=全部远端工具审批；['tool']=指定工具审批
             //     'agents' => ['*'],       // 服务侧声明挂到哪些 Agent
             // ],
 
@@ -169,6 +264,7 @@ return [
             //     'args' => ['-y', '@modelcontextprotocol/server-filesystem', '/data'],
             //     'env' => [],
             //     'timeout' => 20,
+            //     'allow_blocking' => false, // 协程 worker 中默认拒绝 stdio，确认会阻塞事件循环时才设为 true
             //     'agents' => ['support'],
             // ],
         ],
@@ -188,9 +284,18 @@ return [
                 'store' => env('AI_MEMORY_STORE'),  // 为空时使用默认缓存
                 'prefix' => 'ai:chat:',
                 'ttl' => (int) env('AI_MEMORY_TTL', '604800'),
+                // 会话列表索引：让界面能列出历史线程，关闭后 Ai::threads() 返回空数组
+                'index' => [
+                    'enabled' => (bool) env('AI_THREAD_INDEX', 'false'),
+                    'prefix' => 'ai:threads:',
+                    'max' => 200,          // 最多保留多少个会话
+                    'title_length' => 40,  // 标题截断长度
+                    'ttl' => (int) env('AI_MEMORY_TTL', '604800'),
+                ],
             ],
 
             // 需要审计或按线程查询时使用，建表语句见 publish/sql 目录
+            // 会话列表直接从消息表聚合，无需额外配置
             'database' => [
                 'driver' => DatabaseMessageStore::class,
                 'connection' => null,  // 为空时使用默认数据库连接
@@ -203,12 +308,39 @@ return [
     'workflow' => [
         'persistence' => env('AI_WORKFLOW_PERSISTENCE', 'cache'),
 
+        // 节点级重试：只有使用 RetryableNode 的节点才会生效
+        'retry' => [
+            'attempts' => 3,
+            'delay' => 200,   // 两次尝试之间的等待毫秒数，0 表示不等待
+        ],
+
+        // 按节点类覆盖重试策略
+        'node_retry' => [
+            // \App\Ai\ResearchNode::class => ['attempts' => 5, 'delay' => 500],
+        ],
+
+        // 定时暂停的进程内自动恢复；进程重启或 CLI 环境仍需外部调度
+        'timer' => [
+            'auto_resume' => (bool) env('AI_WORKFLOW_AUTO_RESUME', 'true'),
+        ],
+
         // 工作流别名 => 类与装配参数，也可以直接把类名传给 Ai::workflow()
         'definitions' => [
             // 'report' => [
             //     'class' => \App\Ai\ReportWorkflow::class,
-            //     'persistence' => 'cache',   // 默认取 ai.workflow.persistence
-            //     'run' => 'report_id',       // 从 Context 中取运行标识的字段名
+            //     'persistence' => 'cache',      // 默认取 ai.workflow.persistence
+            //     'run' => 'report_id',          // 从 Context 中取运行标识的字段名
+            //     'max_steps' => 20,             // 单次运行最大节点步数，防止循环失控
+            //     'lease_timeout' => 600,        // 运行租约秒数，进程被杀后多久允许恢复
+            //     'retain_completion' => false,  // 完成后保留结果，直到调用 acknowledge
+            //     'tag' => 'report',             // 运行标签，写入运行快照
+            //     // 并发分支只允许提交不让出协程的持久化（memory）；cache 等带 I/O 的后端一律顺序执行
+            //     'branch_runner' => 'auto',     // auto|engine|coroutine|sequential|async，或 BranchRunner 类名
+            //     'middleware' => [],            // 全局中间件类名列表
+            //     // 节点级重试：节点需 use RetryableNode
+            //     'node_middleware' => [
+            //         \App\Ai\ResearchNode::class => [\Larmias\Ai\Workflow\Middleware\RetryMiddleware::class],
+            //     ],
             // ],
         ],
 
@@ -227,6 +359,7 @@ return [
             'file' => [
                 'driver' => FilePersistence::class,
                 'directory' => null,  // 为空时使用运行时目录下的 ai/flow
+                // 文件后端不是 CAS 协议，不支持并行分支同时提交；auto 会降级为顺序执行
             ],
         ],
     ],

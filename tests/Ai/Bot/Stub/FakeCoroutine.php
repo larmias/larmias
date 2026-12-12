@@ -12,12 +12,16 @@ use Larmias\Contracts\Coroutine\CoroutineInterface;
  */
 class FakeCoroutine implements CoroutineInterface
 {
+    public static int $created = 0;
+
     public function __construct(private readonly bool $inCoroutine = true)
     {
     }
 
     public function create(callable $callable, ...$params): CoroutineCallableInterface
     {
+        ++self::$created;
+
         $callable(...$params);
 
         return new FakeCoroutineCallable();

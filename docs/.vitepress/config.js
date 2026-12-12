@@ -151,6 +151,7 @@ export default defineConfig({
                     items: [
                         {text: '概览', link: '/components/ai'},
                         {text: 'Agent', link: '/components/ai/agent'},
+                        {text: 'MCP', link: '/components/ai/mcp'},
                         {text: 'RAG', link: '/components/ai/rag'},
                         {text: 'Workflow', link: '/components/ai/workflow'},
                         {text: '智能机器人', link: '/components/bot'},

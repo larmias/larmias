@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larmias\Ai\Agent\Concerns;
 
+use Larmias\Ai\Agent\Memory\ThreadIndexInterface;
 use Larmias\Ai\Agent\Tools\ToolResolver;
 use Larmias\Ai\Contracts\AiManagerInterface;
 use Larmias\Context\ApplicationContext;
@@ -24,6 +25,8 @@ trait AgentWiring
 
     protected ?ToolResolver $toolResolver = null;
 
+    protected ?ThreadIndexInterface $threadIndex = null;
+
     public function setProviderName(?string $name): static
     {
         $this->providerName = $name;
@@ -34,6 +37,13 @@ trait AgentWiring
     public function setToolResolver(ToolResolver $resolver): static
     {
         $this->toolResolver = $resolver;
+
+        return $this;
+    }
+
+    public function setThreadIndex(ThreadIndexInterface $index): static
+    {
+        $this->threadIndex = $index;
 
         return $this;
     }

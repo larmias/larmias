@@ -86,6 +86,8 @@ class Response implements ResponseInterface
 
     public function write(string $data): bool
     {
+        $sent = true;
+
         if ($this->hasEventStream()) {
             if (!$this->isSendChunk) {
                 $respContent = (string)$this->response;
@@ -94,7 +96,7 @@ class Response implements ResponseInterface
                 }
                 $this->connection->send($respContent, true);
             }
-            $this->connection->send($data, true);
+            $sent = $this->connection->send($data, true);
         } else {
             if (!$this->isSendChunk) {
                 if (!$this->hasHeader('Transfer-Encoding')) {
@@ -102,11 +104,13 @@ class Response implements ResponseInterface
                 }
                 $this->connection->send($this->response);
             }
-            $this->connection->send(new Chunk($data));
+            $sent = $this->connection->send(new Chunk($data));
         }
 
         $this->isSendChunk = true;
-        return true;
+
+        // 连接已关闭时底层返回 false，调用方要靠它识别断连
+        return $sent;
     }
 
     public function sendFile(string $file, int $offset = 0, int $length = 0): void
