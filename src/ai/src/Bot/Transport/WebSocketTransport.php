@@ -32,6 +32,12 @@ class WebSocketTransport implements TransportInterface
 
     private ?SplQueue $buffer = null;
 
+    /** 尚未收完的分片消息。 */
+    private string $fragments = '';
+
+    /** 分片消息的首帧 opcode，用于判断重组完成后是否为文本消息。 */
+    private ?int $fragmentOpcode = null;
+
     public function __construct(string $url, array $options = [])
     {
         $options = array_merge([
@@ -48,8 +54,14 @@ class WebSocketTransport implements TransportInterface
         if ($options['async']) {
             $this->buffer = new SplQueue();
             $this->client->on(Constants::EVENT_DATA, function (mixed $data): void {
-                if ($data instanceof Frame && $data->isText() && $this->buffer !== null) {
-                    $this->buffer->enqueue($data->getPayload());
+                if (! $data instanceof Frame || $this->buffer === null) {
+                    return;
+                }
+
+                $payload = $this->reassemble($data);
+
+                if ($payload !== null) {
+                    $this->buffer->enqueue($payload);
                 }
             });
         }
@@ -57,6 +69,8 @@ class WebSocketTransport implements TransportInterface
 
     public function connect(): bool
     {
+        $this->resetFragments();
+
         if ($this->buffer !== null) {
             while (! $this->buffer->isEmpty()) {
                 $this->buffer->dequeue();
@@ -102,9 +116,27 @@ class WebSocketTransport implements TransportInterface
             return $this->buffer->isEmpty() ? null : (string) $this->buffer->dequeue();
         }
 
-        $frame = $this->client->recv(['timeout' => $timeout, 'length' => 65535]);
+        $deadline = microtime(true) + $timeout;
 
-        return $frame instanceof Frame && $frame->isText() ? $frame->getPayload() : null;
+        while (true) {
+            $remaining = $deadline - microtime(true);
+
+            if ($remaining <= 0) {
+                return null;
+            }
+
+            $frame = $this->client->recv(['timeout' => $remaining, 'length' => 65535]);
+
+            if (! $frame instanceof Frame) {
+                return null;
+            }
+
+            $payload = $this->reassemble($frame);
+
+            if ($payload !== null) {
+                return $payload;
+            }
+        }
     }
 
     public function close(): void
@@ -115,6 +147,8 @@ class WebSocketTransport implements TransportInterface
             // 关闭阶段的异常不应覆盖调用方流程
         }
 
+        $this->resetFragments();
+
         if ($this->buffer !== null) {
             while (! $this->buffer->isEmpty()) {
                 $this->buffer->dequeue();
@@ -123,10 +157,55 @@ class WebSocketTransport implements TransportInterface
     }
 
     /**
+     * 重组分片消息，只有收完整的文本消息才返回内容。
+     */
+    private function reassemble(Frame $frame): ?string
+    {
+        // 控制帧由 WebSocketClient 处理，不参与消息重组
+        if ($frame->isControl()) {
+            return null;
+        }
+
+        if ($frame->getOpcode() === Frame::OPCODE_CONTINUATION) {
+            if ($this->fragmentOpcode === null) {
+                // 没有首帧的 continuation 说明字节流已失步，只能丢弃
+                return null;
+            }
+
+            $this->fragments .= $frame->getPayload();
+        } else {
+            // 上一条分片消息没收完就出现新的数据帧，丢弃残留后按新消息处理
+            $this->fragmentOpcode = $frame->getOpcode();
+            $this->fragments = $frame->getPayload();
+        }
+
+        if (! $frame->isFin()) {
+            return null;
+        }
+
+        $opcode = $this->fragmentOpcode;
+        $payload = $this->fragments;
+        $this->resetFragments();
+
+        return $opcode === Frame::OPCODE_TEXT ? $payload : null;
+    }
+
+    private function resetFragments(): void
+    {
+        $this->fragments = '';
+        $this->fragmentOpcode = null;
+    }
+
+    /**
      * 在协程运行时让出执行权等待数据，避免占用 CPU。
      */
     private function waitForData(float $timeout): void
     {
+        // 没有协程就无法让出执行权，继续等待只会阻塞事件循环，数据永远推不进缓冲
+        if (! Runtime::isCo()) {
+            return;
+        }
+
         $deadline = microtime(true) + $timeout;
 
         while ($this->buffer !== null && $this->buffer->isEmpty() && $this->client->isConnected()) {
@@ -140,7 +219,7 @@ class WebSocketTransport implements TransportInterface
             $sleep = max(0.001, min(0.02, $remaining));
             $timer = Runtime::getTimer();
 
-            if ($timer !== null && Runtime::isCo()) {
+            if ($timer !== null) {
                 $timer->sleep($sleep);
             } else {
                 usleep((int) ($sleep * 1000000));

@@ -5,10 +5,16 @@ declare(strict_types=1);
 namespace LarmiasTest\Stringable;
 
 use Larmias\Stringable\StringBuffer;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 use function Larmias\Stringable\str_buffer;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class StringBufferTest extends TestCase
 {
     public function testAppendWriteAndToString(): void
@@ -16,7 +22,7 @@ class StringBufferTest extends TestCase
         $buffer = new StringBuffer('hello');
 
         $this->assertSame('hello', $buffer->toString());
-        $this->assertSame('hello', (string)$buffer);
+        $this->assertSame('hello', (string) $buffer);
         $this->assertSame($buffer, $buffer->append(' world'));
         $this->assertSame('hello world', $buffer->toString());
         $this->assertSame('replaced', $buffer->write('replaced'));

@@ -15,10 +15,12 @@ use LarmiasTest\Ai\Assistant\Support\RecordingSse;
 use LarmiasTest\Ai\Assistant\Support\WorkflowStream;
 use LarmiasTest\Ai\Assistant\Workflow\PlanWorkflow;
 use LarmiasTest\Ai\Fixtures\Workflow\FakeAgentManager;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 use function array_column;
 
+#[Group('unit')]
 /**
  * 对照演示的 SSE 输出：节点进度与最终回答。
  *

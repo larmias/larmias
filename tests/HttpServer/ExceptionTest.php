@@ -7,9 +7,15 @@ namespace LarmiasTest\HttpServer;
 use Larmias\Http\Message\Response as PsrResponse;
 use Larmias\HttpServer\Exceptions\HttpException;
 use Larmias\HttpServer\Exceptions\HttpResponseException;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ExceptionTest extends TestCase
 {
     public function testHttpExceptionDefaults(): void

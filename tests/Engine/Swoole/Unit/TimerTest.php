@@ -5,8 +5,15 @@ declare(strict_types=1);
 namespace LarmiasTest\Engine\Swoole\Unit;
 
 use Larmias\Engine\Swoole\Timer;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('engine')]
 class TimerTest extends TestCase
 {
     public function testAfterCreatesTimerAndClearRemovesIt(): void
@@ -14,7 +21,7 @@ class TimerTest extends TestCase
         $result = [];
         \Swoole\Coroutine\run(function () use (&$result) {
             $timer = new Timer();
-            $id = $timer->after(60000, fn() => null);
+            $id = $timer->after(60000, fn () => null);
             $result['id'] = $id;
             $result['exists'] = \Swoole\Timer::exists($id);
             $result['del'] = $timer->del($id);
@@ -32,7 +39,7 @@ class TimerTest extends TestCase
         $result = [];
         \Swoole\Coroutine\run(function () use (&$result) {
             $timer = new Timer();
-            $id = $timer->tick(60000, fn() => null);
+            $id = $timer->tick(60000, fn () => null);
             $result['id'] = $id;
             $result['exists'] = \Swoole\Timer::exists($id);
             $timer->del($id);
@@ -48,9 +55,9 @@ class TimerTest extends TestCase
         $id = null;
         \Swoole\Coroutine\run(function () use (&$tracked, &$id) {
             $timer = new Timer();
-            $id = $timer->after(60000, fn() => null);
+            $id = $timer->after(60000, fn () => null);
             $timer->del($id);
-            $ref = new \ReflectionProperty($timer, 'timeIds');
+            $ref = new ReflectionProperty($timer, 'timeIds');
             $tracked = $ref->getValue($timer);
         });
 
@@ -63,13 +70,13 @@ class TimerTest extends TestCase
         $result = [];
         \Swoole\Coroutine\run(function () use (&$result) {
             $timer = new Timer();
-            $id1 = $timer->after(60000, fn() => null);
-            $id2 = $timer->after(60000, fn() => null);
+            $id1 = $timer->after(60000, fn () => null);
+            $id2 = $timer->after(60000, fn () => null);
 
             $result['clear'] = $timer->clear();
             $result['exists1'] = \Swoole\Timer::exists($id1);
             $result['exists2'] = \Swoole\Timer::exists($id2);
-            $ref = new \ReflectionProperty($timer, 'timeIds');
+            $ref = new ReflectionProperty($timer, 'timeIds');
             $result['tracked'] = $ref->getValue($timer);
         });
 

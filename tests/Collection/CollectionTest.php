@@ -4,11 +4,20 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Collection;
 
-use Larmias\Collection\Collection;
+use ArrayIterator;
+use CachingIterator;
 use InvalidArgumentException;
 use JsonException;
+use Larmias\Collection\Collection;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use stdClass;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class CollectionTest extends TestCase
 {
     public function testConstructor()
@@ -92,7 +101,7 @@ class CollectionTest extends TestCase
                 yield 1;
                 yield 2;
             })(),
-            new \ArrayIterator([3, 4]),
+            new ArrayIterator([3, 4]),
         ]);
         $this->assertEquals([1, 2, 3, 4], $collection->collapse()->all());
     }
@@ -385,7 +394,7 @@ class CollectionTest extends TestCase
         $this->assertEquals([
             'name' => 'John',
             'age' => 26,
-            'city' => 'NY'
+            'city' => 'NY',
         ], $merged->all());
     }
 
@@ -917,7 +926,7 @@ class CollectionTest extends TestCase
     {
         $collection = new Collection([1, 2, 3]);
         $iterator = $collection->getCachingIterator();
-        $this->assertInstanceOf(\CachingIterator::class, $iterator);
+        $this->assertInstanceOf(CachingIterator::class, $iterator);
     }
 
     public function testToBase()
@@ -976,17 +985,17 @@ class CollectionTest extends TestCase
     {
         $this->expectException(InvalidArgumentException::class);
 
-        (new Collection([1]))->mapWithKeys(fn() => 1);
+        (new Collection([1]))->mapWithKeys(fn () => 1);
     }
 
     public function testMapInto()
     {
         $collection = new Collection(['John', 'Jane', 'Bob']);
-        $mapped = $collection->mapInto(\stdClass::class);
+        $mapped = $collection->mapInto(stdClass::class);
 
         $this->assertCount(3, $mapped);
         foreach ($mapped as $item) {
-            $this->assertInstanceOf(\stdClass::class, $item);
+            $this->assertInstanceOf(stdClass::class, $item);
         }
     }
 
@@ -1050,7 +1059,7 @@ class CollectionTest extends TestCase
             })(),
         ]);
 
-        $mapped = $collection->mapSpread(fn($a, $b) => $a + $b);
+        $mapped = $collection->mapSpread(fn ($a, $b) => $a + $b);
         $this->assertEquals([3], $mapped->all());
     }
 
@@ -1144,9 +1153,9 @@ class CollectionTest extends TestCase
     {
         $collection = new Collection([null, false, 0, '']);
 
-        $this->assertTrue($collection->containsStrict(fn($value) => $value === null));
-        $this->assertTrue($collection->containsStrict(fn($value) => $value === false));
-        $this->assertFalse($collection->containsStrict(fn($value) => $value === 'missing'));
+        $this->assertTrue($collection->containsStrict(fn ($value) => $value === null));
+        $this->assertTrue($collection->containsStrict(fn ($value) => $value === false));
+        $this->assertFalse($collection->containsStrict(fn ($value) => $value === 'missing'));
     }
 
     public function testOffsetGetReturnsNullForMissingKey(): void

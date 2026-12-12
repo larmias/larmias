@@ -5,8 +5,14 @@ declare(strict_types=1);
 namespace LarmiasTest\AsyncQueue\Unit;
 
 use Larmias\AsyncQueue\Message\QueueInfo;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class QueueInfoTest extends TestCase
 {
     public function testFromArray(): void

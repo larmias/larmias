@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Database\Model;
 
+use Larmias\Database\Exceptions\QueryException;
 use Larmias\Database\Model;
 use Larmias\Database\Model\Pivot;
 use Larmias\Database\Model\Relations\BelongsTo;
@@ -15,7 +16,9 @@ use Larmias\Database\Model\Relations\MorphOne;
 use Larmias\Database\Model\Relations\MorphTo;
 use Larmias\Database\Model\Relations\MorphToMany;
 use LarmiasTest\Database\TestCase;
+use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
+use Throwable;
 
 class RelCountryModel extends Model
 {
@@ -85,6 +88,7 @@ class RelPostModel extends Model
 class RelCommentModel extends Model
 {
     protected ?string $table = 't_rel_comment';
+
     protected bool $autoWriteTimestamp = false;
 
     public function commentable(): MorphTo
@@ -108,6 +112,11 @@ class RelTaggableModel extends Pivot
     protected ?string $table = 't_rel_taggable';
 }
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class RelationExtendTest extends TestCase
 {
     /**
@@ -122,9 +131,6 @@ class RelationExtendTest extends TestCase
         't_rel_taggable',
     ];
 
-    /**
-     * @return void
-     */
     protected function setUp(): void
     {
         parent::setUp();
@@ -166,9 +172,6 @@ class RelationExtendTest extends TestCase
         ]);
     }
 
-    /**
-     * @return void
-     */
     protected function tearDown(): void
     {
         try {
@@ -176,7 +179,7 @@ class RelationExtendTest extends TestCase
             foreach ($this->tables as $table) {
                 $query->execute('DROP TABLE IF EXISTS ' . $table);
             }
-        } catch (\Throwable) {
+        } catch (Throwable) {
         }
 
         RelPostModel::morphMap([], false);
@@ -184,9 +187,6 @@ class RelationExtendTest extends TestCase
         parent::tearDown();
     }
 
-    /**
-     * @return void
-     */
     public function testHasManyThrough(): void
     {
         $country = RelCountryModel::find(1);
@@ -196,9 +196,6 @@ class RelationExtendTest extends TestCase
         $this->assertSame(1, RelCountryModel::find(2)->posts()->count());
     }
 
-    /**
-     * @return void
-     */
     public function testEmptyParentCannotReadOrModifyAnotherParentsRows(): void
     {
         $relation = (new RelUserModel())->posts()->orWhere('id', 1);
@@ -227,7 +224,7 @@ class RelationExtendTest extends TestCase
         }
         self::assertSame([1, 3], $ids);
 
-        $this->expectException(\Larmias\Database\Exceptions\QueryException::class);
+        $this->expectException(QueryException::class);
         RelPostModel::field('title')->lazy(1)->current();
     }
 
@@ -236,7 +233,7 @@ class RelationExtendTest extends TestCase
         $country = RelCountryModel::find(1);
         $users = $country->users;
         self::assertTrue($country->isRelationLoaded('users'));
-        $country->loadMissing('users.posts.user', ['users.posts.comments' => fn($q) => $q->where('content', 'c1')]);
+        $country->loadMissing('users.posts.user', ['users.posts.comments' => fn ($q) => $q->where('content', 'c1')]);
         self::assertSame($users, $country->users);
         $post = $users->first()->posts->first();
         self::assertTrue($post->isRelationLoaded('user'));
@@ -262,9 +259,6 @@ class RelationExtendTest extends TestCase
         $this->assertSame('p1', $country->firstPost->title);
     }
 
-    /**
-     * @return void
-     */
     public function testHasManyThroughEagerLoading(): void
     {
         $list = RelCountryModel::with('posts')->orderBy('id')->get();
@@ -273,9 +267,6 @@ class RelationExtendTest extends TestCase
         $this->assertSame(1, $list[1]->posts->count());
     }
 
-    /**
-     * @return void
-     */
     public function testHasManyThroughExistence(): void
     {
         $this->assertSame(2, RelCountryModel::has('posts')->count());
@@ -283,9 +274,6 @@ class RelationExtendTest extends TestCase
         $this->assertSame(0, RelCountryModel::has('posts', '>=', 4)->count());
     }
 
-    /**
-     * @return void
-     */
     public function testMorphMany(): void
     {
         $post = RelPostModel::find(1);
@@ -295,9 +283,6 @@ class RelationExtendTest extends TestCase
         $this->assertSame(0, RelPostModel::find(2)->comments()->count());
     }
 
-    /**
-     * @return void
-     */
     public function testMorphOne(): void
     {
         $user = RelUserModel::find(1);
@@ -306,9 +291,6 @@ class RelationExtendTest extends TestCase
         $this->assertSame('c3', $user->profile->content);
     }
 
-    /**
-     * @return void
-     */
     public function testMorphTo(): void
     {
         $comment = RelCommentModel::find(1);
@@ -320,9 +302,6 @@ class RelationExtendTest extends TestCase
         $this->assertSame(1, $comment->commentable->id);
     }
 
-    /**
-     * @return void
-     */
     public function testMorphToMany(): void
     {
         $post = RelPostModel::find(1);
@@ -332,9 +311,6 @@ class RelationExtendTest extends TestCase
         $this->assertSame(1, RelPostModel::find(2)->tags()->count());
     }
 
-    /**
-     * @return void
-     */
     public function testMorphedByMany(): void
     {
         $tag = RelTagModel::find(1);
@@ -344,9 +320,6 @@ class RelationExtendTest extends TestCase
         $this->assertSame(1, RelTagModel::find(2)->posts()->count());
     }
 
-    /**
-     * @return void
-     */
     public function testMorphEagerLoading(): void
     {
         $posts = RelPostModel::with('comments')->orderBy('id')->get();
@@ -355,9 +328,6 @@ class RelationExtendTest extends TestCase
         $this->assertSame(0, $posts[1]->comments->count());
     }
 
-    /**
-     * @return void
-     */
     public function testMorphMap(): void
     {
         $this->assertSame(RelPostModel::class, RelPostModel::make()->getMorphClass());
@@ -373,9 +343,6 @@ class RelationExtendTest extends TestCase
         $this->assertSame([], RelPostModel::morphMap());
     }
 
-    /**
-     * @return void
-     */
     public function testResolveMorphClassNotFound(): void
     {
         $this->expectException(RuntimeException::class);
@@ -385,8 +352,7 @@ class RelationExtendTest extends TestCase
     }
 
     /**
-     * 末层关联与外层同表时需要使用别名
-     * @return void
+     * 末层关联与外层同表时需要使用别名.
      */
     public function testNestedWithCountWithSelfReference(): void
     {
@@ -395,18 +361,12 @@ class RelationExtendTest extends TestCase
         $this->assertSame(1, RelUserModel::withCount('posts.user.posts')->where('id', 3)->first()->posts_count);
     }
 
-    /**
-     * @return void
-     */
     public function testNestedWithCount(): void
     {
         $this->assertSame(3, RelCountryModel::withCount('users.posts')->where('id', 1)->first()->posts_count);
         $this->assertSame(1, RelCountryModel::withCount('users.posts')->where('id', 2)->first()->posts_count);
     }
 
-    /**
-     * @return void
-     */
     public function testNestedHasWithSelfReference(): void
     {
         $this->assertTrue(RelUserModel::has('posts.user')->where('id', 1)->exists());

@@ -7,8 +7,14 @@ namespace LarmiasTest\Support\Reflection;
 use Larmias\Support\Reflection\ReflectionManager;
 use Larmias\Support\Reflection\StaticClassInvoker;
 use LarmiasTest\Support\TestCase;
+use PHPUnit\Framework\Attributes\Group;
 use ReflectionMethod;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class StaticClassInvokerTest extends TestCase
 {
     public function testGetMethodReflect(): void

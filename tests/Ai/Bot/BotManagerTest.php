@@ -15,8 +15,10 @@ use Larmias\Config\Config;
 use Larmias\Contracts\ConfigInterface;
 use Larmias\Di\Container;
 use LarmiasTest\Ai\Bot\Stub\FakeTransportFactory;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing

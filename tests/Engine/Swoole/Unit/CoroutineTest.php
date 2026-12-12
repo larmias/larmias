@@ -7,9 +7,15 @@ namespace LarmiasTest\Engine\Swoole\Unit;
 use Larmias\Engine\Swoole\Coroutine;
 use Larmias\Engine\Swoole\Coroutine\Channel;
 use Larmias\Engine\Swoole\Coroutine\CoroutineCallable;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('engine')]
 class CoroutineTest extends TestCase
 {
     public function testIdAndIsCoroutineOutsideCoroutine(): void

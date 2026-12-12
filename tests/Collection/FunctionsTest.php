@@ -7,7 +7,9 @@ namespace LarmiasTest\Collection;
 use Larmias\Collection\Collection;
 use Larmias\Collection\LazyCollection;
 use Larmias\Contracts\CollectionInterface;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use stdClass;
 
 use function Larmias\Collection\collect;
 use function Larmias\Collection\data_fill;
@@ -18,6 +20,11 @@ use function Larmias\Collection\last;
 use function Larmias\Collection\lazy_collect;
 use function Larmias\Collection\value;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class FunctionsTest extends TestCase
 {
     public function testCollectAndLazyCollect(): void
@@ -41,9 +48,9 @@ class FunctionsTest extends TestCase
         $this->assertSame(['a', 'b'], data_get($data, 'posts.*.title'));
         $this->assertSame('fallback', data_get($data, 'user.missing', 'fallback'));
         $this->assertSame($data, data_get($data, null));
-        $this->assertSame('default', data_get($data, 'missing', fn() => 'default'));
+        $this->assertSame('default', data_get($data, 'missing', fn () => 'default'));
 
-        $object = new \stdClass();
+        $object = new stdClass();
         $object->name = 'larmias';
         $this->assertSame('larmias', data_get($object, 'name'));
         $this->assertSame('larmias', data_get(new Collection([['name' => 'larmias']]), '0.name'));
@@ -85,7 +92,7 @@ class FunctionsTest extends TestCase
     public function testValueHeadAndLast(): void
     {
         $this->assertSame('plain', value('plain'));
-        $this->assertSame('computed', value(fn() => 'computed'));
+        $this->assertSame('computed', value(fn () => 'computed'));
         $this->assertSame(1, head([1, 2, 3]));
         $this->assertSame(3, last([1, 2, 3]));
         $this->assertFalse(head([]));

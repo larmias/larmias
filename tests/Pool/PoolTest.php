@@ -10,8 +10,14 @@ use Larmias\Contracts\Pool\ConnectionInterface;
 use Larmias\Contracts\Pool\PoolException;
 use Larmias\Pool\Connection;
 use Larmias\Pool\Pool;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class PoolTest extends TestCase
 {
     private ContainerInterface $container;
@@ -45,7 +51,6 @@ class PoolTest extends TestCase
         $this->expectException(PoolException::class);
         $pool->get();
     }
-
 
     public function testReleaseConnection(): void
     {
@@ -118,14 +123,10 @@ class PoolTest extends TestCase
 
     protected function newPool(array $options = []): Pool
     {
-        return new class(
-            $this->container,
-            array_merge(['min_active' => 1, 'max_active' => 2, 'wait_timeout' => 1.0, 'heartbeat' => 1.0], $options)
-        ) extends Pool {
+        return new class($this->container, array_merge(['min_active' => 1, 'max_active' => 2, 'wait_timeout' => 1.0, 'heartbeat' => 1.0], $options)) extends Pool {
             public function createConnection(): ConnectionInterface
             {
                 return new class extends Connection {
-
                     public function connect(): bool
                     {
                         return true;

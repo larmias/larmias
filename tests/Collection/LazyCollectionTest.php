@@ -8,10 +8,16 @@ use Generator;
 use InvalidArgumentException;
 use Larmias\Collection\Collection;
 use Larmias\Collection\LazyCollection;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 use function Larmias\Collection\lazy_collect;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class LazyCollectionTest extends TestCase
 {
     public function testMakeFromGeneratorFactoryIsLazyAndReIterable(): void
@@ -27,7 +33,7 @@ class LazyCollectionTest extends TestCase
             }
         });
 
-        $mapped = $collection->map(fn($value) => $value * 2);
+        $mapped = $collection->map(fn ($value) => $value * 2);
 
         $this->assertSame(0, $created);
         $this->assertSame(0, $yielded);
@@ -93,9 +99,9 @@ class LazyCollectionTest extends TestCase
             ->concat([5])
             ->all());
 
-        $chunks = LazyCollection::make(fn() => yield from [1, 2, 3])
+        $chunks = LazyCollection::make(fn () => yield from [1, 2, 3])
             ->chunk(2)
-            ->map(fn(Collection $chunk) => $chunk->values()->all())
+            ->map(fn (Collection $chunk) => $chunk->values()->all())
             ->all();
 
         $this->assertSame([[1, 2], [3]], $chunks);
@@ -103,11 +109,11 @@ class LazyCollectionTest extends TestCase
 
     public function testTerminalMethods(): void
     {
-        $collection = lazy_collect(fn() => yield from [1, 2, 3, 4]);
+        $collection = lazy_collect(fn () => yield from [1, 2, 3, 4]);
 
         $this->assertSame(4, $collection->count());
         $this->assertSame(10, $collection->sum());
-        $this->assertSame(2, $collection->first(fn($value) => $value > 1));
+        $this->assertSame(2, $collection->first(fn ($value) => $value > 1));
         $this->assertSame([2, 4], $collection->nth(2, 1)->values()->all());
         $this->assertSame('[1,2,3,4]', $collection->toJson());
     }
@@ -116,6 +122,6 @@ class LazyCollectionTest extends TestCase
     {
         $this->expectException(InvalidArgumentException::class);
 
-        LazyCollection::make(fn() => 1)->all();
+        LazyCollection::make(fn () => 1)->all();
     }
 }

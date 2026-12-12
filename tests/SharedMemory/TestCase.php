@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace LarmiasTest\SharedMemory;
 
-use PHPUnit\Framework\TestCase as BaseTestCase;
+use LarmiasTest\TestCase as BaseTestCase;
 
 class TestCase extends BaseTestCase
 {

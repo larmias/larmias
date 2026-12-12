@@ -4,26 +4,29 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Database\Model;
 
+use DateTime;
 use InvalidArgumentException;
 use Larmias\Database\Model\Concerns\Attribute;
 use Larmias\Support\Reflection\ClassInvoker;
 use Larmias\Support\Time\Moment;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use stdClass;
 
 /**
- * 为测试 Attribute trait 创建的模拟类
+ * 为测试 Attribute trait 创建的模拟类.
  */
 class TestModel
 {
     use Attribute;
 
     /**
-     * 模拟模型的主键
+     * 模拟模型的主键.
      */
     protected string $primaryKey = 'id';
 
     /**
-     * 模拟模型是否存在
+     * 模拟模型是否存在.
      */
     protected bool $exists = false;
 
@@ -33,7 +36,7 @@ class TestModel
     }
 
     /**
-     * 获取主键名称
+     * 获取主键名称.
      */
     public function getPrimaryKey(): string
     {
@@ -52,7 +55,7 @@ class TestModel
     }
 
     /**
-     * 获取只读属性
+     * 获取只读属性.
      */
     public function getReadonly(): array
     {
@@ -60,27 +63,11 @@ class TestModel
     }
 
     /**
-     * 设置只读属性
+     * 设置只读属性.
      */
     public function setReadonly(array $readonly): void
     {
         $this->readonly = $readonly;
-    }
-
-    /**
-     * 模拟关联属性获取（返回false表示没有关联）
-     */
-    protected function getRelationAttr(string $name)
-    {
-        return false;
-    }
-
-    /**
-     * 模拟关联数据获取
-     */
-    protected function getRelationData(mixed $relationAttr)
-    {
-        return null;
     }
 
     public function getFullNameAttr($value, $name): string
@@ -92,8 +79,29 @@ class TestModel
     {
         return 'set:' . $value;
     }
+
+    /**
+     * 模拟关联属性获取（返回false表示没有关联）.
+     */
+    protected function getRelationAttr(string $name)
+    {
+        return false;
+    }
+
+    /**
+     * 模拟关联数据获取.
+     */
+    protected function getRelationData(mixed $relationAttr)
+    {
+        return null;
+    }
 }
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class AttributeTest extends TestCase
 {
     private TestModel $model;
@@ -148,7 +156,7 @@ class AttributeTest extends TestCase
         $data = [
             'name' => 'John Doe',
             'email' => 'john@example.com',
-            'age' => 30
+            'age' => 30,
         ];
 
         $this->model->setAttributes($data);
@@ -162,7 +170,7 @@ class AttributeTest extends TestCase
     {
         $rawData = [
             'name' => 'John Raw',
-            'email' => 'john@raw.com'
+            'email' => 'john@raw.com',
         ];
 
         $this->model->fill($rawData, true);
@@ -175,7 +183,7 @@ class AttributeTest extends TestCase
     {
         $data = [
             'name' => 'John Filled',
-            'email' => 'john@filled.com'
+            'email' => 'john@filled.com',
         ];
 
         $this->model->fill($data, false);
@@ -188,7 +196,7 @@ class AttributeTest extends TestCase
     {
         $data = [
             'name' => 'John Data',
-            'email' => 'john@data.com'
+            'email' => 'john@data.com',
         ];
 
         $this->model->data($data);
@@ -248,7 +256,7 @@ class AttributeTest extends TestCase
         $this->model->schema([
             'id' => 'int',
             'name' => 'string',
-            'email' => 'string'
+            'email' => 'string',
         ]);
 
         // 当没有定义fillable时，检查schema
@@ -319,7 +327,7 @@ class AttributeTest extends TestCase
         $this->model->cast(['meta' => 'object']);
         $this->model->setAttribute('meta', '{"key": "value"}');
         $obj = $this->model->getAttribute('meta');
-        $this->assertInstanceOf(\stdClass::class, $obj);
+        $this->assertInstanceOf(stdClass::class, $obj);
         $this->assertEquals('value', $obj->key);
     }
 
@@ -364,7 +372,7 @@ class AttributeTest extends TestCase
         $schema = [
             'id' => 'int',
             'name' => 'string',
-            'created_at' => 'datetime'
+            'created_at' => 'datetime',
         ];
 
         $this->model->schema($schema);
@@ -410,7 +418,7 @@ class AttributeTest extends TestCase
 
     public function testGetAttributeReturnsLoadedRelation(): void
     {
-        $relation = new \stdClass();
+        $relation = new stdClass();
         ClassInvoker::make($this->model)->setProperty('relations', ['user' => $relation]);
 
         $this->assertSame($relation, $this->model->getAttribute('user'));
@@ -418,7 +426,7 @@ class AttributeTest extends TestCase
 
     public function testRemoveAttributeClearsRelation(): void
     {
-        $relation = new \stdClass();
+        $relation = new stdClass();
         ClassInvoker::make($this->model)->setProperty('relations', ['user' => $relation]);
         $this->model->setDataValue('user', 'raw');
 
@@ -430,7 +438,7 @@ class AttributeTest extends TestCase
     public function testSetAttributeCastsTimeValue(): void
     {
         $this->model->schema(['create_time' => 'datetime']);
-        $this->model->setAttribute('create_time', new \DateTime('2024-01-02 03:04:05'));
+        $this->model->setAttribute('create_time', new DateTime('2024-01-02 03:04:05'));
 
         $this->assertSame('2024-01-02 03:04:05', $this->model->getDataValue('create_time'));
     }
@@ -624,7 +632,7 @@ class AttributeTest extends TestCase
 
     public function testGetTimeClassRejectsInvalidClass(): void
     {
-        ClassInvoker::make($this->model)->setProperty('timeClass', \stdClass::class);
+        ClassInvoker::make($this->model)->setProperty('timeClass', stdClass::class);
 
         $this->expectException(InvalidArgumentException::class);
         $this->model->getTimeClass();
@@ -685,7 +693,7 @@ class AttributeTest extends TestCase
         $invoker = ClassInvoker::make($this->model);
 
         $this->assertTrue($invoker->isTimeValue(Moment::from('2024-01-02 03:04:05')));
-        $this->assertTrue($invoker->isTimeValue(new \DateTime('2024-01-02 03:04:05')));
+        $this->assertTrue($invoker->isTimeValue(new DateTime('2024-01-02 03:04:05')));
         $this->assertTrue($invoker->isTimeValue(1704164645));
         $this->assertTrue($invoker->isTimeValue('2024-01-02 03:04:05'));
         $this->assertFalse($invoker->isTimeValue(''));

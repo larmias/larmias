@@ -6,8 +6,14 @@ namespace LarmiasTest\Validation;
 
 use Closure;
 use Larmias\Validation\Rule;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class RuleTest extends TestCase
 {
     /**
@@ -40,7 +46,7 @@ class RuleTest extends TestCase
 
     public function testClosureArgumentsFormatAsEmptyString(): void
     {
-        $closure = static fn() => true;
+        $closure = static fn () => true;
         $rule = new Rule('custom', $closure);
 
         self::assertSame('custom', $rule->getName());

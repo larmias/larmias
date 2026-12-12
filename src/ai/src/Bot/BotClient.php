@@ -223,10 +223,7 @@ class BotClient implements BotClientInterface
             return;
         }
 
-        // 异步传输的 receive() 靠事件循环推送，阻塞调用会永久空转
-        if ($this->transport->isAsync() && ! Runtime::isCo()) {
-            throw new BotException('传输处于异步模式，run() 必须在协程中调用，请改用 start() 或关闭 transport.async。');
-        }
+        $this->assertCanWait();
 
         $this->running = true;
 
@@ -288,6 +285,7 @@ class BotClient implements BotClientInterface
 
     public function command(string $cmd, ?array $body = null, ?float $timeout = null): array
     {
+        $this->assertCanWait();
         $this->ensureReady();
 
         $reqId = RequestId::generate($cmd);
@@ -843,13 +841,15 @@ class BotClient implements BotClientInterface
 
                 if ($frame !== null) {
                     $this->handleFrame($frame);
-
-                    continue;
                 }
 
                 if (! $this->transport->isConnected()) {
                     throw new BotException('等待命令回执时连接断开。');
                 }
+
+                // 等待回执期间同样要保活并回收超时回执，否则长时间命令会让心跳与队列停摆
+                $this->heartbeat();
+                $this->expireReplies();
             }
         } finally {
             unset($this->waiting[$reqId], $this->acks[$reqId]);
@@ -1004,6 +1004,11 @@ class BotClient implements BotClientInterface
             return;
         }
 
+        // 被新连接踢下线后不能再自动重连，否则两条连接会互相踢下线
+        if ($this->kicked) {
+            throw new BotException('连接已被新连接踢下线，不再自动重连。');
+        }
+
         $this->connect();
     }
 
@@ -1014,6 +1019,16 @@ class BotClient implements BotClientInterface
     {
         if ($this->authenticating) {
             throw new BotException('订阅认证进行中，请等待认证完成后再操作。');
+        }
+    }
+
+    /**
+     * 异步传输的 receive() 靠事件循环推送，没有协程就无法让出执行权，等待回执只会空转到超时。
+     */
+    protected function assertCanWait(): void
+    {
+        if ($this->transport->isAsync() && ! Runtime::isCo()) {
+            throw new BotException('传输处于异步模式，等待回执必须在协程中调用，请改用 start() 或关闭 transport.async。');
         }
     }
 

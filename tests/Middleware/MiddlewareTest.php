@@ -10,14 +10,20 @@ use Larmias\Contracts\PipelineInterface;
 use Larmias\Middleware\CoreMiddleware;
 use Larmias\Middleware\PriorityMiddleware;
 use Larmias\Pipeline\Pipeline;
+use LogicException;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
+
 use function Larmias\Support\make;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class MiddlewareTest extends TestCase
 {
-    /**
-     * @return void
-     */
     public function testImport(): void
     {
         /** @var CoreMiddleware $middleware */
@@ -44,7 +50,7 @@ class MiddlewareTest extends TestCase
         ]), $fixture);
         $core->import(['short']);
 
-        $result = $core->dispatch('start', static fn($value) => $value . ':end');
+        $result = $core->dispatch('start', static fn ($value) => $value . ':end');
 
         $this->assertSame('start:end', $result);
         $this->assertSame([['start', ['a', 'b']]], $trace);
@@ -64,7 +70,7 @@ class MiddlewareTest extends TestCase
             return $next($value);
         }, 5);
 
-        $core->dispatch('start', static fn($value) => $value);
+        $core->dispatch('start', static fn ($value) => $value);
 
         $this->assertSame([['start', []], ['start', ['closure']], ['start', []]], $trace);
     }
@@ -78,7 +84,7 @@ class MiddlewareTest extends TestCase
             'short' => TraceMiddlewareFixture::class . ':default',
         ]]]), $fixture);
         $core->import(['role:admin', 'short:a,b', TraceMiddlewareFixture::class . ':x']);
-        $core->dispatch('start', static fn($value) => $value);
+        $core->dispatch('start', static fn ($value) => $value);
         $this->assertSame([['start', ['admin']], ['start', ['a', 'b']], ['start', ['x']]], $trace);
     }
 
@@ -92,7 +98,7 @@ class MiddlewareTest extends TestCase
         $core->set([TraceMiddlewareFixture::class]);
         $this->assertCount(2, $core->all());
 
-        $core->dispatch('start', static fn($value) => $value);
+        $core->dispatch('start', static fn ($value) => $value);
         $this->assertCount(2, $trace);
     }
 
@@ -106,7 +112,7 @@ class MiddlewareTest extends TestCase
             if ($abstract === TraceMiddlewareFixture::class) {
                 return $fixture;
             }
-            throw new \LogicException("Unexpected middleware class: $abstract");
+            throw new LogicException("Unexpected middleware class: {$abstract}");
         });
 
         if ($type !== null) {
@@ -115,9 +121,9 @@ class MiddlewareTest extends TestCase
 
         $core = new CoreMiddleware($container, $config);
         if ($type !== null) {
-            $global = (array)$config->get('middleware.' . $type, []);
+            $global = (array) $config->get('middleware.' . $type, []);
             $core->import($global);
-            $property = new \ReflectionProperty(CoreMiddleware::class, 'globalMiddleware');
+            $property = new ReflectionProperty(CoreMiddleware::class, 'globalMiddleware');
             $property->setValue($core, $global);
         }
 

@@ -10,8 +10,10 @@ use Larmias\Cache\Driver\Memory;
 use Larmias\Di\Container;
 use Larmias\Event\EventDispatcher;
 use Larmias\Event\ListenerProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing

@@ -9,8 +9,14 @@ use Larmias\Context\Context;
 use Larmias\Contracts\Arrayable;
 use Larmias\Contracts\ContextInterface;
 use Larmias\Support\Helper;
+use PHPUnit\Framework\Attributes\Group;
 use ReflectionProperty;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class HelperTest extends TestCase
 {
     public function testIsMethodsExists(): void
@@ -89,6 +95,10 @@ class HelperTest extends TestCase
 
 class HelperFixture
 {
+    public function __invoke(): void
+    {
+    }
+
     public function first(): void
     {
     }
@@ -98,10 +108,6 @@ class HelperFixture
     }
 
     public static function staticMethod(): void
-    {
-    }
-
-    public function __invoke(): void
     {
     }
 }

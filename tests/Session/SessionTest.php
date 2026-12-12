@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Session;
 
+use PHPUnit\Framework\Attributes\Group;
 use SessionHandlerInterface;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class SessionTest extends TestCase
 {
-    /**
-     * @return void
-     */
     public function testSession(): void
     {
         $session = $this->getSession();
@@ -29,17 +32,11 @@ class SessionTest extends TestCase
         $this->assertTrue($session->save());
     }
 
-    /**
-     * @return void
-     */
     public function testFileSessionHandler(): void
     {
         $this->testSessionHandler($this->getFileHandler());
     }
 
-    /**
-     * @return void
-     */
     public function testRedisSessionHandler(): void
     {
         $this->testSessionHandler($this->getRedisHandler());

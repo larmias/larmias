@@ -11,16 +11,23 @@ use Larmias\Event\EventDispatcherFactory;
 use Larmias\Event\ListenerData;
 use Larmias\Event\ListenerProvider;
 use Larmias\Event\ListenerProviderFactory;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface as PsrContainerInterface;
 use Psr\EventDispatcher\ListenerProviderInterface;
 use Psr\EventDispatcher\StoppableEventInterface;
+use stdClass;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class EventTest extends TestCase
 {
     public function testListenerData(): void
     {
-        $listener = static fn() => null;
+        $listener = static fn () => null;
         $data = new ListenerData(TestEvent::class, $listener, 5);
 
         $this->assertSame(TestEvent::class, $data->event);
@@ -122,9 +129,9 @@ class EventTest extends TestCase
     public function testListenerProviderFactoryIgnoresNonListenerServices(): void
     {
         $container = $this->createMock(PsrContainerInterface::class);
-        $container->method('get')->willReturn(new \stdClass());
+        $container->method('get')->willReturn(new stdClass());
 
-        $provider = ListenerProviderFactory::make($container, [\stdClass::class => 1]);
+        $provider = ListenerProviderFactory::make($container, [stdClass::class => 1]);
 
         $this->assertSame([], iterator_to_array($provider->getListenersForEvent(new TestEvent())));
     }

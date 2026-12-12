@@ -9,9 +9,15 @@ use Larmias\Codec\Packer\PhpSerializerPacker;
 use Larmias\Config\Config;
 use Larmias\Contracts\ContainerInterface;
 use Larmias\Session\Session;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use SessionHandlerInterface;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class SessionUnitTest extends TestCase
 {
     public function testSessionDataOperations(): void
@@ -162,7 +168,7 @@ class ArraySessionHandler implements SessionHandlerInterface
         return true;
     }
 
-    public function gc(int $max_lifetime): int|false
+    public function gc(int $max_lifetime): false|int
     {
         return 0;
     }
@@ -172,7 +178,7 @@ class ArraySessionHandler implements SessionHandlerInterface
         return true;
     }
 
-    public function read(string $id): string|false
+    public function read(string $id): false|string
     {
         return $this->data[$id] ?? '';
     }

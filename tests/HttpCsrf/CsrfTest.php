@@ -4,15 +4,19 @@ declare(strict_types=1);
 
 namespace LarmiasTest\HttpCsrf;
 
+use Closure;
 use Larmias\Context\ApplicationContext;
 use Larmias\Contracts\ConfigInterface;
 use Larmias\Contracts\ContainerInterface;
+use Larmias\Contracts\ContextInterface;
 use Larmias\Contracts\SessionInterface;
-use Larmias\Http\CSRF\CsrfManager;
 use Larmias\Http\CSRF\Contracts\CsrfManagerInterface;
+use Larmias\Http\CSRF\CsrfManager;
+use Larmias\Http\CSRF\Exceptions\TokenMismatchException;
 use Larmias\Http\CSRF\Middleware\CsrfMiddleware;
 use Larmias\Http\Message\Response;
 use Larmias\Http\Message\ServerRequest;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Server\RequestHandlerInterface;
@@ -21,6 +25,11 @@ use function Larmias\Http\CSRF\csrf_field;
 use function Larmias\Http\CSRF\csrf_token;
 use function Larmias\Http\CSRF\csrf_token_name;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class CsrfTest extends TestCase
 {
     public function testManagerGeneratesAndKeepsToken(): void
@@ -81,7 +90,7 @@ class CsrfTest extends TestCase
         $manager->init();
         $request = new ServerRequest('POST', '/');
 
-        $this->expectException(\Larmias\Http\CSRF\Exceptions\TokenMismatchException::class);
+        $this->expectException(TokenMismatchException::class);
         $middleware->process($request, $this->createMock(RequestHandlerInterface::class));
     }
 
@@ -122,7 +131,7 @@ class CsrfTest extends TestCase
     }
 }
 
-class ArrayCsrfContext implements \Larmias\Contracts\ContextInterface
+class ArrayCsrfContext implements ContextInterface
 {
     public array $items = [];
 
@@ -140,7 +149,7 @@ class ArrayCsrfContext implements \Larmias\Contracts\ContextInterface
         return $this->items[$id] = $value;
     }
 
-    public function remember(string $id, \Closure $closure, ?int $cid = null): mixed
+    public function remember(string $id, Closure $closure, ?int $cid = null): mixed
     {
         return $this->items[$id] ??= $closure();
     }

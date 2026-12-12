@@ -10,7 +10,13 @@ use Larmias\Support\ScanHandler\ScanHandlerFactory;
 use Larmias\Support\ScanHandler\ScanHandlerInterface;
 use Larmias\Support\ScanHandler\Scanned;
 use LarmiasTest\Support\TestCase;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ScanHandlerTest extends TestCase
 {
     protected function tearDown(): void

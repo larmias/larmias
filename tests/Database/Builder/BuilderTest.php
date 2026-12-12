@@ -5,9 +5,16 @@ declare(strict_types=1);
 namespace LarmiasTest\Database\Builder;
 
 use Larmias\Database\Entity\Expression;
+use Larmias\Database\Entity\SqlPrepare;
 use Larmias\Database\Exceptions\QueryException;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class BuilderTest extends TestCase
 {
     private TestBuilder $builder;
@@ -23,9 +30,9 @@ class BuilderTest extends TestCase
             'table' => 'users',
             'data' => [
                 'name' => 'John Doe',
-                'email' => 'john@example.com'
+                'email' => 'john@example.com',
             ],
-            'comment' => 'Insert test'
+            'comment' => 'Insert test',
         ];
 
         $sqlPrepare = $this->builder->insert($options);
@@ -44,14 +51,14 @@ class BuilderTest extends TestCase
             'data' => [
                 [
                     'name' => 'John Doe',
-                    'email' => 'john@example.com'
+                    'email' => 'john@example.com',
                 ],
                 [
                     'name' => 'Jane Smith',
-                    'email' => 'jane@example.com'
-                ]
+                    'email' => 'jane@example.com',
+                ],
             ],
-            'comment' => 'Batch insert test'
+            'comment' => 'Batch insert test',
         ];
 
         $sqlPrepare = $this->builder->insertAll($options);
@@ -69,13 +76,13 @@ class BuilderTest extends TestCase
             'table' => 'users',
             'data' => [
                 'name' => 'Updated Name',
-                'email' => 'updated@example.com'
+                'email' => 'updated@example.com',
             ],
             'where' => [
                 'AND' => [
-                    ['id', '=', 1]
-                ]
-            ]
+                    ['id', '=', 1],
+                ],
+            ],
         ];
 
         $sqlPrepare = $this->builder->update($options);
@@ -92,16 +99,16 @@ class BuilderTest extends TestCase
         $options = [
             'table' => 'users',
             'data' => [
-                'name' => 'Updated Name'
+                'name' => 'Updated Name',
             ],
             'incr' => [
-                ['visit_count', 1]
+                ['visit_count', 1],
             ],
             'where' => [
                 'AND' => [
-                    ['id', '=', 1]
-                ]
-            ]
+                    ['id', '=', 1],
+                ],
+            ],
         ];
 
         $sqlPrepare = $this->builder->update($options);
@@ -120,8 +127,8 @@ class BuilderTest extends TestCase
         $options = [
             'table' => 'users',
             'data' => [
-                'name' => 'Updated Name'
-            ]
+                'name' => 'Updated Name',
+            ],
         ];
 
         $this->builder->update($options);
@@ -137,9 +144,9 @@ class BuilderTest extends TestCase
             'data' => [],
             'where' => [
                 'AND' => [
-                    ['id', '=', 1]
-                ]
-            ]
+                    ['id', '=', 1],
+                ],
+            ],
         ]);
     }
 
@@ -149,9 +156,9 @@ class BuilderTest extends TestCase
             'table' => 'users',
             'where' => [
                 'AND' => [
-                    ['id', '=', 1]
-                ]
-            ]
+                    ['id', '=', 1],
+                ],
+            ],
         ];
 
         $sqlPrepare = $this->builder->delete($options);
@@ -167,7 +174,7 @@ class BuilderTest extends TestCase
         $this->expectExceptionMessage('Delete condition cannot be empty');
 
         $options = [
-            'table' => 'users'
+            'table' => 'users',
         ];
 
         $this->builder->delete($options);
@@ -180,11 +187,11 @@ class BuilderTest extends TestCase
             'table' => 'users',
             'where' => [
                 'AND' => [
-                    ['status', '=', 'active']
-                ]
+                    ['status', '=', 'active'],
+                ],
             ],
             'order' => [['created_at' => 'DESC']],
-            'limit' => 10
+            'limit' => 10,
         ];
 
         $sqlPrepare = $this->builder->select($options);
@@ -201,7 +208,7 @@ class BuilderTest extends TestCase
         $options = [
             'field' => ['name'],
             'table' => 'users',
-            'distinct' => true
+            'distinct' => true,
         ];
 
         $sqlPrepare = $this->builder->select($options);
@@ -265,10 +272,10 @@ class BuilderTest extends TestCase
     {
         $data = [
             'name' => 'John',
-            'email' => 'john@example.com'
+            'email' => 'john@example.com',
         ];
         $incr = [
-            ['visit_count', 1]
+            ['visit_count', 1],
         ];
 
         $result = $this->builder->parseUpdateSet($data, $incr);
@@ -284,7 +291,7 @@ class BuilderTest extends TestCase
     public function testParseJoin(): void
     {
         $joins = [
-            ['posts', ['posts.user_id', '=', 'users.id'], 'LEFT']
+            ['posts', ['posts.user_id', '=', 'users.id'], 'LEFT'],
         ];
         $alias = ['users' => 'u'];
 
@@ -298,11 +305,11 @@ class BuilderTest extends TestCase
         $where = [
             'AND' => [
                 ['name', '=', 'John'],
-                ['age', '>', 18]
+                ['age', '>', 18],
             ],
             'OR' => [
-                ['status', '=', 'active']
-            ]
+                ['status', '=', 'active'],
+            ],
         ];
 
         $result = $this->builder->parseWhere($where);
@@ -331,7 +338,7 @@ class BuilderTest extends TestCase
     {
         $orders = [
             ['name' => 'ASC'],
-            ['created_at' => 'DESC']
+            ['created_at' => 'DESC'],
         ];
         $result = $this->builder->parseOrder($orders);
 
@@ -349,8 +356,8 @@ class BuilderTest extends TestCase
     {
         $having = [
             'AND' => [
-                new Expression('COUNT(*) > 1')
-            ]
+                new Expression('COUNT(*) > 1'),
+            ],
         ];
         $result = $this->builder->parseHaving($having);
 
@@ -362,8 +369,8 @@ class BuilderTest extends TestCase
         $union = [
             'type' => 'UNION',
             'list' => [
-                'SELECT * FROM users WHERE status = ?'
-            ]
+                'SELECT * FROM users WHERE status = ?',
+            ],
         ];
         $result = $this->builder->parseUnion($union);
 
@@ -709,7 +716,7 @@ class BuilderTest extends TestCase
 
         $result = $this->builder->parseWhere([
             'AND' => [
-                fn() => $query,
+                fn () => $query,
                 ['name', '=', 'John'],
             ],
         ]);
@@ -821,14 +828,14 @@ class BuilderTest extends TestCase
 
     public function testParseUnionWithClosure(): void
     {
-        $query = new StubQuery([], new \Larmias\Database\Entity\SqlPrepare(
+        $query = new StubQuery([], new SqlPrepare(
             'SELECT id FROM users WHERE status = ?',
             ['active']
         ));
 
         $result = $this->builder->parseUnion([
             'type' => 'UNION',
-            'list' => [fn() => $query],
+            'list' => [fn () => $query],
         ]);
 
         $this->assertEquals(' UNION SELECT id FROM users WHERE status = ?', $result);
@@ -837,12 +844,12 @@ class BuilderTest extends TestCase
 
     public function testParseClosureMergesBindings(): void
     {
-        $query = new StubQuery([], new \Larmias\Database\Entity\SqlPrepare(
+        $query = new StubQuery([], new SqlPrepare(
             'SELECT id FROM users WHERE status = ?',
             ['active']
         ));
 
-        $result = $this->builder->parseWhereOp(['id', '=', fn() => $query]);
+        $result = $this->builder->parseWhereOp(['id', '=', fn () => $query]);
 
         $this->assertEquals('id = ( SELECT id FROM users WHERE status = ? )', $result);
         $this->assertEquals(['active'], $this->builder->getBindings());
@@ -850,12 +857,12 @@ class BuilderTest extends TestCase
 
     public function testParseWhereInWithClosure(): void
     {
-        $query = new StubQuery([], new \Larmias\Database\Entity\SqlPrepare(
+        $query = new StubQuery([], new SqlPrepare(
             'SELECT id FROM users WHERE status = ?',
             ['active']
         ));
 
-        $result = $this->builder->parseWhereOp(['id', 'IN', fn() => $query]);
+        $result = $this->builder->parseWhereOp(['id', 'IN', fn () => $query]);
 
         $this->assertEquals('id IN (SELECT id FROM users WHERE status = ?)', $result);
         $this->assertEquals(['active'], $this->builder->getBindings());
@@ -863,12 +870,12 @@ class BuilderTest extends TestCase
 
     public function testParseWhereExistsWithClosure(): void
     {
-        $query = new StubQuery([], new \Larmias\Database\Entity\SqlPrepare(
+        $query = new StubQuery([], new SqlPrepare(
             'SELECT 1 FROM posts WHERE user_id = users.id',
             []
         ));
 
-        $result = $this->builder->parseWhereOp(['id', 'EXISTS', fn() => $query]);
+        $result = $this->builder->parseWhereOp(['id', 'EXISTS', fn () => $query]);
 
         $this->assertEquals('id EXISTS ( SELECT 1 FROM posts WHERE user_id = users.id )', $result);
     }
@@ -887,7 +894,7 @@ class BuilderTest extends TestCase
             'where' => ['AND' => [['name', '=', 'John']]],
         ]);
 
-        $result = $this->builder->parseWhereItem(fn() => $query);
+        $result = $this->builder->parseWhereItem(fn () => $query);
 
         $this->assertEquals('( name = ? )', $result);
         $this->assertEquals(['John'], $this->builder->getBindings());
@@ -900,7 +907,7 @@ class BuilderTest extends TestCase
         ]);
 
         $result = $this->builder->parseJoin([
-            ['posts', fn() => $query, 'LEFT'],
+            ['posts', fn () => $query, 'LEFT'],
         ]);
 
         $this->assertEquals(' LEFT JOIN posts ON (posts.user_id = users.id)', $result);

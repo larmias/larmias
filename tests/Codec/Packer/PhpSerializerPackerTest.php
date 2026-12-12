@@ -6,8 +6,15 @@ namespace LarmiasTest\Codec\Packer;
 
 use Larmias\Codec\Packer\PhpSerializerPacker;
 use Larmias\Contracts\PackerInterface;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use stdClass;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class PhpSerializerPackerTest extends TestCase
 {
     public function testImplementsPackerInterface(): void
@@ -39,7 +46,7 @@ class PhpSerializerPackerTest extends TestCase
     public function testRoundTripOtherTypes(): void
     {
         $packer = new PhpSerializerPacker();
-        $object = new \stdClass();
+        $object = new stdClass();
         $object->name = 'larmias';
 
         $this->assertSame('hello', $packer->unpack($packer->pack('hello')));

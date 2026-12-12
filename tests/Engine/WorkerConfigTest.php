@@ -4,11 +4,17 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Engine;
 
+use InvalidArgumentException;
 use Larmias\Engine\Constants\WorkerType;
 use Larmias\Engine\WorkerConfig;
-use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('engine')]
 class WorkerConfigTest extends TestCase
 {
     public function testDefaultValues(): void
@@ -25,13 +31,13 @@ class WorkerConfigTest extends TestCase
 
     public function testBuildCastsAndStoresValues(): void
     {
-        $callback = static fn() => null;
+        $callback = static fn () => null;
 
         $config = WorkerConfig::build([
             'name' => 'http',
             'host' => '127.0.0.1',
             'port' => '9501',
-            'type' => (string)WorkerType::HTTP_SERVER,
+            'type' => (string) WorkerType::HTTP_SERVER,
             'settings' => ['worker_num' => 2],
             'callbacks' => ['onWorkerStart' => $callback],
         ]);

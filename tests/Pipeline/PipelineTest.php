@@ -5,8 +5,14 @@ declare(strict_types=1);
 namespace LarmiasTest\Pipeline;
 
 use Larmias\Pipeline\Pipeline;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class PipelineTest extends TestCase
 {
     public function testBasicPipeline(): void
@@ -20,7 +26,7 @@ class PipelineTest extends TestCase
                 },
                 function ($passable, $next) {
                     return $next($passable . '|step2');
-                }
+                },
             ])
             ->then(function ($passable) {
                 return $passable . '|final';

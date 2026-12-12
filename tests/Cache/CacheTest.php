@@ -6,13 +6,19 @@ namespace LarmiasTest\Cache;
 
 use Larmias\Contracts\Cache\CacheTagHandlerInterface;
 use Larmias\Contracts\CacheInterface;
+use PHPUnit\Framework\Attributes\Group;
 use Psr\SimpleCache\InvalidArgumentException;
+use Throwable;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class CacheTest extends TestCase
 {
     /**
-     * @return void
-     * @throws \Throwable|InvalidArgumentException
+     * @throws InvalidArgumentException|Throwable
      */
     public function testFileDriver(): void
     {
@@ -20,8 +26,7 @@ class CacheTest extends TestCase
     }
 
     /**
-     * @return void
-     * @throws \Throwable|InvalidArgumentException
+     * @throws InvalidArgumentException|Throwable
      */
     public function testRedisDriver(): void
     {
@@ -29,8 +34,6 @@ class CacheTest extends TestCase
     }
 
     /**
-     * @param CacheInterface $cache
-     * @return void
      * @throws InvalidArgumentException
      */
     protected function testDriver(CacheInterface $cache): void

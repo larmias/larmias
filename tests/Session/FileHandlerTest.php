@@ -4,16 +4,25 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Session;
 
+use Larmias\Contracts\ContainerInterface;
 use Larmias\Di\Container;
 use Larmias\Session\Handler\FileHandler;
-use Larmias\Contracts\ContainerInterface;
 use Larmias\Support\FileSystem;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use ReflectionClass;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class FileHandlerTest extends TestCase
 {
     private ContainerInterface $container;
+
     private FileHandler $handler;
+
     private string $tempDir;
 
     protected function setUp(): void
@@ -49,7 +58,7 @@ class FileHandlerTest extends TestCase
 
         $handler = new FileHandler($this->container, $config);
 
-        $reflection = new \ReflectionClass($handler);
+        $reflection = new ReflectionClass($handler);
         $configProperty = $reflection->getProperty('config');
         $configProperty->setAccessible(true);
         $currentConfig = $configProperty->getValue($handler);
@@ -185,7 +194,7 @@ class FileHandlerTest extends TestCase
 
     public function testGetFileName(): void
     {
-        $reflection = new \ReflectionClass($this->handler);
+        $reflection = new ReflectionClass($this->handler);
         $getFileNameMethod = $reflection->getMethod('getFileName');
         $getFileNameMethod->setAccessible(true);
 
@@ -197,7 +206,7 @@ class FileHandlerTest extends TestCase
 
     public function testGetFileNameWithAutoCreate(): void
     {
-        $reflection = new \ReflectionClass($this->handler);
+        $reflection = new ReflectionClass($this->handler);
         $getFileNameMethod = $reflection->getMethod('getFileName');
         $getFileNameMethod->setAccessible(true);
 
@@ -220,7 +229,7 @@ class FileHandlerTest extends TestCase
         file_put_contents($testFile1, 'content1');
         file_put_contents($testFile2, 'content2');
 
-        $reflection = new \ReflectionClass($this->handler);
+        $reflection = new ReflectionClass($this->handler);
         $findFilesMethod = $reflection->getMethod('findFiles');
         $findFilesMethod->setAccessible(true);
 

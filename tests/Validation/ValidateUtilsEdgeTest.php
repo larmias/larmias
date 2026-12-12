@@ -6,8 +6,14 @@ namespace LarmiasTest\Validation;
 
 use Larmias\Validation\Exceptions\RuleException;
 use Larmias\Validation\ValidateUtils;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ValidateUtilsEdgeTest extends TestCase
 {
     public function testNumberAndNumericRules(): void

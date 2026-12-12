@@ -5,8 +5,14 @@ declare(strict_types=1);
 namespace LarmiasTest\HttpMessage;
 
 use Larmias\Http\Message\Uri;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class UriTest extends TestCase
 {
     public function testUriWithHttpScheme(): void
@@ -21,7 +27,7 @@ class UriTest extends TestCase
         $this->assertEquals('/path', $uri->getPath());
         $this->assertEquals('query=value', $uri->getQuery());
         $this->assertEquals('fragment', $uri->getFragment());
-        $this->assertEquals('https://example.com:8080/path?query=value#fragment', (string)$uri);
+        $this->assertEquals('https://example.com:8080/path?query=value#fragment', (string) $uri);
     }
 
     public function testUriWithUserInfo(): void
@@ -36,7 +42,7 @@ class UriTest extends TestCase
         $this->assertEquals('', $uri->getPath());
         $this->assertEquals('', $uri->getQuery());
         $this->assertEquals('', $uri->getFragment());
-        $this->assertEquals('http://user:pass@example.com', (string)$uri);
+        $this->assertEquals('http://user:pass@example.com', (string) $uri);
     }
 
     public function testWithHostNormalization(): void
@@ -53,7 +59,7 @@ class UriTest extends TestCase
 
         $this->assertNull($uri->getPort());
         $this->assertEquals(8080, $newUri->getPort());
-        $this->assertEquals('http://example.com:8080', (string)$newUri);
+        $this->assertEquals('http://example.com:8080', (string) $newUri);
     }
 
     public function testWithPath(): void
@@ -63,7 +69,7 @@ class UriTest extends TestCase
 
         $this->assertEquals('', $uri->getPath());
         $this->assertEquals('/newpath', $newUri->getPath());
-        $this->assertEquals('http://example.com/newpath', (string)$newUri);
+        $this->assertEquals('http://example.com/newpath', (string) $newUri);
     }
 
     public function testImmutableOperations(): void
@@ -78,7 +84,7 @@ class UriTest extends TestCase
             ->withQuery('q=test')
             ->withFragment('frag');
 
-        $this->assertEquals('http://example.com', (string)$uri);
-        $this->assertEquals('https://newhost.com:8080/path?q=test#frag', (string)$newUri);
+        $this->assertEquals('http://example.com', (string) $uri);
+        $this->assertEquals('https://newhost.com:8080/path?q=test#frag', (string) $newUri);
     }
 }

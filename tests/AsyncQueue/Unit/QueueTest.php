@@ -10,30 +10,15 @@ use Larmias\Config\Config;
 use LarmiasTest\AsyncQueue\Stub\NotAJobHandler;
 use LarmiasTest\AsyncQueue\Stub\RecordingJobHandler;
 use LarmiasTest\AsyncQueue\Stub\StubQueueDriver;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class QueueTest extends UnitTestCase
 {
-    protected function makeQueue(?StubQueueDriver $driver = null): Queue
-    {
-        $driver ??= new StubQueueDriver();
-        $container = $this->container();
-        $container->bind(StubQueueDriver::class, static fn () => $driver);
-
-        $config = new Config([
-            'async_queue' => [
-                'default' => 'redis',
-                'queues' => [
-                    'redis' => [
-                        'driver' => StubQueueDriver::class,
-                        'name' => 'default',
-                    ],
-                ],
-            ],
-        ]);
-
-        return new Queue($container, $config);
-    }
-
     public function testPushDelegatesToDriver(): void
     {
         $driver = new StubQueueDriver();
@@ -114,5 +99,26 @@ class QueueTest extends UnitTestCase
         $this->assertSame('redis', $queue->getConfig('default'));
         $this->assertSame('fallback', $queue->getConfig('not_exists', 'fallback'));
         $this->assertIsArray($queue->getConfig());
+    }
+
+    protected function makeQueue(?StubQueueDriver $driver = null): Queue
+    {
+        $driver ??= new StubQueueDriver();
+        $container = $this->container();
+        $container->bind(StubQueueDriver::class, static fn () => $driver);
+
+        $config = new Config([
+            'async_queue' => [
+                'default' => 'redis',
+                'queues' => [
+                    'redis' => [
+                        'driver' => StubQueueDriver::class,
+                        'name' => 'default',
+                    ],
+                ],
+            ],
+        ]);
+
+        return new Queue($container, $config);
     }
 }

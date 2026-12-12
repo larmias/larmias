@@ -6,8 +6,15 @@ namespace LarmiasTest\Engine\Swoole\Unit;
 
 use Larmias\Engine\Swoole\Context;
 use Larmias\Engine\Swoole\Coroutine;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use Swoole\Coroutine\Channel;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('engine')]
 class ContextTest extends TestCase
 {
     public function testGetSetHasRememberDestroy(): void
@@ -21,8 +28,8 @@ class ContextTest extends TestCase
             $result['set'] = $context->set('key', 'value');
             $result['hasAfter'] = $context->has('key');
             $result['get'] = $context->get('key');
-            $result['rememberExisting'] = $context->remember('key', fn() => 'new');
-            $result['rememberNew'] = $context->remember('other', fn() => 'computed');
+            $result['rememberExisting'] = $context->remember('key', fn () => 'new');
+            $result['rememberNew'] = $context->remember('other', fn () => 'computed');
             $context->destroy('key');
             $result['hasAfterDestroy'] = $context->has('key');
             $result['getAfterDestroy'] = $context->get('key');
@@ -46,7 +53,7 @@ class ContextTest extends TestCase
             $context = new Context(new Coroutine());
             $context->set('shared', 'main');
 
-            $channel = new \Swoole\Coroutine\Channel(1);
+            $channel = new Channel(1);
             go(function () use ($context, $channel) {
                 $context->set('shared', 'child');
                 $context->set('only-child', 1);

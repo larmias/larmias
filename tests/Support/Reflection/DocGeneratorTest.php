@@ -6,8 +6,15 @@ namespace LarmiasTest\Support\Reflection;
 
 use Larmias\Support\Reflection\DocGenerator;
 use LarmiasTest\Support\TestCase;
+use PHPUnit\Framework\Attributes\Group;
 use ReflectionMethod;
+use ReflectionProperty;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class DocGeneratorTest extends TestCase
 {
     public function testFormatValue(): void
@@ -23,9 +30,9 @@ class DocGeneratorTest extends TestCase
 
     public function testFormatType(): void
     {
-        $nullable = new \ReflectionProperty(DocFixtureForGenerator::class, 'nullable');
-        $union = new \ReflectionProperty(DocFixtureForGenerator::class, 'union');
-        $plain = new \ReflectionProperty(DocFixtureForGenerator::class, 'plain');
+        $nullable = new ReflectionProperty(DocFixtureForGenerator::class, 'nullable');
+        $union = new ReflectionProperty(DocFixtureForGenerator::class, 'union');
+        $plain = new ReflectionProperty(DocFixtureForGenerator::class, 'plain');
 
         $this->assertSame('string|null', DocGenerator::formatType($nullable->getType()));
         $this->assertSame('string|int', DocGenerator::formatType($union->getType()));
@@ -63,7 +70,7 @@ class DocFixtureForGenerator
 {
     public ?string $nullable = null;
 
-    public string|int $union = 1;
+    public int|string $union = 1;
 
     public int $plain = 0;
 

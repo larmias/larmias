@@ -5,8 +5,14 @@ declare(strict_types=1);
 namespace LarmiasTest\Support;
 
 use Larmias\Support\FileSystem\Finder;
+use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class FinderTest extends TestCase
 {
     private string $findDir;
@@ -102,10 +108,6 @@ class FinderTest extends TestCase
         Finder::create()->unknownOption('value');
     }
 
-    /**
-     * @param iterable $files
-     * @return array
-     */
     private function names(iterable $files): array
     {
         $names = [];

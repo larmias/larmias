@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace LarmiasTest\Throttle;
 
 use Closure;
+use InvalidArgumentException;
 use Larmias\Config\Config;
 use Larmias\Contracts\ContainerInterface;
 use Larmias\Contracts\ContextInterface;
@@ -14,9 +15,15 @@ use Larmias\Throttle\Driver\Driver;
 use Larmias\Throttle\Driver\LeakyBucket;
 use Larmias\Throttle\Driver\TokenBucket;
 use Larmias\Throttle\Throttle;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Psr\SimpleCache\CacheInterface;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ThrottleTest extends TestCase
 {
     public function testSetWaitSecondsIsStored(): void
@@ -122,7 +129,7 @@ class ThrottleTest extends TestCase
             try {
                 $throttle->allow('user', $rule);
                 self::fail('Expected invalid rule to be rejected');
-            } catch (\InvalidArgumentException $e) {
+            } catch (InvalidArgumentException $e) {
                 self::assertStringContainsString('user', $e->getMessage());
                 self::assertSame([], $throttle->getAllowInfo());
             }

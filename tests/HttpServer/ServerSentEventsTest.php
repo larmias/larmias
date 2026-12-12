@@ -5,8 +5,14 @@ declare(strict_types=1);
 namespace LarmiasTest\HttpServer;
 
 use Larmias\HttpServer\Message\ServerSentEvents;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ServerSentEventsTest extends TestCase
 {
     public function testMakeReturnsInstance(): void
@@ -19,7 +25,7 @@ class ServerSentEventsTest extends TestCase
     {
         $sse = ServerSentEvents::make(['data' => 'hello']);
         self::assertSame("data: hello\n\n", $sse->toString());
-        self::assertSame($sse->toString(), (string)$sse);
+        self::assertSame($sse->toString(), (string) $sse);
     }
 
     public function testAllFields(): void

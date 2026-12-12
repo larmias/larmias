@@ -7,8 +7,14 @@ namespace LarmiasTest\Snowflake;
 use Larmias\Contracts\ContainerInterface;
 use Larmias\Snowflake\Contracts\SequenceResolverInterface;
 use Larmias\Snowflake\IdGenerator;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class IdGeneratorTest extends TestCase
 {
     public function testWorkerBitsFollowSetter(): void

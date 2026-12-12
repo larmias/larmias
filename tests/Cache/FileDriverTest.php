@@ -4,15 +4,23 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Cache;
 
+use InvalidArgumentException;
 use Larmias\Cache\Driver\File;
 use Larmias\Cache\Exception\CacheException;
 use Larmias\Cache\Exception\InvalidCacheKeyException;
 use Larmias\Contracts\ContainerInterface;
 use Larmias\Di\Container;
 use Larmias\Support\FileSystem;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+
 use function sys_get_temp_dir;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class FileDriverTest extends TestCase
 {
     private File $driver;
@@ -25,7 +33,7 @@ class FileDriverTest extends TestCase
     {
         $this->container = Container::getInstance();
         $this->cacheDir = sys_get_temp_dir() . '/larmias_cache_test_' . uniqid();
-        if (!is_dir($this->cacheDir)) {
+        if (! is_dir($this->cacheDir)) {
             mkdir($this->cacheDir, 0755, true);
         }
 
@@ -34,7 +42,7 @@ class FileDriverTest extends TestCase
             'prefix' => 'test_',
             'cache_sub_dir' => true,
             'hash_type' => 'md5',
-            'expire' => 3600
+            'expire' => 3600,
         ];
 
         $this->driver = new File($this->container, $config);
@@ -86,7 +94,6 @@ class FileDriverTest extends TestCase
         $key = 'test_has_key';
         $value = 'test_has_value';
 
-
         $this->assertFalse($this->driver->has($key));
 
         $this->driver->set($key, $value);
@@ -97,7 +104,6 @@ class FileDriverTest extends TestCase
     {
         $key = 'test_delete_key';
         $value = 'test_delete_value';
-
 
         $this->driver->set($key, $value);
         $this->assertTrue($this->driver->has($key));
@@ -142,7 +148,6 @@ class FileDriverTest extends TestCase
         $key1 = 'test_clear_key1';
         $key2 = 'test_clear_key2';
         $value = 'test_value';
-
 
         $this->driver->set($key1, $value);
         $this->driver->set($key2, $value);
@@ -194,7 +199,7 @@ class FileDriverTest extends TestCase
             'prefix' => '',
             'cache_sub_dir' => false,
             'hash_type' => 'md5',
-            'expire' => 3600
+            'expire' => 3600,
         ];
 
         $driver = new File($this->container, $config);
@@ -214,7 +219,7 @@ class FileDriverTest extends TestCase
             'prefix' => '',
             'cache_sub_dir' => false,
             'hash_type' => '',
-            'expire' => 3600
+            'expire' => 3600,
         ];
 
         $driver = new File($this->container, $config);
@@ -272,7 +277,7 @@ class FileDriverTest extends TestCase
             'expire' => 3600,
         ]);
 
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
 
         $driver->getCacheKey('key');
     }
@@ -328,7 +333,7 @@ class FileDriverTest extends TestCase
         $expected = [
             'key1' => 'value1',
             'key2' => 'value2',
-            'key3' => 'value3'
+            'key3' => 'value3',
         ];
 
         // Mock get 方法的行为
@@ -346,7 +351,7 @@ class FileDriverTest extends TestCase
         $default = 'default_value';
         $expected = [
             'existing_key' => 'existing_value',
-            'non_existing_key' => 'default_value'
+            'non_existing_key' => 'default_value',
         ];
 
         $this->driver->set('existing_key', 'existing_value');
@@ -367,7 +372,7 @@ class FileDriverTest extends TestCase
         $values = [
             'key1' => 'value1',
             'key2' => 'value2',
-            'key3' => 'value3'
+            'key3' => 'value3',
         ];
 
         $result = $this->driver->setMultiple($values);
@@ -378,7 +383,6 @@ class FileDriverTest extends TestCase
             $this->assertTrue($this->driver->has($key));
         }
     }
-
 
     public function testSetMultipleWithInvalidValues(): void
     {

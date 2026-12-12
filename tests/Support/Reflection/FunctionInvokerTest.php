@@ -6,13 +6,19 @@ namespace LarmiasTest\Support\Reflection;
 
 use Larmias\Support\Reflection\FunctionInvoker;
 use LarmiasTest\Support\TestCase;
+use PHPUnit\Framework\Attributes\Group;
 use ReflectionFunction;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class FunctionInvokerTest extends TestCase
 {
     public function testMakeAndInvokeClosure(): void
     {
-        $invoker = FunctionInvoker::make(static fn(int $a, int $b = 2) => $a + $b);
+        $invoker = FunctionInvoker::make(static fn (int $a, int $b = 2) => $a + $b);
 
         $this->assertInstanceOf(FunctionInvoker::class, $invoker);
         $this->assertInstanceOf(ReflectionFunction::class, $invoker->getReflect());

@@ -14,8 +14,10 @@ use NeuronAI\Providers\Deepseek\Deepseek;
 use NeuronAI\Providers\Ollama\Ollama;
 use NeuronAI\Providers\OpenAI\OpenAI;
 use NeuronAI\Providers\OpenAILike;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing

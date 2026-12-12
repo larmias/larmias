@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Redis;
 
+use Error;
 use Larmias\Contracts\ConfigInterface;
 use Larmias\Contracts\ContextInterface;
 use Larmias\Contracts\Redis\ConnectionInterface;
@@ -12,10 +13,15 @@ use Larmias\Redis\Providers\RedisServiceProvider;
 use Larmias\Redis\RedisFactory;
 use Larmias\Redis\RedisProxy;
 use LarmiasTest\TestCase;
+use PHPUnit\Framework\Attributes\Group;
+use Redis;
 use ReflectionMethod;
 
+#[Group('integration')]
 /**
  * 连接池安全性回归：失败命令不得污染后续使用者，reset 必须清理残留事务，会话命令必须复用同一连接。
+ * @internal
+ * @coversNothing
  */
 class RedisProxySafetyTest extends TestCase
 {
@@ -48,7 +54,7 @@ class RedisProxySafetyTest extends TestCase
             try {
                 $proxy->missingRedisMethod();
                 $this->fail('Expected an undefined method error');
-            } catch (\Error $e) {
+            } catch (Error $e) {
                 $this->assertStringContainsString('missingRedisMethod', $e->getMessage());
             }
 
@@ -146,7 +152,7 @@ class RedisProxySafetyTest extends TestCase
 
             $contextKey = 'redis.connections.' . $name;
             $this->assertTrue($context->has($contextKey), 'watch 后连接应绑定在上下文中');
-            $this->assertInstanceOf(\Redis::class, $context->get($contextKey)->getRaw());
+            $this->assertInstanceOf(Redis::class, $context->get($contextKey)->getRaw());
         });
     }
 
@@ -209,7 +215,7 @@ class RedisProxySafetyTest extends TestCase
 
         $this->runInCoroutine(function () use ($proxy, $context, $name): void {
             $raw = $proxy->getRaw();
-            $this->assertInstanceOf(\Redis::class, $raw);
+            $this->assertInstanceOf(Redis::class, $raw);
 
             $contextKey = 'redis.connections.' . $name;
             $this->assertTrue($context->has($contextKey), 'getRaw 后连接应绑定到上下文，避免裸对象被其他协程复用');

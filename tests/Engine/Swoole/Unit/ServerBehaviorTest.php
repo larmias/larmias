@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Engine\Swoole\Unit;
 
-use Larmias\Engine\Constants;
+use Closure;
 use Larmias\Engine\Contracts\WorkerConfigInterface;
 use Larmias\Engine\Swoole\Concerns\HasHttpServer;
 use Larmias\Engine\Swoole\Concerns\HasIdAtomic;
@@ -12,15 +12,23 @@ use Larmias\Engine\Swoole\Http\Request;
 use Larmias\Engine\Swoole\Http\Response;
 use Larmias\Engine\Swoole\Server;
 use Larmias\Engine\Swoole\Tcp\Connection;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use Swoole\Atomic;
 use Swoole\Coroutine\Server\Connection as SwooleTcpConnection;
+use WeakMap;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('engine')]
 class ServerBehaviorTest extends TestCase
 {
     public function testHasIdAtomicGeneratesIncreasingIds(): void
     {
-        if (!class_exists(\Swoole\Atomic::class)) {
-            self::markTestSkipped('Swoole\\Atomic 不可用（多进程特性，Windows 环境不提供）。');
+        if (! class_exists(Atomic::class)) {
+            self::markTestSkipped('Swoole\Atomic 不可用（多进程特性，Windows 环境不提供）。');
         }
         $user = new class {
             use HasIdAtomic;
@@ -40,10 +48,10 @@ class ServerBehaviorTest extends TestCase
 
     public function testMakeRequestAndResponseWrapsSwooleObjects(): void
     {
-        if (!class_exists(\Swoole\Http\Request::class)) {
+        if (! class_exists(\Swoole\Http\Request::class)) {
             require_once dirname(__DIR__, 3) . '/vendor/swoole/ide-helper/src/swoole/Swoole/Http/Request.php';
         }
-        if (!class_exists(\Swoole\Http\Response::class)) {
+        if (! class_exists(\Swoole\Http\Response::class)) {
             require_once dirname(__DIR__, 3) . '/vendor/swoole/ide-helper/src/swoole/Swoole/Http/Response.php';
         }
 
@@ -138,7 +146,7 @@ class ServerBehaviorTest extends TestCase
     }
 
     /**
-     * 构造一个使用 HasHttpServer trait 的 Server 子类，便于验证包装逻辑
+     * 构造一个使用 HasHttpServer trait 的 Server 子类，便于验证包装逻辑.
      */
     protected function makeServer(array $settings): Server
     {
@@ -165,7 +173,7 @@ class ServerBehaviorTest extends TestCase
     }
 
     /**
-     * 构造暴露 connectionMap 操作的 Server 测试替身
+     * 构造暴露 connectionMap 操作的 Server 测试替身.
      */
     protected function makeServerWithMap(array $settings = []): Server
     {
@@ -173,13 +181,15 @@ class ServerBehaviorTest extends TestCase
         $workerConfig->method('getSettings')->willReturn($settings);
 
         return new class($workerConfig) extends Server {
-            public ?\WeakMap $exposedMap = null;
-            public ?\Closure $onStartCallback = null;
-            public ?\Closure $onShutdownCallback = null;
+            public ?WeakMap $exposedMap = null;
+
+            public ?Closure $onStartCallback = null;
+
+            public ?Closure $onShutdownCallback = null;
 
             public function __construct(private WorkerConfigInterface $config)
             {
-                $this->connectionMap = new \WeakMap();
+                $this->connectionMap = new WeakMap();
                 $this->exposedMap = $this->connectionMap;
             }
 

@@ -8,7 +8,13 @@ use DateInterval;
 use DateTime;
 use Larmias\Support\Traits\InteractsWithTime;
 use LarmiasTest\Support\TestCase;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class InteractsWithTimeTest extends TestCase
 {
     public function testSecondsUntilWithInteger(): void

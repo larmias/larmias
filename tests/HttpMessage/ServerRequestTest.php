@@ -9,8 +9,14 @@ use Larmias\Contracts\Http\RequestInterface;
 use Larmias\Http\Message\ServerRequest;
 use Larmias\Http\Message\UploadedFile;
 use Mockery;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ServerRequestTest extends TestCase
 {
     public function testCreate(): void
@@ -31,9 +37,9 @@ class ServerRequestTest extends TestCase
                     'size' => 100,
                     'error' => 0,
                     'name' => 'test.txt',
-                    'type' => 'text/plain'
-                ]
-            ]
+                    'type' => 'text/plain',
+                ],
+            ],
         ];
 
         $serverRequest = ServerRequest::create($params);
@@ -62,17 +68,17 @@ class ServerRequestTest extends TestCase
                         'size' => 100,
                         'error' => 0,
                         'name' => 'test1.txt',
-                        'type' => 'text/plain'
+                        'type' => 'text/plain',
                     ],
                     [
                         'tmp_name' => '/tmp/test2',
                         'size' => 200,
                         'error' => 0,
                         'name' => 'test2.txt',
-                        'type' => 'text/plain'
-                    ]
-                ]
-            ]
+                        'type' => 'text/plain',
+                    ],
+                ],
+            ],
         ];
 
         $serverRequest = ServerRequest::create($params);
@@ -102,9 +108,8 @@ class ServerRequestTest extends TestCase
 
         $this->assertInstanceOf(ServerRequest::class, $serverRequest);
         $this->assertEquals('GET', $serverRequest->getMethod());
-        $this->assertEquals('https://example.com/test?param=value', (string)$serverRequest->getUri());
+        $this->assertEquals('https://example.com/test?param=value', (string) $serverRequest->getUri());
     }
-
 
     public function testGetServerParams(): void
     {
@@ -114,7 +119,7 @@ class ServerRequestTest extends TestCase
             'header' => [],
             'rawBody' => '',
             'protocolVersion' => '1.1',
-            'server' => ['REQUEST_METHOD' => 'GET', 'HTTP_HOST' => 'example.com']
+            'server' => ['REQUEST_METHOD' => 'GET', 'HTTP_HOST' => 'example.com'],
         ]);
 
         $serverParams = $serverRequest->getServerParams();
@@ -130,7 +135,7 @@ class ServerRequestTest extends TestCase
             'header' => [],
             'rawBody' => '',
             'protocolVersion' => '1.1',
-            'cookie' => $cookies
+            'cookie' => $cookies,
         ]);
 
         $this->assertEquals($cookies, $serverRequest->getCookieParams());
@@ -144,7 +149,7 @@ class ServerRequestTest extends TestCase
             'header' => [],
             'rawBody' => '',
             'protocolVersion' => '1.1',
-            'cookie' => ['session' => 'old']
+            'cookie' => ['session' => 'old'],
         ]);
 
         $newCookies = ['session' => 'new', 'lang' => 'en'];
@@ -164,7 +169,7 @@ class ServerRequestTest extends TestCase
             'header' => [],
             'rawBody' => '',
             'protocolVersion' => '1.1',
-            'query' => $queryParams
+            'query' => $queryParams,
         ]);
 
         $this->assertEquals($queryParams, $serverRequest->getQueryParams());
@@ -178,7 +183,7 @@ class ServerRequestTest extends TestCase
             'header' => [],
             'rawBody' => '',
             'protocolVersion' => '1.1',
-            'query' => ['page' => '1']
+            'query' => ['page' => '1'],
         ]);
 
         $newQuery = ['page' => '2', 'limit' => '20'];
@@ -197,8 +202,8 @@ class ServerRequestTest extends TestCase
                 'size' => 100,
                 'error' => 0,
                 'name' => 'file1.txt',
-                'type' => 'text/plain'
-            ]
+                'type' => 'text/plain',
+            ],
         ];
 
         $serverRequest = ServerRequest::create([
@@ -207,7 +212,7 @@ class ServerRequestTest extends TestCase
             'header' => [],
             'rawBody' => '',
             'protocolVersion' => '1.1',
-            'file' => $files
+            'file' => $files,
         ]);
 
         $uploadedFiles = $serverRequest->getUploadedFiles();
@@ -223,11 +228,11 @@ class ServerRequestTest extends TestCase
             'header' => [],
             'rawBody' => '',
             'protocolVersion' => '1.1',
-            'file' => []
+            'file' => [],
         ]);
 
         $newFiles = [
-            'file1' => new UploadedFile('/tmp/file', 100, 0, 'file.txt', 'text/plain')
+            'file1' => new UploadedFile('/tmp/file', 100, 0, 'file.txt', 'text/plain'),
         ];
 
         $newRequest = $serverRequest->withUploadedFiles($newFiles);
@@ -246,7 +251,7 @@ class ServerRequestTest extends TestCase
             'header' => [],
             'rawBody' => '',
             'protocolVersion' => '1.1',
-            'post' => $post
+            'post' => $post,
         ]);
 
         $this->assertEquals($post, $serverRequest->getParsedBody());
@@ -260,7 +265,7 @@ class ServerRequestTest extends TestCase
             'header' => [],
             'rawBody' => '',
             'protocolVersion' => '1.1',
-            'post' => ['old' => 'value']
+            'post' => ['old' => 'value'],
         ]);
 
         $newBody = ['new' => 'value'];
@@ -281,7 +286,7 @@ class ServerRequestTest extends TestCase
             'header' => [],
             'rawBody' => '',
             'protocolVersion' => '1.1',
-            'post' => []
+            'post' => [],
         ]);
 
         $serverRequest->withParsedBody('invalid');
@@ -294,7 +299,7 @@ class ServerRequestTest extends TestCase
             'uri' => '/',
             'header' => [],
             'rawBody' => '',
-            'protocolVersion' => '1.1'
+            'protocolVersion' => '1.1',
         ]);
 
         $this->assertEquals([], $serverRequest->getAttributes());
@@ -307,7 +312,7 @@ class ServerRequestTest extends TestCase
             'uri' => '/',
             'header' => [],
             'rawBody' => '',
-            'protocolVersion' => '1.1'
+            'protocolVersion' => '1.1',
         ]);
 
         // 测试默认值
@@ -319,7 +324,6 @@ class ServerRequestTest extends TestCase
         $this->assertNull($newRequest->getAttribute('missing'));
     }
 
-
     public function testWithAttribute(): void
     {
         $serverRequest = ServerRequest::create([
@@ -327,7 +331,7 @@ class ServerRequestTest extends TestCase
             'uri' => '/',
             'header' => [],
             'rawBody' => '',
-            'protocolVersion' => '1.1'
+            'protocolVersion' => '1.1',
         ]);
 
         $newRequest = $serverRequest->withAttribute('test_attr', 'test_value');
@@ -345,7 +349,7 @@ class ServerRequestTest extends TestCase
             'uri' => '/',
             'header' => [],
             'rawBody' => '',
-            'protocolVersion' => '1.1'
+            'protocolVersion' => '1.1',
         ]);
 
         $withAttr = $serverRequest->withAttribute('test_attr', 'test_value');
@@ -363,7 +367,7 @@ class ServerRequestTest extends TestCase
             'uri' => '/',
             'header' => [],
             'rawBody' => '',
-            'protocolVersion' => '1.1'
+            'protocolVersion' => '1.1',
         ]);
 
         $modifiedRequest = $serverRequest
@@ -390,7 +394,7 @@ class ServerRequestTest extends TestCase
         $request = ServerRequest::create(['method' => 'post']);
 
         $this->assertSame('POST', $request->getMethod());
-        $this->assertSame('/', (string)$request->getUri());
+        $this->assertSame('/', (string) $request->getUri());
         $this->assertSame([], $request->getHeaders());
         $this->assertSame('1.1', $request->getProtocolVersion());
     }

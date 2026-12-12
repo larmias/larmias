@@ -5,7 +5,13 @@ declare(strict_types=1);
 namespace LarmiasTest\Support;
 
 use Larmias\Support\MetadataCollector;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class MetadataCollectorTest extends TestCase
 {
     protected function tearDown(): void

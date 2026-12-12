@@ -10,9 +10,16 @@ use Larmias\Http\Message\Uri;
 use Larmias\HttpServer\Message\Request;
 use Larmias\Routing\Dispatched;
 use LarmiasTest\HttpServer\Stub\MemoryContext;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
+use ReflectionMethod;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class RequestTest extends TestCase
 {
     protected MemoryContext $context;
@@ -21,40 +28,6 @@ class RequestTest extends TestCase
     {
         MemoryContext::reset();
         $this->context = new MemoryContext();
-    }
-
-    protected function makeRequest(
-        string $method = 'GET',
-        string $path = '/foo',
-        string $query = '',
-        array $queryParams = [],
-        array $parsedBody = [],
-        array $headers = [],
-        array $cookies = [],
-        array $server = [],
-        array $attributes = []
-    ): Request {
-        $uri = (new Uri())
-            ->withScheme('https')
-            ->withHost('example.com')
-            ->withPath($path)
-            ->withQuery($query);
-        $sr = ServerRequest::create([
-            'method' => $method,
-            'uri' => $uri,
-            'header' => $headers,
-            'rawBody' => null,
-            'protocolVersion' => '1.1',
-            'server' => $server,
-            'query' => $queryParams,
-            'post' => $parsedBody,
-            'cookie' => $cookies,
-        ]);
-        foreach ($attributes as $key => $value) {
-            $sr = $sr->withAttribute($key, $value);
-        }
-        $this->context->set(ServerRequestInterface::class, $sr);
-        return new Request($this->context);
     }
 
     public function testQueryAndPost(): void
@@ -187,7 +160,7 @@ class RequestTest extends TestCase
         $req = $this->makeRequest();
         $req->foo = 'bar';
         self::assertSame('bar', $req->foo);
-        $req->foo = fn() => 'lazy';
+        $req->foo = fn () => 'lazy';
         self::assertSame('lazy', $req->foo);
     }
 
@@ -203,8 +176,42 @@ class RequestTest extends TestCase
     {
         // call() 在底层 request 不存在目标方法时抛出 BadMethodCallException
         $req = $this->makeRequest();
-        $method = new \ReflectionMethod($req, 'call');
+        $method = new ReflectionMethod($req, 'call');
         $this->expectException(BadMethodCallException::class);
         $method->invoke($req, 'noSuchMethod', []);
+    }
+
+    protected function makeRequest(
+        string $method = 'GET',
+        string $path = '/foo',
+        string $query = '',
+        array $queryParams = [],
+        array $parsedBody = [],
+        array $headers = [],
+        array $cookies = [],
+        array $server = [],
+        array $attributes = []
+    ): Request {
+        $uri = (new Uri())
+            ->withScheme('https')
+            ->withHost('example.com')
+            ->withPath($path)
+            ->withQuery($query);
+        $sr = ServerRequest::create([
+            'method' => $method,
+            'uri' => $uri,
+            'header' => $headers,
+            'rawBody' => null,
+            'protocolVersion' => '1.1',
+            'server' => $server,
+            'query' => $queryParams,
+            'post' => $parsedBody,
+            'cookie' => $cookies,
+        ]);
+        foreach ($attributes as $key => $value) {
+            $sr = $sr->withAttribute($key, $value);
+        }
+        $this->context->set(ServerRequestInterface::class, $sr);
+        return new Request($this->context);
     }
 }

@@ -6,22 +6,32 @@ namespace LarmiasTest\Engine\Swoole;
 
 use BadMethodCallException;
 use Larmias\Engine\Swoole\Http\Response;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use Stringable;
+use Swoole\Http\Cookie;
 use Swoole\Http\Response as SwooleResponse;
+use Swoole\SendFile;
+use Swoole\WebSocket\Frame;
 
-if (!class_exists(\Swoole\Http\Cookie::class)) {
+if (! class_exists(Cookie::class)) {
     require_once dirname(__DIR__, 3) . '/vendor/swoole/ide-helper/src/swoole/Swoole/Http/Cookie.php';
 }
-if (!class_exists(\Swoole\WebSocket\Frame::class)) {
+if (! class_exists(Frame::class)) {
     require_once dirname(__DIR__, 3) . '/vendor/swoole/ide-helper/src/swoole/Swoole/WebSocket/Frame.php';
 }
-if (!defined('SWOOLE_HTTP2_ERROR_NO_ERROR')) {
+if (! defined('SWOOLE_HTTP2_ERROR_NO_ERROR')) {
     require_once dirname(__DIR__, 3) . '/vendor/swoole/ide-helper/src/swoole/constants.php';
 }
-if (!class_exists(SwooleResponse::class)) {
+if (! class_exists(SwooleResponse::class)) {
     require_once dirname(__DIR__, 3) . '/vendor/swoole/ide-helper/src/swoole/Swoole/Http/Response.php';
 }
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('engine')]
 class HttpResponseTest extends TestCase
 {
     public function testWritesHeadersStatusCookiesAndBody(): void
@@ -105,7 +115,7 @@ class TestSwooleResponse extends SwooleResponse
 
     public array $status = [];
 
-    public function header(string $key, string|array $value, bool $format = true): bool
+    public function header(string $key, array|string|Stringable $value, bool $format = true): bool
     {
         $this->headers[] = [$key, $value];
         return true;
@@ -118,7 +128,7 @@ class TestSwooleResponse extends SwooleResponse
     }
 
     public function cookie(
-        \Swoole\Http\Cookie|string $name,
+        Cookie|string $name,
         string $value = '',
         int $expires = 0,
         string $path = '/',
@@ -139,9 +149,9 @@ class TestSwooleResponse extends SwooleResponse
         return true;
     }
 
-    public function sendfile(string $filename, int $offset = 0, int $length = 0): bool
+    public function sendfile(SendFile|string $filename, int $offset = 0, int $length = 0, bool $delete_file = false): bool
     {
-        $this->sentFiles[] = [$filename, $offset, $length];
+        $this->sentFiles[] = [(string) $filename, $offset, $length];
         return true;
     }
 

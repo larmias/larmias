@@ -4,13 +4,21 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Database\Query;
 
+use Closure;
 use Larmias\Database\Contracts\ConnectionInterface;
 use Larmias\Database\Contracts\ExpressionInterface;
 use Larmias\Database\Entity\Expression;
 use LarmiasTest\Database\Builder\TestBuilder;
 use Mockery;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use ReflectionClass;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class WhereQueryTest extends TestCase
 {
     private TestBaseQuery $whereQuery;
@@ -23,30 +31,6 @@ class WhereQueryTest extends TestCase
         $this->whereQuery = new TestBaseQuery();
         $this->whereQuery->setConnection($this->connection);
         $this->whereQuery->setBuilder(new TestBuilder());
-    }
-
-    /**
-     * 取 where 条件（按加入顺序）
-     * @param string|null $logic 过滤指定逻辑
-     * @return array
-     */
-    private function conditions(?string $logic = null): array
-    {
-        $entries = $this->whereQuery->getOptions()['where'];
-
-        if ($logic !== null) {
-            $entries = array_filter($entries, fn(array $entry) => $entry['logic'] === $logic);
-        }
-
-        return array_values(array_map(fn(array $entry) => $entry['condition'], $entries));
-    }
-
-    /**
-     * @return array
-     */
-    private function logics(): array
-    {
-        return array_column($this->whereQuery->getOptions()['where'], 'logic');
     }
 
     public function testWhereBasic(): void
@@ -93,7 +77,7 @@ class WhereQueryTest extends TestCase
         $result = $this->whereQuery->where($closure);
         $this->assertInstanceOf(TestBaseQuery::class, $result);
         $conditions = $this->conditions();
-        $this->assertInstanceOf(\Closure::class, $conditions[0]);
+        $this->assertInstanceOf(Closure::class, $conditions[0]);
     }
 
     public function testWhereWithExpression(): void
@@ -240,7 +224,7 @@ class WhereQueryTest extends TestCase
         };
         $result = $this->whereQuery->whereClosure($closure);
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertInstanceOf(\Closure::class, $this->conditions()[0]);
+        $this->assertInstanceOf(Closure::class, $this->conditions()[0]);
     }
 
     public function testWhenWithTrueCondition(): void
@@ -337,7 +321,7 @@ class WhereQueryTest extends TestCase
         $result = $this->invokeMethod($this->whereQuery, 'parseWhereOp', ['field', '=', $closure]);
         $this->assertEquals('field', $result[0]);
         $this->assertEquals('=', $result[1]);
-        $this->assertInstanceOf(\Closure::class, $result[2]);
+        $this->assertInstanceOf(Closure::class, $result[2]);
     }
 
     public function testMultipleConditionsKeepOrder(): void
@@ -362,9 +346,29 @@ class WhereQueryTest extends TestCase
         $this->assertCount(2, $this->conditions('OR'));
     }
 
+    /**
+     * 取 where 条件（按加入顺序）.
+     * @param null|string $logic 过滤指定逻辑
+     */
+    private function conditions(?string $logic = null): array
+    {
+        $entries = $this->whereQuery->getOptions()['where'];
+
+        if ($logic !== null) {
+            $entries = array_filter($entries, fn (array $entry) => $entry['logic'] === $logic);
+        }
+
+        return array_values(array_map(fn (array $entry) => $entry['condition'], $entries));
+    }
+
+    private function logics(): array
+    {
+        return array_column($this->whereQuery->getOptions()['where'], 'logic');
+    }
+
     private function invokeMethod($object, string $methodName, array $parameters = []): mixed
     {
-        $reflection = new \ReflectionClass($object);
+        $reflection = new ReflectionClass($object);
         $method = $reflection->getMethod($methodName);
         $method->setAccessible(true);
         return $method->invokeArgs($object, $parameters);

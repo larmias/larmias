@@ -8,6 +8,7 @@ use Larmias\Ai\Bot\Exceptions\BotException;
 use Larmias\Ai\Bot\Support\FileDownloader;
 use Larmias\Client\Http\Response;
 use Larmias\Client\HttpClient;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 use function base64_encode;
@@ -15,6 +16,7 @@ use function openssl_encrypt;
 use function random_bytes;
 use function substr;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing

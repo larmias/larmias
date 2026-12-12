@@ -7,15 +7,21 @@ namespace LarmiasTest\HttpMessage;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use Larmias\Http\Message\Cookie;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class CookieTest extends TestCase
 {
     public function testBasicCookieString(): void
     {
         $cookie = new Cookie('session_id', 'abc123', 0, '/', 'example.com', true, true, false, Cookie::SAMESITE_LAX);
 
-        $string = (string)$cookie;
+        $string = (string) $cookie;
         $this->assertStringStartsWith('session_id=abc123', $string);
         $this->assertStringContainsString('; path=/', $string);
         $this->assertStringContainsString('; domain=example.com', $string);
@@ -28,7 +34,7 @@ class CookieTest extends TestCase
     {
         $cookie = new Cookie('token', 'a/b+c', raw: true);
 
-        $this->assertStringStartsWith('token=a/b+c', (string)$cookie);
+        $this->assertStringStartsWith('token=a/b+c', (string) $cookie);
         $this->assertSame('a/b+c', $cookie->getValue());
     }
 
@@ -36,7 +42,7 @@ class CookieTest extends TestCase
     {
         $cookie = new Cookie('token', 'a b/c');
 
-        $this->assertStringStartsWith('token=a%20b%2Fc', (string)$cookie);
+        $this->assertStringStartsWith('token=a%20b%2Fc', (string) $cookie);
     }
 
     public function testExpirationAndClearing(): void
@@ -51,15 +57,15 @@ class CookieTest extends TestCase
 
         $future = new Cookie('x', 'v', new DateTimeImmutable('+1 hour'));
         $this->assertGreaterThan(3500, $future->getMaxAge());
-        $this->assertStringContainsString('; expires=', (string)$future);
+        $this->assertStringContainsString('; expires=', (string) $future);
     }
 
     public function testEmptyValueGeneratesDeletionString(): void
     {
         $cookie = new Cookie('x', '');
 
-        $this->assertStringContainsString('deleted;', (string)$cookie);
-        $this->assertStringContainsString('max-age=-31536001', (string)$cookie);
+        $this->assertStringContainsString('deleted;', (string) $cookie);
+        $this->assertStringContainsString('max-age=-31536001', (string) $cookie);
     }
 
     public function testInvalidNameThrows(): void

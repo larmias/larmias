@@ -16,10 +16,16 @@ use Larmias\HttpServer\Annotation\PostMapping;
 use Larmias\HttpServer\Annotation\PriorityMiddleware;
 use Larmias\HttpServer\Annotation\PutMapping;
 use Larmias\HttpServer\Annotation\RequestMapping;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use ReflectionAttribute;
 use ReflectionClass;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class AnnotationTest extends TestCase
 {
     public function testRequestMappingDefaultsToGetAndPost(): void
@@ -82,7 +88,7 @@ class AnnotationTest extends TestCase
         $method = $ref->getMethod('store');
         $attrs = $method->getAttributes();
         self::assertNotEmpty($attrs);
-        $names = array_map(fn(ReflectionAttribute $attr) => $attr->getName(), $attrs);
+        $names = array_map(fn (ReflectionAttribute $attr) => $attr->getName(), $attrs);
         self::assertContains(PostMapping::class, $names);
         self::assertContains(GetMapping::class, $names);
     }

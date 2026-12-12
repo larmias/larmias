@@ -9,8 +9,15 @@ use Larmias\HttpServer\Routing\Router;
 use Larmias\Routing\Contracts\RouterFactoryInterface;
 use Larmias\Routing\Contracts\RouterInterface;
 use Larmias\Routing\Router as BaseRouter;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class RouterTest extends TestCase
 {
     /** @var array<string, RouterInterface> */
@@ -31,17 +38,17 @@ class RouterTest extends TestCase
         };
         Router::init($factory);
 
-        $ref = new \ReflectionProperty(Router::class, 'routerInstances');
+        $ref = new ReflectionProperty(Router::class, 'routerInstances');
         $this->routerInstances = $ref->getValue();
         $ref->setValue(null, []);
     }
 
     protected function tearDown(): void
     {
-        $ref = new \ReflectionProperty(Router::class, 'routerInstances');
+        $ref = new ReflectionProperty(Router::class, 'routerInstances');
         $ref->setValue(null, $this->routerInstances);
 
-        $serverName = new \ReflectionProperty(Router::class, 'serverName');
+        $serverName = new ReflectionProperty(Router::class, 'serverName');
         $serverName->setValue(null, 'http');
     }
 
@@ -57,7 +64,7 @@ class RouterTest extends TestCase
         $rules = Router::getRules();
         self::assertCount(6, $rules);
 
-        $methods = array_map(fn($rule) => $rule->getMethod(), $rules);
+        $methods = array_map(fn ($rule) => $rule->getMethod(), $rules);
         self::assertSame(['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD'], $methods);
     }
 

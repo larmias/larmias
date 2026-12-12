@@ -70,7 +70,7 @@ build/                         # 发布/构建脚本（独立 composer 工程）
 # 安装依赖
 composer install
 
-# 静态分析（composer script analyse：phpstan level 5）
+# 静态分析（composer script analyse：phpstan level 6）
 composer analyse
 
 # 代码风格修复（composer script cs-fix：php-cs-fixer fix $1）
@@ -80,7 +80,7 @@ composer cs-fix src
 php vendor/bin/php-cs-fixer fix --dry-run --diff src
 
 # 单元测试（默认套件 unit / engine / integration，见 phpunit.xml.dist）
-php tests/phpunit --engine=none
+php tests/phpunit --engine=swoole
 
 # 指定 PHPUnit 套件
 php vendor/bin/phpunit -c phpunit.xml.dist --testsuite unit

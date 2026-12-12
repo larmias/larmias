@@ -6,8 +6,16 @@ namespace LarmiasTest\Reflection\Support;
 
 use Larmias\Support\Reflection\Invoker;
 use Larmias\Support\Reflection\Parameter;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use ReflectionMethod;
+use stdClass;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class InvokerTest extends TestCase
 {
     private Invoker $invoker;
@@ -20,8 +28,8 @@ class InvokerTest extends TestCase
     public function testInvokeClass()
     {
         // 测试基本类的实例化
-        $obj = $this->invoker->invokeClass(\stdClass::class);
-        $this->assertInstanceOf(\stdClass::class, $obj);
+        $obj = $this->invoker->invokeClass(stdClass::class);
+        $this->assertInstanceOf(stdClass::class, $obj);
 
         // 测试带依赖的类实例化
         $obj = $this->invoker->invokeClass(TestClassWithDependency::class);
@@ -93,11 +101,13 @@ class InvokerTest extends TestCase
     {
         // 测试解析回调
         $callbackCalled = false;
-        $this->invoker->resolving(Invoker::INVOKE_METHOD,
+        $this->invoker->resolving(
+            Invoker::INVOKE_METHOD,
             function ($handler, $args) use (&$callbackCalled) {
                 $callbackCalled = true;
                 return $handler();
-            });
+            }
+        );
 
         $obj = new TestClassWithMethods();
         $result = $this->invoker->invokeMethod([$obj, 'publicMethod'], ['param1']);
@@ -117,7 +127,7 @@ class InvokerTest extends TestCase
 
     public function testBindParameter()
     {
-        $reflection = new \ReflectionMethod(TestClassWithMethods::class, 'publicMethod');
+        $reflection = new ReflectionMethod(TestClassWithMethods::class, 'publicMethod');
         $params = $this->invoker->bindParameter($reflection, ['test']);
 
         $this->assertEquals(['test', null], $params);
@@ -149,6 +159,7 @@ class TestClassWithDependency
 class TestClassWithConstructorParams
 {
     private string $name;
+
     private int $value;
 
     public function __construct(string $name, int $value)
@@ -175,12 +186,12 @@ class TestClassWithMethods
         return func_get_args();
     }
 
-    private function privateMethod($param1)
+    public static function staticMethod($param1)
     {
         return func_get_args();
     }
 
-    public static function staticMethod($param1)
+    private function privateMethod($param1)
     {
         return func_get_args();
     }

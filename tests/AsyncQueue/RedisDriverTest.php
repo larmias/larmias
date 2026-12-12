@@ -4,9 +4,16 @@ declare(strict_types=1);
 
 namespace LarmiasTest\AsyncQueue;
 
+use Larmias\AsyncQueue\Exceptions\QueueException;
 use LarmiasTest\AsyncQueue\Stub\ExampleJobHandler;
 use LarmiasTest\AsyncQueue\Stub\ExampleTimeoutJobHandler;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class RedisDriverTest extends TestCase
 {
     public function testPush(): void
@@ -129,7 +136,7 @@ class RedisDriverTest extends TestCase
         try {
             $driver->pop(1);
             self::fail('Expected the move to report its failed write.');
-        } catch (\Larmias\AsyncQueue\Exceptions\QueueException) {
+        } catch (QueueException) {
             self::assertSame(1, $this->redis->zCard($this->key . ':delayed'));
         }
         $this->redis->del($this->key . ':waiting');

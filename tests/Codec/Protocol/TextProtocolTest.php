@@ -8,8 +8,14 @@ use InvalidArgumentException;
 use Larmias\Codec\Protocol\TextProtocol;
 use Larmias\Contracts\ProtocolInterface;
 use Larmias\Support\ProtocolHandler;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class TextProtocolTest extends TestCase
 {
     public function testDefaultEof(): void

@@ -9,10 +9,12 @@ use Larmias\Cache\Driver\File;
 use Larmias\Di\Container;
 use Larmias\Event\EventDispatcher;
 use Larmias\Event\ListenerProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 use function function_exists;
 
+#[Group('integration')]
 /**
  * 文件驱动必须保证「读改写」的原子性，否则并发自增会互相覆盖。
  * @internal

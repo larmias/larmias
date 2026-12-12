@@ -6,8 +6,14 @@ namespace LarmiasTest\Paginator;
 
 use Larmias\Paginator\Driver\Bootstrap;
 use Larmias\Support\Reflection\ClassInvoker;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class BootstrapTest extends TestCase
 {
     public function testRenderSimplePagination(): void
@@ -203,7 +209,7 @@ class BootstrapTest extends TestCase
         $options = [
             'path' => '/custom',
             'query' => ['sort' => 'name'],
-            'fragment' => 'content'
+            'fragment' => 'content',
         ];
         $bootstrap = new Bootstrap($items, 3, 2, 10, false, $options);
 
@@ -215,11 +221,8 @@ class BootstrapTest extends TestCase
     }
 
     /**
-     * 使用反射调用私有/受保护方法的辅助函数
+     * 使用反射调用私有/受保护方法的辅助函数.
      *
-     * @param object $object
-     * @param string $methodName
-     * @param array $parameters
      * @return mixed
      */
     private function invokeMethod(object $object, string $methodName, array $parameters = [])

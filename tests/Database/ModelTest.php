@@ -11,18 +11,21 @@ use LarmiasTest\Database\Model\UserInfoModel;
 use LarmiasTest\Database\Model\UserModel;
 use LarmiasTest\Database\Model\UserScopeModel;
 use LarmiasTest\Database\Model\UserSoftDelModel;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class ModelTest extends TestCase
 {
-    /**
-     * @return void
-     */
     public function testInsert(): void
     {
         $username = 'test' . mt_rand(100, 999);
         $result = UserModel::insert([
             'username' => $username,
-            'password' => '123456'
+            'password' => '123456',
         ]);
 
         $this->assertTrue($result > 0);
@@ -30,7 +33,7 @@ class ModelTest extends TestCase
         $username = 'test' . mt_rand(100, 999);
         $result = UserModel::insertGetId([
             'username' => $username,
-            'password' => '123456'
+            'password' => '123456',
         ]);
 
         $this->assertNotEmpty($result);
@@ -44,23 +47,17 @@ class ModelTest extends TestCase
         $this->assertTrue($result > 0);
     }
 
-    /**
-     * @return void
-     */
     public function testUpdate(): void
     {
         $username = 'test' . mt_rand(100, 999);
         $result = UserModel::where('id', 1)->update([
             'username' => $username,
-            'password' => '123456'
+            'password' => '123456',
         ]);
 
         $this->assertTrue($result > 0);
     }
 
-    /**
-     * @return void
-     */
     public function testCreate(): void
     {
         $username = 'test' . mt_rand(100, 999);
@@ -73,9 +70,6 @@ class ModelTest extends TestCase
         $this->assertSame($model->username, $username);
     }
 
-    /**
-     * @return void
-     */
     public function testFind(): void
     {
         $model = UserModel::find(1);
@@ -84,9 +78,6 @@ class ModelTest extends TestCase
         $this->assertNotSame(0, $model->integral);
     }
 
-    /**
-     * @return void
-     */
     public function testGet(): void
     {
         $userList = UserModel::get();
@@ -96,9 +87,6 @@ class ModelTest extends TestCase
         $this->assertTrue($userList->isNotEmpty());
     }
 
-    /**
-     * @return void
-     */
     public function testChunk()
     {
         UserModel::where('status', 1)->chunk(1, function ($userList) {
@@ -109,9 +97,6 @@ class ModelTest extends TestCase
         $this->assertTrue(true);
     }
 
-    /**
-     * @return void
-     */
     public function testSave(): void
     {
         $username = 'test' . mt_rand(100, 999);
@@ -132,9 +117,6 @@ class ModelTest extends TestCase
         $this->assertSame(1, $model->integral);
     }
 
-    /**
-     * @return void
-     */
     public function testDelete(): void
     {
         $model = UserModel::orderBy('id', 'DESC')->firstOrFail();
@@ -142,9 +124,6 @@ class ModelTest extends TestCase
         $this->assertFalse($model->isExists());
     }
 
-    /**
-     * @return void
-     */
     public function testGenUniqueId(): void
     {
         $id = UserSoftDelModel::make()->generateUniqueId();
@@ -152,9 +131,6 @@ class ModelTest extends TestCase
         $this->assertNotEmpty($id);
     }
 
-    /**
-     * @return void
-     */
     public function testSoftDelete(): void
     {
         $model = UserSoftDelModel::where('id', '>', 0)->orderBy('id', 'DESC')->first();
@@ -163,9 +139,6 @@ class ModelTest extends TestCase
         $this->assertFalse($model->isExists());
     }
 
-    /**
-     * @return void
-     */
     public function testHiddenAndGuard(): void
     {
         $model = UserSoftDelModel::create([
@@ -179,9 +152,6 @@ class ModelTest extends TestCase
         $this->assertNotEquals(0, UserSoftDelModel::find($model->id)->status);
     }
 
-    /**
-     * @return void
-     */
     public function testIncrAndDecr(): void
     {
         $model = UserModel::find($this->getLastUserId());
@@ -189,18 +159,12 @@ class ModelTest extends TestCase
         $this->assertTrue($model->decr('integral', 1)->update() > 0);
     }
 
-    /**
-     * @return void
-     */
     public function testScope(): void
     {
         $user = UserScopeModel::scope('username', 'test')->first();
         $this->assertSame($user->username, 'test');
     }
 
-    /**
-     * @return void
-     */
     public function testCounterPreservesUnrelatedEdits(): void
     {
         $user = UserModel::create(['username' => 'counter', 'password' => 'test']);
@@ -231,9 +195,6 @@ class ModelTest extends TestCase
         UserScopeModel::scope('not_exists')->get();
     }
 
-    /**
-     * @return void
-     */
     public function testWasRecentlyCreatedAndChanges(): void
     {
         $model = UserModel::make()->fill([
@@ -256,9 +217,6 @@ class ModelTest extends TestCase
         $this->assertTrue($model->isClean());
     }
 
-    /**
-     * @return void
-     */
     public function testIsDirty(): void
     {
         $model = UserModel::orderBy('id')->firstOrFail();
@@ -272,9 +230,6 @@ class ModelTest extends TestCase
         $this->assertFalse($model->isClean());
     }
 
-    /**
-     * @return void
-     */
     public function testSetExists(): void
     {
         $model = UserModel::make();
@@ -285,9 +240,6 @@ class ModelTest extends TestCase
         $this->assertTrue($model->isExists());
     }
 
-    /**
-     * @return void
-     */
     public function testGuardedAndHiddenFields(): void
     {
         $model = UserSoftDelModel::create([
@@ -301,9 +253,6 @@ class ModelTest extends TestCase
         $this->assertArrayNotHasKey('password', $model->toArray());
     }
 
-    /**
-     * @return void
-     */
     public function testFirstOrCreate(): void
     {
         $username = 'foc_' . mt_rand(100000, 999999);
@@ -317,9 +266,6 @@ class ModelTest extends TestCase
         $this->assertFalse($existing->wasRecentlyCreated());
     }
 
-    /**
-     * @return void
-     */
     public function testFirstOrNew(): void
     {
         $username = 'fon_' . mt_rand(100000, 999999);
@@ -329,9 +275,6 @@ class ModelTest extends TestCase
         $this->assertFalse($model->exists());
     }
 
-    /**
-     * @return void
-     */
     public function testUpdateOrCreate(): void
     {
         $username = 'uoc_' . mt_rand(100000, 999999);
@@ -345,9 +288,6 @@ class ModelTest extends TestCase
         $this->assertFalse($updated->wasRecentlyCreated());
     }
 
-    /**
-     * @return void
-     */
     public function testRefreshAndFresh(): void
     {
         $model = UserModel::orderBy('id')->firstOrFail();
@@ -358,24 +298,18 @@ class ModelTest extends TestCase
         $this->assertSame($origin, $model->fresh()->username);
     }
 
-    /**
-     * @return void
-     */
     public function testIncrementAndDecrement(): void
     {
         $model = UserModel::orderBy('id')->firstOrFail();
-        $before = (int)$model->getDataValue('integral');
+        $before = (int) $model->getDataValue('integral');
 
         $this->assertSame(1, $model->increment('integral', 2));
-        $this->assertSame($before + 2, (int)$model->getDataValue('integral'));
+        $this->assertSame($before + 2, (int) $model->getDataValue('integral'));
 
         $this->assertSame(1, $model->decrement('integral', 1));
-        $this->assertSame($before + 1, (int)$model->getDataValue('integral'));
+        $this->assertSame($before + 1, (int) $model->getDataValue('integral'));
     }
 
-    /**
-     * @return void
-     */
     public function testLoadCount(): void
     {
         $model = UserModel::orderBy('id')->firstOrFail();
@@ -385,9 +319,6 @@ class ModelTest extends TestCase
         $this->assertSame($model->roles()->count(), $model->roles_count);
     }
 
-    /**
-     * @return void
-     */
     public function testSaveQuietly(): void
     {
         $model = UserModel::make()->fill([
@@ -399,9 +330,6 @@ class ModelTest extends TestCase
         $this->assertTrue($model->exists());
     }
 
-    /**
-     * @return void
-     */
     public function testPush(): void
     {
         $model = UserModel::make()->fill([
@@ -415,9 +343,6 @@ class ModelTest extends TestCase
         $this->assertTrue($model->userInfo->exists());
     }
 
-    /**
-     * @return void
-     */
     public function testGetTable(): void
     {
         $this->assertSame('t_user', UserModel::make()->getTable());
@@ -425,8 +350,7 @@ class ModelTest extends TestCase
     }
 
     /**
-     * 查询方法基于克隆实现，不应污染原查询
-     * @return void
+     * 查询方法基于克隆实现，不应污染原查询.
      */
     public function testQueryDoesNotLeakOptions(): void
     {
@@ -438,9 +362,6 @@ class ModelTest extends TestCase
         $this->assertCount(1, $query->getOptions()['where']);
     }
 
-    /**
-     * @return void
-     */
     public function testQueryUpdateResetsWriteState(): void
     {
         $query = UserModel::where('id', 1)->incr('integral', 1);
@@ -450,9 +371,6 @@ class ModelTest extends TestCase
         $this->assertSame([], $query->getOptions()['data']);
     }
 
-    /**
-     * @return void
-     */
     public function testFindOrFailMessage(): void
     {
         $this->expectException(ResourceNotFoundException::class);
@@ -461,9 +379,6 @@ class ModelTest extends TestCase
         UserModel::findOrFail(999999);
     }
 
-    /**
-     * @return void
-     */
     public function testFirstOrFailMessage(): void
     {
         $this->expectException(ResourceNotFoundException::class);

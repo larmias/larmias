@@ -7,14 +7,15 @@ namespace LarmiasTest\AsyncQueue\Unit;
 use Larmias\AsyncQueue\Exceptions\QueueException;
 use Larmias\AsyncQueue\Message\Message;
 use LarmiasTest\AsyncQueue\Stub\FakeStreamRedis;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class RedisStreamDriverUnitTest extends UnitTestCase
 {
-    protected function makeMessage(array $data = ['id' => 1]): Message
-    {
-        return new Message('Handler', $data);
-    }
-
     public function testPushStoresMessageAndDelay(): void
     {
         $redis = new FakeStreamRedis();
@@ -36,7 +37,7 @@ class RedisStreamDriverUnitTest extends UnitTestCase
     public function testDelayedReadWaitsAtMostUntilTheNextDueEntry(): void
     {
         $redis = new FakeStreamRedis();
-        $redis->willReturn('eval', ['idle', (string)(microtime(true) + 0.5)], [
+        $redis->willReturn('eval', ['idle', (string) (microtime(true) + 0.5)], [
             'message', '1-0', serialize($this->makeMessage()),
         ]);
         $driver = $this->makeStream($redis);
@@ -210,5 +211,10 @@ class RedisStreamDriverUnitTest extends UnitTestCase
 
         $this->expectException(QueueException::class);
         $driver->flush(null, 'waiting');
+    }
+
+    protected function makeMessage(array $data = ['id' => 1]): Message
+    {
+        return new Message('Handler', $data);
     }
 }

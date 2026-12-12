@@ -5,14 +5,20 @@ declare(strict_types=1);
 namespace LarmiasTest\Database;
 
 use Larmias\Contracts\ConfigInterface;
+use Larmias\Database\Connections\Schema;
+use Larmias\Database\Connections\SqliteConnection;
 use Larmias\Database\DbManager;
 use Larmias\Database\Exceptions\PDOException;
+use Larmias\Database\Exceptions\StatementOutcomeUnknownException;
 use Larmias\Database\Exceptions\TransactionException;
+use PDO;
+use PDOStatement;
+use PHPUnit\Framework\Attributes\Group;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use RuntimeException;
 use Throwable;
 
-class LostReplyStatement extends \PDOStatement
+class LostReplyStatement extends PDOStatement
 {
     public function execute(?array $params = null): bool
     {
@@ -21,16 +27,18 @@ class LostReplyStatement extends \PDOStatement
     }
 }
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class ConnectionTest extends TestCase
 {
     /**
-     * 连接测试专用表，避免污染其它测试数据
+     * 连接测试专用表，避免污染其它测试数据.
      */
     protected const TABLE = 't_connection_test';
 
-    /**
-     * @return void
-     */
     protected function setUp(): void
     {
         parent::setUp();
@@ -60,9 +68,6 @@ class ConnectionTest extends TestCase
         $connection->execute('INSERT INTO ' . self::TABLE . ' (name, score, flag) VALUES (?, ?, ?)', ['second', 2.5, 0]);
     }
 
-    /**
-     * @return void
-     */
     protected function tearDown(): void
     {
         try {
@@ -74,7 +79,6 @@ class ConnectionTest extends TestCase
     }
 
     /**
-     * @return void
      * @throws Throwable
      */
     public function testQuery(): void
@@ -94,24 +98,23 @@ class ConnectionTest extends TestCase
     }
 
     /**
-     * @return void
      * @throws Throwable
      */
     public function testLostWriteReplyIsNotReplayed(): void
     {
-        $connection = new \Larmias\Database\Connections\SqliteConnection(['database' => ':memory:']);
+        $connection = new SqliteConnection(['database' => ':memory:']);
         $connection->connect();
         $pdo = $connection->getPdo();
         $pdo->exec('CREATE TABLE writes (id INTEGER PRIMARY KEY)');
-        $pdo->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [LostReplyStatement::class]);
+        $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, [LostReplyStatement::class]);
 
         try {
             $connection->execute('INSERT INTO writes DEFAULT VALUES');
             self::fail('Expected an unknown statement outcome');
-        } catch (\Larmias\Database\Exceptions\StatementOutcomeUnknownException $e) {
+        } catch (StatementOutcomeUnknownException $e) {
             self::assertInstanceOf(\PDOException::class, $e->getPrevious());
         }
-        self::assertSame(1, (int)$pdo->query('SELECT COUNT(*) FROM writes')->fetchColumn());
+        self::assertSame(1, (int) $pdo->query('SELECT COUNT(*) FROM writes')->fetchColumn());
     }
 
     public function testTransactionCanRestartAfterConnectionLoss(): void
@@ -165,7 +168,6 @@ class ConnectionTest extends TestCase
     }
 
     /**
-     * @return void
      * @throws Throwable
      */
     public function testQueryException(): void
@@ -188,7 +190,6 @@ class ConnectionTest extends TestCase
     }
 
     /**
-     * @return void
      * @throws Throwable
      */
     public function testBuildSql(): void
@@ -211,7 +212,6 @@ class ConnectionTest extends TestCase
     }
 
     /**
-     * @return void
      * @throws Throwable
      */
     public function testCursor(): void
@@ -234,7 +234,6 @@ class ConnectionTest extends TestCase
     }
 
     /**
-     * @return void
      * @throws Throwable
      */
     public function testUnbufferedCursor(): void
@@ -256,7 +255,6 @@ class ConnectionTest extends TestCase
     }
 
     /**
-     * @return void
      * @throws Throwable
      */
     public function testGetSchemaInfo(): void
@@ -275,13 +273,12 @@ class ConnectionTest extends TestCase
 
             $connection->execute('ALTER TABLE ' . self::TABLE . ' ADD COLUMN `extra` varchar(20) DEFAULT NULL');
             $this->assertSame($schema['fields'], $connection->getSchemaInfo(self::TABLE)['fields']);
-            \Larmias\Database\Connections\Schema::flush();
+            Schema::flush();
             $this->assertContains('extra', $connection->getSchemaInfo(self::TABLE)['fields']);
         });
     }
 
     /**
-     * @return void
      * @throws Throwable
      */
     public function testGetConfig(): void
@@ -297,7 +294,6 @@ class ConnectionTest extends TestCase
     }
 
     /**
-     * @return void
      * @throws Throwable
      */
     public function testTransactionCommit(): void
@@ -317,7 +313,6 @@ class ConnectionTest extends TestCase
     }
 
     /**
-     * @return void
      * @throws Throwable
      */
     public function testTransactionRollback(): void
@@ -335,8 +330,7 @@ class ConnectionTest extends TestCase
     }
 
     /**
-     * 嵌套事务仅做计数，最外层提交后全部生效
-     * @return void
+     * 嵌套事务仅做计数，最外层提交后全部生效.
      * @throws Throwable
      */
     public function testNestedTransaction(): void
@@ -360,7 +354,6 @@ class ConnectionTest extends TestCase
     }
 
     /**
-     * @return void
      * @throws Throwable
      */
     public function testTransactionClosure(): void
@@ -391,7 +384,6 @@ class ConnectionTest extends TestCase
     }
 
     /**
-     * @return void
      * @throws Throwable
      */
     public function testCommitWithoutTransaction(): void
@@ -419,8 +411,6 @@ class ConnectionTest extends TestCase
     }
 
     /**
-     * @param string $where
-     * @return int
      * @throws Throwable
      */
     protected function countRows(string $where = ''): int
@@ -428,6 +418,6 @@ class ConnectionTest extends TestCase
         $sql = 'select count(*) as c from ' . self::TABLE . ($where ? ' where ' . $where : '');
         $result = $this->getConnection()->query($sql)->getResultSet();
 
-        return (int)$result[0]['c'];
+        return (int) $result[0]['c'];
     }
 }

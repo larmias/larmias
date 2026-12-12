@@ -10,7 +10,13 @@ use Larmias\AsyncQueue\Contracts\QueueInterface;
 use Larmias\AsyncQueue\Worker;
 use Larmias\Contracts\ContextInterface;
 use Larmias\Contracts\TimerInterface;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class WorkerTest extends UnitTestCase
 {
     public function testRunUsesSecondIntervalTimer(): void

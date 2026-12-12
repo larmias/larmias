@@ -7,9 +7,15 @@ namespace LarmiasTest\Engine;
 use Larmias\Engine\EngineConfig;
 use Larmias\Engine\WorkerConfig;
 use Larmias\Testing\Engine;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('engine')]
 class EngineConfigTest extends TestCase
 {
     public function testSupportedEngines(): void
@@ -37,7 +43,7 @@ class EngineConfigTest extends TestCase
 
     public function testBuildHydratesConfig(): void
     {
-        $callback = static fn() => null;
+        $callback = static fn () => null;
         $workerConfig = WorkerConfig::build(['name' => 'queue']);
 
         $config = EngineConfig::build([

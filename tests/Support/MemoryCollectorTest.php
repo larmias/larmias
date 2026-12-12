@@ -5,7 +5,13 @@ declare(strict_types=1);
 namespace LarmiasTest\Support;
 
 use Larmias\Support\MemoryCollector;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class MemoryCollectorTest extends TestCase
 {
     public function testSetGetHasAndSize(): void

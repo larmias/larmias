@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace LarmiasTest\Auth;
 
 use InvalidArgumentException;
+use Larmias\Auth\Authentication\Authentication;
 use Larmias\Auth\AuthManager;
 use Larmias\Auth\Guard\SessionGuard;
 use Larmias\Auth\Guard\TokenGuard;
@@ -15,8 +16,14 @@ use Larmias\Contracts\Auth\IdentityInterface;
 use Larmias\Contracts\Auth\IdentityRepositoryInterface;
 use Larmias\Contracts\ContainerInterface;
 use Larmias\Contracts\SessionInterface;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class AuthManagerTest extends TestCase
 {
     public function testDefaultConfigIsPreservedWhenConfigIsEmpty(): void
@@ -124,7 +131,7 @@ class DummyRepository implements IdentityRepositoryInterface
     }
 }
 
-class DummyAuthentication extends \Larmias\Auth\Authentication\Authentication
+class DummyAuthentication extends Authentication
 {
     public function getCredentials(mixed $parameter): mixed
     {

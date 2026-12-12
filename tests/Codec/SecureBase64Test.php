@@ -5,8 +5,14 @@ declare(strict_types=1);
 namespace LarmiasTest\Codec;
 
 use Larmias\Codec\SecureBase64;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class SecureBase64Test extends TestCase
 {
     public function testEncodeAndDecode(): void

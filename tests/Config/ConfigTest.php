@@ -5,8 +5,16 @@ declare(strict_types=1);
 namespace LarmiasTest\Config;
 
 use Larmias\Config\Config;
+use Larmias\Context\ApplicationContext;
+use Larmias\Contracts\ConfigInterface;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ConfigTest extends TestCase
 {
     private Config $config;
@@ -22,7 +30,7 @@ class ConfigTest extends TestCase
                 'host' => 'localhost',
                 'port' => 3306,
             ],
-            'features' => ['feature1', 'feature2']
+            'features' => ['feature1', 'feature2'],
         ]);
     }
 
@@ -49,7 +57,7 @@ class ConfigTest extends TestCase
     {
         $this->config->set([
             'new.key1' => 'value1',
-            'new.key2' => 'value2'
+            'new.key2' => 'value2',
         ]);
 
         $this->assertEquals('value1', $this->config->get('new.key1'));
@@ -98,7 +106,7 @@ class ConfigTest extends TestCase
                 'host' => 'localhost',
                 'port' => 3306,
             ],
-            'features' => ['feature1', 'feature2']
+            'features' => ['feature1', 'feature2'],
         ];
         $this->assertEquals($expected, $this->config->all());
     }
@@ -196,8 +204,8 @@ class ConfigTest extends TestCase
     public function testLoadUnsupportedFile()
     {
         // 创建临时 TXT 文件（不支持的格式）
-        $tempFile = tempnam(sys_get_temp_dir(), 'config_test') . '.txt';;
-        file_put_contents($tempFile, "unsupported format");
+        $tempFile = tempnam(sys_get_temp_dir(), 'config_test') . '.txt';
+        file_put_contents($tempFile, 'unsupported format');
 
         $result = $this->config->load($tempFile);
         $this->assertEquals([], $result[pathinfo($tempFile, PATHINFO_FILENAME)]);
@@ -266,12 +274,12 @@ class ConfigTest extends TestCase
 
     public function testConfigHelper(): void
     {
-        $container = \Larmias\Context\ApplicationContext::getContainer();
-        /** @var \Larmias\Contracts\ConfigInterface $original */
-        $original = $container->get(\Larmias\Contracts\ConfigInterface::class);
+        $container = ApplicationContext::getContainer();
+        /** @var ConfigInterface $original */
+        $original = $container->get(ConfigInterface::class);
 
         try {
-            $container->bind(\Larmias\Contracts\ConfigInterface::class, $this->config);
+            $container->bind(ConfigInterface::class, $this->config);
 
             $this->assertSame($this->config, \Larmias\Config\config());
             $this->assertSame('test-app', \Larmias\Config\config('app.name'));
@@ -280,7 +288,7 @@ class ConfigTest extends TestCase
             $this->assertFalse(\Larmias\Config\config('?missing.key'));
             $this->assertSame(1, \Larmias\Config\config(['bulk' => 1])['bulk']);
         } finally {
-            $container->bind(\Larmias\Contracts\ConfigInterface::class, $original);
+            $container->bind(ConfigInterface::class, $original);
         }
     }
 }

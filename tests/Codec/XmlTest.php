@@ -7,8 +7,14 @@ namespace LarmiasTest\Codec;
 use InvalidArgumentException;
 use Larmias\Codec\Xml;
 use Larmias\Contracts\Arrayable;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class XmlTest extends TestCase
 {
     public function testToXml(): void

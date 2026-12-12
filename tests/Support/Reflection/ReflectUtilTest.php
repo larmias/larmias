@@ -4,17 +4,25 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Reflection\Support;
 
-use Larmias\Support\Reflection\ReflectUtil;
 use Larmias\Support\Reflection\ReflectionManager;
+use Larmias\Support\Reflection\ReflectUtil;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
+use stdClass;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ReflectUtilTest extends TestCase
 {
     public function testGetClassName()
     {
-        $obj = new \stdClass();
-        $this->assertEquals(\stdClass::class, ReflectUtil::getClassName($obj));
-        $this->assertEquals(\stdClass::class, ReflectUtil::getClassName(\stdClass::class));
+        $obj = new stdClass();
+        $this->assertEquals(stdClass::class, ReflectUtil::getClassName($obj));
+        $this->assertEquals(stdClass::class, ReflectUtil::getClassName(stdClass::class));
     }
 
     public function testClassHasImplement()
@@ -79,7 +87,7 @@ class ReflectUtilTest extends TestCase
 
     public function testGetPropertyTypes()
     {
-        $reflection = new \ReflectionProperty(TestClassWithTypedProperties::class, 'intProperty');
+        $reflection = new ReflectionProperty(TestClassWithTypedProperties::class, 'intProperty');
         $type = $reflection->getType();
 
         $typeInfo = ReflectUtil::getPropertyTypes($type);
@@ -107,7 +115,7 @@ class ReflectUtilTest extends TestCase
         $data = [
             'publicProperty' => 'new_public_value',
             'protectedProperty' => 'new_protected_value',
-            'privateProperty' => 'new_private_value'
+            'privateProperty' => 'new_private_value',
         ];
 
         ReflectUtil::setPropertyVars($obj, $data, [], true);
@@ -139,7 +147,7 @@ class ReflectUtilTest extends TestCase
         $this->assertSame(['1,2,3'], ReflectUtil::typeOf('1,2,3', 'array'));
 
         // 测试对象类型转换
-        $this->assertEquals((object)['test' => 'value'], ReflectUtil::typeOf(['test' => 'value'], 'object'));
+        $this->assertEquals((object) ['test' => 'value'], ReflectUtil::typeOf(['test' => 'value'], 'object'));
     }
 
     public function testGetTypeName()
@@ -166,8 +174,8 @@ class ReflectUtilTest extends TestCase
         file_put_contents($tempFile, $code);
 
         $classes = ReflectUtil::getAllClassesInFile($tempFile);
-        $this->assertContains('TestNamespace\\TestClass1', $classes);
-        $this->assertContains('TestNamespace\\TestClass2', $classes);
+        $this->assertContains('TestNamespace\TestClass1', $classes);
+        $this->assertContains('TestNamespace\TestClass2', $classes);
 
         unlink($tempFile);
     }
@@ -175,11 +183,11 @@ class ReflectUtilTest extends TestCase
     public function testGetAllClassesInFileWithNamespace()
     {
         $tempFile = tempnam(sys_get_temp_dir(), 'test');
-        $code = "<?php\nnamespace TestNamespace\SubNamespace;\nclass TestClass {}\n";
+        $code = "<?php\nnamespace TestNamespace\\SubNamespace;\nclass TestClass {}\n";
         file_put_contents($tempFile, $code);
 
         $classes = ReflectUtil::getAllClassesInFile($tempFile);
-        $this->assertContains('TestNamespace\\SubNamespace\\TestClass', $classes);
+        $this->assertContains('TestNamespace\SubNamespace\TestClass', $classes);
 
         unlink($tempFile);
     }
@@ -252,7 +260,9 @@ class TestClassWithPrivateProperty
 class TestClassWithMultipleProperties
 {
     public string $publicProperty = 'public_value';
+
     protected string $protectedProperty = 'protected_value';
+
     private string $privateProperty = 'private_value';
 
     public function getProtectedProperty(): string
@@ -269,17 +279,19 @@ class TestClassWithMultipleProperties
 class TestClassWithTypedProperties
 {
     public int $intProperty;
+
     public string $stringProperty;
+
     public ?float $nullableFloatProperty;
 }
 
 /**
- * TestClassWithDocComment
+ * TestClassWithDocComment.
  */
 class TestClassWithDocComment
 {
     /**
-     * Test method
+     * Test method.
      */
     public function testMethod()
     {

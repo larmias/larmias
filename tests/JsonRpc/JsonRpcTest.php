@@ -9,9 +9,15 @@ use Larmias\JsonRpc\Contracts\ServiceCollectorInterface;
 use Larmias\JsonRpc\Message\Request;
 use Larmias\JsonRpc\ServiceCollector;
 use LarmiasTest\JsonRpc\Service\UserService;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class JsonRpcTest extends TestCase
 {
     public function testRegisterService(): void
@@ -21,7 +27,7 @@ class JsonRpcTest extends TestCase
         $collector->registerService(UserService::class);
         $collector->register([UserService::class, 'getUserInfo']);
         $collector->register([
-            [UserService::class, 'getUserInfo']
+            [UserService::class, 'getUserInfo'],
         ]);
         $this->assertTrue(true);
     }

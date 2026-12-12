@@ -8,9 +8,15 @@ use InvalidArgumentException;
 use Larmias\Codec\Json;
 use Larmias\Contracts\Arrayable;
 use Larmias\Contracts\Jsonable;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class JsonTest extends TestCase
 {
     public function testEncodeAndDecode(): void

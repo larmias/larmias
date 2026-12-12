@@ -5,7 +5,13 @@ declare(strict_types=1);
 namespace LarmiasTest\Support;
 
 use Larmias\Support\MimeType;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class MimeTypeTest extends TestCase
 {
     public function testFromExtension(): void

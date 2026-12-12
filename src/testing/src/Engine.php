@@ -6,12 +6,12 @@ namespace Larmias\Testing;
 
 use Larmias\Contracts\ApplicationInterface;
 use Larmias\Contracts\ContainerInterface;
-use Larmias\Engine\Contracts\KernelInterface;
+use Larmias\Contracts\TimerInterface;
 use Larmias\Engine\Constants;
-use Larmias\Engine\EngineConfig;
 use Larmias\Engine\Constants\Event;
-use Larmias\Engine\Timer;
 use Larmias\Engine\Constants\WorkerType;
+use Larmias\Engine\Contracts\KernelInterface;
+use Larmias\Engine\EngineConfig;
 use Larmias\Engine\Swoole\Driver as SwooleDriver;
 use Larmias\Engine\WorkerMan\Driver as WorkerManDriver;
 use Larmias\Engine\WorkerMan\Process as WorkerManProcess;
@@ -19,6 +19,7 @@ use Larmias\Engine\WorkerMan\Worker as WorkerManWorker;
 use PHPUnit\TextUI\Application;
 use RuntimeException;
 use Throwable;
+
 use function array_keys;
 use function array_merge;
 use function getenv;
@@ -30,32 +31,24 @@ use function is_string;
 class Engine
 {
     /**
-     * 支持的测试引擎
+     * 支持的测试引擎.
      */
     public const ENGINES = [
         'swoole' => SwooleDriver::class,
         'workerman' => WorkerManDriver::class,
     ];
 
-    /**
-     * @var ContainerInterface
-     */
     protected static ContainerInterface $container;
 
-    /**
-     * @var array
-     */
     protected static array $config = [];
 
     /**
-     * 当前使用的引擎名，none 表示不启动引擎
+     * 当前使用的引擎名，none 表示不启动引擎.
      */
     protected static ?string $engine = null;
 
     /**
-     * @param ContainerInterface $container
      * @param array $config 测试入口传入的覆盖配置，支持 engine/driver 键
-     * @return int
      * @throws Throwable
      */
     public static function run(ContainerInterface $container, array $config = []): int
@@ -71,19 +64,19 @@ class Engine
         }
 
         if ($engine !== null && $engine !== '') {
-            if (!isset(static::ENGINES[$engine])) {
+            if (! isset(static::ENGINES[$engine])) {
                 throw new RuntimeException('Unsupported test engine: ' . $engine . '. Supported: ' . implode(', ', static::engines()));
             }
-            if (!isset($config['driver'])) {
+            if (! isset($config['driver'])) {
                 $config['driver'] = static::ENGINES[$engine];
             }
         }
 
-        static::$engine = ($engine === null || $engine === '') ? null : (string)$engine;
+        static::$engine = ($engine === null || $engine === '') ? null : (string) $engine;
         static::setConfig(array_merge(static::$config, $config));
 
         $config = static::getEngineConfig();
-        if (!isset($config['driver'])) {
+        if (! isset($config['driver'])) {
             throw new RuntimeException('config not set driver.');
         }
 
@@ -117,11 +110,16 @@ class Engine
                             }
                             throw $e;
                         } finally {
-                            Timer::clear();
+                            // 测试进程内 TimerInterface 可能未绑定（如 --group 过滤后无定时器用例），
+                            // 此时通过 facade 调用 clear() 会因找不到实现而抛错，导致测试进程异常退出。
+                            $testContainer = static::$container;
+                            if ($testContainer->has(TimerInterface::class)) {
+                                $testContainer->get(TimerInterface::class)->clear();
+                            }
                         }
-                    }
-                ]
-            ]
+                    },
+                ],
+            ],
         ];
         /** @var KernelInterface $kernel */
         $kernel = $container->get(KernelInterface::class);
@@ -133,7 +131,7 @@ class Engine
 
         $workers = $kernel->getWorkers();
         $worker = reset($workers);
-        if (!$worker) {
+        if (! $worker) {
             throw new RuntimeException('No testing worker initialized.');
         }
 
@@ -155,7 +153,7 @@ class Engine
     }
 
     /**
-     * 可用引擎列表
+     * 可用引擎列表.
      */
     public static function engines(): array
     {
@@ -163,7 +161,7 @@ class Engine
     }
 
     /**
-     * 当前引擎名；未显式指定时根据 driver 推断
+     * 当前引擎名；未显式指定时根据 driver 推断.
      */
     public static function name(): ?string
     {
@@ -171,7 +169,7 @@ class Engine
             return static::$engine;
         }
 
-        if (!isset(static::$container) || !static::$container->has(ApplicationInterface::class)) {
+        if (! isset(static::$container) || ! static::$container->has(ApplicationInterface::class)) {
             return null;
         }
 
@@ -186,14 +184,13 @@ class Engine
     }
 
     /**
-     * @return array
      * @throws Throwable
      */
     public static function getEngineConfig(): array
     {
         $config = static::$config;
         $app = static::$container->has(ApplicationInterface::class) ? static::$container->get(ApplicationInterface::class) : null;
-        if (!$app) {
+        if (! $app) {
             return $config;
         }
 
@@ -209,9 +206,6 @@ class Engine
         return $config;
     }
 
-    /**
-     * @param array $config
-     */
     public static function setConfig(array $config): void
     {
         static::$config = $config;

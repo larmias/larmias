@@ -4,17 +4,32 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Env;
 
+use InvalidArgumentException;
 use Larmias\Context\ApplicationContext;
 use Larmias\Contracts\DotEnvInterface;
 use Larmias\Env\DotEnv;
-use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Throwable;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class EnvTest extends TestCase
 {
+    protected function tearDown(): void
+    {
+        foreach (['LARMIAS_ENV_TEST_EXPORT', 'LARMIAS_ENV_TEST_PLAIN', 'LARMIAS_ENV_TEST_MAGIC', 'LARMIAS_ENV_TEST_A', 'LARMIAS_ENV_TEST_B', 'LARMIAS_ENV_TEST_UNSET', 'LARMIAS_ENV_TEST_BASE', 'LARMIAS_ENV_TEST_NESTED', 'LARMIAS_ENV_TEST_SPACES'] as $name) {
+            unset($_ENV[$name], $_SERVER[$name]);
+            putenv($name);
+        }
+
+        parent::tearDown();
+    }
+
     /**
-     * @return void
      * @throws Throwable
      */
     public function testGet(): void
@@ -30,7 +45,6 @@ class EnvTest extends TestCase
     }
 
     /**
-     * @return DotEnvInterface
      * @throws Throwable
      */
     public function getDotEnv(): DotEnvInterface
@@ -117,16 +131,6 @@ class EnvTest extends TestCase
         } finally {
             unlink($path);
         }
-    }
-
-    protected function tearDown(): void
-    {
-        foreach (['LARMIAS_ENV_TEST_EXPORT', 'LARMIAS_ENV_TEST_PLAIN', 'LARMIAS_ENV_TEST_MAGIC', 'LARMIAS_ENV_TEST_A', 'LARMIAS_ENV_TEST_B', 'LARMIAS_ENV_TEST_UNSET', 'LARMIAS_ENV_TEST_BASE', 'LARMIAS_ENV_TEST_NESTED', 'LARMIAS_ENV_TEST_SPACES'] as $name) {
-            unset($_ENV[$name], $_SERVER[$name]);
-            putenv($name);
-        }
-
-        parent::tearDown();
     }
 
     private function writeEnvFile(string $content): string

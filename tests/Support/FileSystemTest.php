@@ -4,9 +4,15 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Support;
 
-use Larmias\Support\FileSystem\FileNotFoundException;
 use Larmias\Support\FileSystem;
+use Larmias\Support\FileSystem\FileNotFoundException;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class FileSystemTest extends TestCase
 {
     private FileSystem $fs;
@@ -202,7 +208,7 @@ class FileSystemTest extends TestCase
 
         $allFiles = $this->fs->allFiles($this->tempDir);
         $this->assertCount(2, $allFiles);
-        $this->assertContains('inner.txt', array_map(static fn($file) => $file->getFilename(), $allFiles));
+        $this->assertContains('inner.txt', array_map(static fn ($file) => $file->getFilename(), $allFiles));
 
         $directories = $this->fs->directories($this->tempDir);
         $this->assertContains($this->tempDir . '/nested', $directories);

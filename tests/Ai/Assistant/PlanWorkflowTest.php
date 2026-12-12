@@ -7,16 +7,20 @@ namespace LarmiasTest\Ai\Assistant;
 use Larmias\Ai\Agent\Contracts\AgentManagerInterface;
 use Larmias\Ai\Agent\Persistence\PersistenceFactory;
 use Larmias\Ai\Workflow\WorkflowManager;
+use Larmias\Cache\Contracts\CacheManagerInterface;
 use Larmias\Config\Config;
 use Larmias\Context\ApplicationContext;
+use Larmias\Contracts\CacheInterface;
 use Larmias\Contracts\ConfigInterface;
 use Larmias\Di\Container;
 use LarmiasTest\Ai\Assistant\Agent\SummaryAgent;
 use LarmiasTest\Ai\Assistant\Support\DemoConfig;
 use LarmiasTest\Ai\Assistant\Workflow\PlanWorkflow;
 use LarmiasTest\Ai\Fixtures\Workflow\FakeAgentManager;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+#[Group('unit')]
 /**
  * 对照演示的工作流：固定三步，前两步不调用模型。
  *
@@ -88,9 +92,9 @@ class PlanWorkflowTest extends TestCase
         $container = new Container();
         $container->bind(ConfigInterface::class, new Config([]));
 
-        $caches = $this->createMock(\Larmias\Cache\Contracts\CacheManagerInterface::class);
-        $caches->method('get')->with(DemoConfig::CACHE_STORE)->willReturn($this->createStub(\Larmias\Contracts\CacheInterface::class));
-        $container->bind(\Larmias\Cache\Contracts\CacheManagerInterface::class, $caches);
+        $caches = $this->createMock(CacheManagerInterface::class);
+        $caches->method('get')->with(DemoConfig::CACHE_STORE)->willReturn($this->createStub(CacheInterface::class));
+        $container->bind(CacheManagerInterface::class, $caches);
         DemoConfig::register($container);
 
         /** @var ConfigInterface $config */

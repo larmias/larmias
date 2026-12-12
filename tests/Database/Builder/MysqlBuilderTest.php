@@ -7,18 +7,16 @@ namespace LarmiasTest\Database\Builder;
 use Larmias\Database\Entity\Expression;
 use Larmias\Database\Exceptions\QueryException;
 use Larmias\Database\Query\Builder\MysqlBuilder;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class MysqlBuilderTest extends TestCase
 {
-    private function newBuilder(): MysqlBuilder
-    {
-        return new MysqlBuilder();
-    }
-
-    /**
-     * @return void
-     */
     public function testEscape(): void
     {
         $builder = $this->newBuilder();
@@ -41,9 +39,6 @@ class MysqlBuilderTest extends TestCase
         $this->newBuilder()->escapeField('name;drop table users');
     }
 
-    /**
-     * @return void
-     */
     public function testParseField(): void
     {
         $builder = $this->newBuilder();
@@ -52,14 +47,11 @@ class MysqlBuilderTest extends TestCase
             ['a6', 'a9'],
             's1',
             1,
-            ['a12' => 'as12', 'a16' => 'as19']
+            ['a12' => 'as12', 'a16' => 'as19'],
         ]);
         $this->assertSame($field, '?,`a6`,`a9`,`s1`,1,`a12` AS `as12`,`a16` AS `as19`');
     }
 
-    /**
-     * @return void
-     */
     public function testParseTable(): void
     {
         $builder = $this->newBuilder();
@@ -73,22 +65,16 @@ class MysqlBuilderTest extends TestCase
         $this->assertSame($builder->parseTable(['(select * from a)' => 'a1']), '(select * from a) AS `a1`');
     }
 
-    /**
-     * @return void
-     */
     public function testParseSubTable(): void
     {
         $builder = $this->newBuilder();
         $table = $builder->parseTable([
-            '(select * from `page`)' => 'page'
+            '(select * from `page`)' => 'page',
         ]);
 
         $this->assertSame($table, '(select * from `page`) AS `page`');
     }
 
-    /**
-     * @return void
-     */
     public function testParseWhere(): void
     {
         $builder = $this->newBuilder();
@@ -99,15 +85,12 @@ class MysqlBuilderTest extends TestCase
                 ['status', '<', 1],
             ],
             'OR' => [
-                ['password', '=', '']
-            ]
+                ['password', '=', ''],
+            ],
         ]);
         $this->assertSame($result, ' WHERE `username` = ? AND `integral` > ? AND `status` < ? OR `password` = ?');
     }
 
-    /**
-     * @return void
-     */
     public function testParseJoin(): void
     {
         $builder = $this->newBuilder();
@@ -118,9 +101,6 @@ class MysqlBuilderTest extends TestCase
         $this->assertSame($result, ' LEFT JOIN `user_info` `i` ON `i`.`user_id` = `u`.`id` LEFT JOIN `article` `a` ON `a`.`user_id` = `u`.`id`');
     }
 
-    /**
-     * @return void
-     */
     public function testParseGroup(): void
     {
         $builder = $this->newBuilder();
@@ -128,9 +108,6 @@ class MysqlBuilderTest extends TestCase
         $this->assertSame($result, ' GROUP BY `a`,`b`,`c`');
     }
 
-    /**
-     * @return void
-     */
     public function testParseOrder(): void
     {
         $builder = $this->newBuilder();
@@ -193,27 +170,21 @@ class MysqlBuilderTest extends TestCase
         ]);
     }
 
-    /**
-     * @return void
-     */
     public function testParseHaving(): void
     {
         $builder = $this->newBuilder();
         $result = $builder->parseHaving([
             'AND' => [
-                'count > 10'
+                'count > 10',
             ],
             'OR' => [
-                'num = 10'
-            ]
+                'num = 10',
+            ],
         ]);
 
         $this->assertSame($result, ' Having count > 10 OR num = 10');
     }
 
-    /**
-     * @return void
-     */
     public function testParseLimit(): void
     {
         $builder = $this->newBuilder();
@@ -296,5 +267,10 @@ class MysqlBuilderTest extends TestCase
     public function testAggregateEscapesFieldAndName(): void
     {
         $this->assertSame('COUNT(`id`) `total`', $this->newBuilder()->aggregate('count', 'id', 'total'));
+    }
+
+    private function newBuilder(): MysqlBuilder
+    {
+        return new MysqlBuilder();
     }
 }

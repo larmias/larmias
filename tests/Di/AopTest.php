@@ -10,14 +10,18 @@ use Larmias\Di\Container;
 use Larmias\Support\Reflection\ReflectionManager;
 use LarmiasTest\Di\Classes\User;
 use LarmiasTest\Di\Classes\UserInfo;
+use PHPUnit\Framework\Attributes\Group;
 use Throwable;
+
 use function Larmias\Framework\app;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class AopTest extends TestCase
 {
-    /**
-     * @return void
-     */
     public function testGenerateProxyClass(): void
     {
         /** @var AopInterface $aop */
@@ -27,9 +31,6 @@ class AopTest extends TestCase
         $this->assertTrue(is_file($file));
     }
 
-    /**
-     * @return void
-     */
     public function testClassScanGenerateProxyClass(): void
     {
         $config = [
@@ -45,7 +46,6 @@ class AopTest extends TestCase
     }
 
     /**
-     * @return void
      * @throws Throwable
      */
     public function testClassScanProxyClass(): void
@@ -68,7 +68,6 @@ class AopTest extends TestCase
     }
 
     /**
-     * @return void
      * @throws Throwable
      */
     public function testInvokerClassMethod(): void

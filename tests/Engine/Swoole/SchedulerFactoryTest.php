@@ -8,9 +8,15 @@ use Larmias\Engine\Constants;
 use Larmias\Engine\Swoole\Scheduler\CoWorkerScheduler;
 use Larmias\Engine\Swoole\Scheduler\Factory;
 use Larmias\Engine\Swoole\Scheduler\WorkerPoolScheduler;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('engine')]
 class SchedulerFactoryTest extends TestCase
 {
     public function testMakeWorkerPoolSchedulerForBaseMode(): void

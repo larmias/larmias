@@ -16,15 +16,23 @@ use Larmias\HttpServer\Routing\Url;
 use Larmias\Routing\Contracts\RouterFactoryInterface;
 use Larmias\Routing\Contracts\RouterInterface;
 use LarmiasTest\HttpServer\Stub\MemoryContext;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
+use ReflectionProperty;
 
 use function Larmias\HttpServer\url;
 use function Larmias\HttpServer\url_string;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class FunctionsTest extends TestCase
 {
     private Container $container;
+
     private ?Container $previousContainer = null;
 
     protected function setUp(): void
@@ -48,7 +56,7 @@ class FunctionsTest extends TestCase
         $factory = $this->createMock(RouterFactoryInterface::class);
         $factory->method('make')->willReturn($router);
         Router::init($factory);
-        $ref = new \ReflectionProperty(Router::class, 'routerInstances');
+        $ref = new ReflectionProperty(Router::class, 'routerInstances');
         $ref->setValue(null, []);
     }
 

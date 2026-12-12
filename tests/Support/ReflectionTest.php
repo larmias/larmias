@@ -6,7 +6,13 @@ namespace LarmiasTest\Support;
 
 use Larmias\Support\Reflection\DocGenerator;
 use Larmias\Support\Reflection\ReflectUtil;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ReflectionTest extends TestCase
 {
     public function testGetAllClassesInFile(): void

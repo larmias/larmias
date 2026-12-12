@@ -4,14 +4,20 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Engine\Swoole\Unit;
 
+use Larmias\Contracts\ProtocolInterface;
 use Larmias\Engine\Swoole\Http\Connection as HttpConnection;
 use Larmias\Engine\Swoole\Tcp\Connection as TcpConnection;
 use Larmias\Engine\Swoole\Udp\Connection as UdpConnection;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Swoole\Coroutine\Server\Connection as SwooleTcpConnection;
 use Swoole\Coroutine\Socket;
-use Swoole\Http\Response as SwooleResponse;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('engine')]
 class ConnectionTest extends TestCase
 {
     public function testTcpConnectionSendWithoutProtocol(): void
@@ -31,7 +37,7 @@ class ConnectionTest extends TestCase
         $raw->expects(self::once())->method('send')->with('PACKED:hello')->willReturn(12);
 
         $connection = new TcpConnection(1, $raw);
-        $protocol = new class implements \Larmias\Contracts\ProtocolInterface {
+        $protocol = new class implements ProtocolInterface {
             public function pack(mixed $data): string
             {
                 return 'PACKED:' . $data;
@@ -44,7 +50,7 @@ class ConnectionTest extends TestCase
 
             public function input(mixed $data): int
             {
-                return strlen((string)$data);
+                return strlen((string) $data);
             }
         };
         $connection->setOptions(['protocol' => $protocol]);

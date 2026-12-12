@@ -7,9 +7,14 @@ namespace LarmiasTest\HttpServer;
 use Larmias\Contracts\Http\ResponseInterface as HttpResponseInterface;
 use Larmias\HttpServer\Emitter\SseEmitter;
 use Larmias\HttpServer\Handler\SseHandler;
-use Larmias\HttpServer\Message\ServerSentEvents;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class SseTest extends TestCase
 {
     public function testHandlerWriteSendsRawData(): void

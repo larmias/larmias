@@ -7,9 +7,15 @@ namespace LarmiasTest\Facade;
 use Larmias\Contracts\ContainerInterface;
 use Larmias\Di\Container;
 use Larmias\Facade\AbstractFacade;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class FacadeTest extends TestCase
 {
     private ?ContainerInterface $previousContainer;
@@ -81,9 +87,9 @@ class FacadeTest extends TestCase
 
 class ClosureFacade extends AbstractFacade
 {
-    public static function getFacadeAccessor(): string|object
+    public static function getFacadeAccessor(): object|string
     {
-        return static fn() => new FacadeService('from-closure');
+        return static fn () => new FacadeService('from-closure');
     }
 
     public static function clear(): void
@@ -102,7 +108,7 @@ class FreshClosureFacade extends ClosureFacade
 
 class ObjectFacade extends AbstractFacade
 {
-    public static function getFacadeAccessor(): string|object
+    public static function getFacadeAccessor(): object|string
     {
         return new FacadeService('from-object');
     }
@@ -120,7 +126,7 @@ class ObjectFacade extends AbstractFacade
 
 class StringFacade extends AbstractFacade
 {
-    public static function getFacadeAccessor(): string|object
+    public static function getFacadeAccessor(): object|string
     {
         return FacadeService::class;
     }
@@ -133,7 +139,7 @@ class StringFacade extends AbstractFacade
 
 class MissingClassFacade extends AbstractFacade
 {
-    public static function getFacadeAccessor(): string|object
+    public static function getFacadeAccessor(): object|string
     {
         return 'MissingFacadeClass';
     }

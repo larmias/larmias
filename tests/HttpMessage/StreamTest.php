@@ -5,9 +5,15 @@ declare(strict_types=1);
 namespace LarmiasTest\HttpMessage;
 
 use Larmias\Http\Message\Stream;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class StreamTest extends TestCase
 {
     public function testCreateWithString(): void
@@ -15,7 +21,7 @@ class StreamTest extends TestCase
         $stream = Stream::create('Hello World');
 
         $this->assertInstanceOf(Stream::class, $stream);
-        $this->assertEquals('Hello World', (string)$stream);
+        $this->assertEquals('Hello World', (string) $stream);
         $this->assertTrue($stream->isReadable());
         $this->assertTrue($stream->isWritable());
         $this->assertTrue($stream->isSeekable());
@@ -125,7 +131,7 @@ class StreamTest extends TestCase
         $bytesWritten = $stream->write('Hello');
 
         $this->assertEquals(5, $bytesWritten);
-        $this->assertEquals('Hello', (string)$stream);
+        $this->assertEquals('Hello', (string) $stream);
     }
 
     public function testWriteToNonWritableStream(): void
@@ -214,7 +220,7 @@ class StreamTest extends TestCase
     public function testStringCast(): void
     {
         $stream = Stream::create('Hello World');
-        $this->assertEquals('Hello World', (string)$stream);
+        $this->assertEquals('Hello World', (string) $stream);
     }
 
     public function testStringCastWithException(): void
@@ -222,7 +228,7 @@ class StreamTest extends TestCase
         $resource = fopen('php://temp', 'r+');
         $stream = new Stream($resource);
         fclose($resource);
-        $this->assertEquals('', (string)$stream);
+        $this->assertEquals('', (string) $stream);
     }
 
     public function testStreamPropertiesAfterDetach(): void
@@ -245,7 +251,7 @@ class StreamTest extends TestCase
         $stream = Stream::create('Hello World');
         $stream->detach();
 
-        $this->expectException(\RuntimeException::class);
+        $this->expectException(RuntimeException::class);
         $stream->tell();
     }
 }

@@ -10,8 +10,14 @@ use Larmias\Contracts\ContainerInterface;
 use Larmias\Contracts\Encryption\EncryptorInterface;
 use Larmias\Encryption\Driver\OpenSSL;
 use Larmias\Encryption\Encryptor;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class EncryptorTest extends TestCase
 {
     public function testDriverIsResolvedFromConfigAndCached(): void
@@ -72,7 +78,7 @@ class EncryptorTest extends TestCase
     public function testUnknownDriverThrows(): void
     {
         $config = $this->createMock(ConfigInterface::class);
-        $config->method('get')->willReturnCallback(static fn(?string $key, mixed $default = null) => $default);
+        $config->method('get')->willReturnCallback(static fn (?string $key, mixed $default = null) => $default);
         $container = $this->createMock(ContainerInterface::class);
 
         $this->expectException(InvalidArgumentException::class);

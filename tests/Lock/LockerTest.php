@@ -5,12 +5,18 @@ declare(strict_types=1);
 namespace LarmiasTest\Lock;
 
 use Larmias\Lock\LockUtils;
+use PHPUnit\Framework\Attributes\Group;
+use Throwable;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class LockerTest extends TestCase
 {
     /**
-     * @return void
-     * @throws \Throwable
+     * @throws Throwable
      */
     public function testAcquire(): void
     {

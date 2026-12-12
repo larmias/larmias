@@ -7,13 +7,16 @@ namespace LarmiasTest\Validation;
 use Larmias\Contracts\ValidatorInterface;
 use Larmias\Validation\RuleSet;
 use Larmias\Validation\Validator;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ValidatorCustomTest extends TestCase
 {
-    /**
-     * @return void
-     */
     public function testCheckData(): void
     {
         $validator = Validator::make();
@@ -30,9 +33,6 @@ class ValidatorCustomTest extends TestCase
         $this->validate($validator, true);
     }
 
-    /**
-     * @return void
-     */
     public function testMakeRules(): void
     {
         $rules1 = array_values((new RuleSet('required|between:1,2'))->all());
@@ -49,9 +49,6 @@ class ValidatorCustomTest extends TestCase
         $this->assertSame($rules2[2]->getArgs(), [1, 2]);
     }
 
-    /**
-     * @return void
-     */
     public function testHasRules(): void
     {
         $rules = new RuleSet('required|between:1,2');
@@ -61,9 +58,6 @@ class ValidatorCustomTest extends TestCase
         $this->assertFalse($rules->has(['length']));
     }
 
-    /**
-     * @return ValidatorInterface
-     */
     protected function make(): ValidatorInterface
     {
         $validator = Validator::make();
@@ -82,9 +76,9 @@ class ValidatorCustomTest extends TestCase
                 $validator->append([
                     'name' => ['checkName' => function () {
                         return false;
-                    }]
+                    }],
                 ])->remove([
-                    'name' => ['required']
+                    'name' => ['required'],
                 ]);
             },
         ])->message(['name.required' => '请填写姓名'])
@@ -97,7 +91,7 @@ class ValidatorCustomTest extends TestCase
     {
         $passes = $validator->passes();
         $errors = $validator->errors();
-        if (!empty($errors)) {
+        if (! empty($errors)) {
             var_dump($errors);
         }
         $this->assertSame($passes, $check);

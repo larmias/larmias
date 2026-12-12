@@ -5,7 +5,13 @@ declare(strict_types=1);
 namespace LarmiasTest\Support;
 
 use Larmias\Support\ResourceGenerator;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ResourceGeneratorTest extends TestCase
 {
     public function testFromTemp(): void

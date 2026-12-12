@@ -14,23 +14,18 @@ use LarmiasTest\AsyncQueue\Stub\MemoryQueueDriver;
 use LarmiasTest\AsyncQueue\Stub\NotAJobHandler;
 use LarmiasTest\AsyncQueue\Stub\RecordingEventDispatcher;
 use LarmiasTest\AsyncQueue\Stub\RecordingJobHandler;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class QueueDriverTest extends UnitTestCase
 {
     protected function setUp(): void
     {
         RecordingJobHandler::reset();
-    }
-
-    protected function makeDriver(?RecordingEventDispatcher $dispatcher = null): MemoryQueueDriver
-    {
-        return new MemoryQueueDriver(
-            $this->container(),
-            $this->context(),
-            $dispatcher ?? new RecordingEventDispatcher(),
-            null,
-            []
-        );
     }
 
     public function testGetConfig(): void
@@ -115,5 +110,16 @@ class QueueDriverTest extends UnitTestCase
 
         $this->assertSame([], $dispatcher->events);
         $this->assertSame([], $driver->failed);
+    }
+
+    protected function makeDriver(?RecordingEventDispatcher $dispatcher = null): MemoryQueueDriver
+    {
+        return new MemoryQueueDriver(
+            $this->container(),
+            $this->context(),
+            $dispatcher ?? new RecordingEventDispatcher(),
+            null,
+            []
+        );
     }
 }

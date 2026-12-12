@@ -20,6 +20,8 @@ use Larmias\Ai\Bot\Transport\TransportFactory;
 use Larmias\Ai\Contracts\AiManagerInterface;
 use Larmias\Ai\Contracts\ProviderFactoryInterface;
 use Larmias\Ai\Http\HttpClientFactory;
+use Larmias\Ai\Mcp\Client\McpManager;
+use Larmias\Ai\Mcp\Contracts\McpManagerInterface;
 use Larmias\Ai\ProviderFactory;
 use Larmias\Ai\Workflow\Contracts\WorkflowManagerInterface;
 use Larmias\Ai\Workflow\WorkflowManager;
@@ -48,6 +50,8 @@ class AiServiceProvider extends ServiceProvider
             TransportFactoryInterface::class => TransportFactory::class,
             BotManagerInterface::class => BotManager::class,
             BotManager::class => BotManager::class,
+            McpManagerInterface::class => McpManager::class,
+            McpManager::class => McpManager::class,
         ]);
     }
 

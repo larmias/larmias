@@ -4,13 +4,15 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Engine\Swoole;
 
+use Larmias\Contracts\ContainerInterface;
 use Larmias\Engine\Constants;
+use Larmias\Engine\Contracts\DriverInterface;
 use Larmias\Engine\Contracts\EngineConfigInterface;
 use Larmias\Engine\Contracts\KernelInterface;
 use Larmias\Engine\Contracts\WorkerConfigInterface;
 use Larmias\Engine\Contracts\WorkerInterface as EngineWorkerInterface;
-use Larmias\Engine\Swoole\Client\Http\ClientFactory as HttpClientFactory;
 use Larmias\Engine\Swoole\Context;
+use Larmias\Engine\Swoole\Contracts\WorkerInterface;
 use Larmias\Engine\Swoole\Coroutine;
 use Larmias\Engine\Swoole\Coroutine\Channel;
 use Larmias\Engine\Swoole\Driver;
@@ -22,10 +24,15 @@ use Larmias\Engine\Swoole\Tcp\Server as TcpServer;
 use Larmias\Engine\Swoole\Timer;
 use Larmias\Engine\Swoole\Udp\Server as UdpServer;
 use Larmias\Engine\Swoole\WebSocket\Server as WebSocketServer;
-use Larmias\Contracts\ContainerInterface;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('engine')]
 class DriverTest extends TestCase
 {
     public function testServerAndRuntimeClassMappings(): void
@@ -61,7 +68,7 @@ class DriverTest extends TestCase
         $driver->setSettings([Constants::OPTION_MODE => Constants::MODE_BASE]);
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('worker not instanceof ' . \Larmias\Engine\Swoole\Contracts\WorkerInterface::class);
+        $this->expectExceptionMessage('worker not instanceof ' . WorkerInterface::class);
 
         $driver->run(new KernelWithWorkers([new NonSwooleWorker()]));
     }
@@ -93,12 +100,12 @@ class KernelWithWorkers implements KernelInterface
         return $this->workers;
     }
 
-    public function getDriver(): \Larmias\Engine\Contracts\DriverInterface
+    public function getDriver(): DriverInterface
     {
         throw new RuntimeException('not used');
     }
 
-    public function setDriver(\Larmias\Engine\Contracts\DriverInterface|string $driver, ?array $settings = null): KernelInterface
+    public function setDriver(DriverInterface|string $driver, ?array $settings = null): KernelInterface
     {
         throw new RuntimeException('not used');
     }

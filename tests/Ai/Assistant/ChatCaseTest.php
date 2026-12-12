@@ -13,6 +13,7 @@ use Larmias\Cache\Cache;
 use Larmias\Cache\Contracts\CacheManagerInterface;
 use Larmias\Cache\Driver\Memory;
 use Larmias\Cache\Providers\CacheServiceProvider;
+use Larmias\Config\Config;
 use Larmias\Contracts\ConfigInterface;
 use Larmias\Di\Container;
 use Larmias\Event\EventDispatcher;
@@ -30,7 +31,10 @@ use NeuronAI\Chat\Messages\Stream\Chunks\TextChunk;
 use NeuronAI\Chat\Messages\ToolCallMessage;
 use NeuronAI\Chat\Messages\UserMessage;
 use NeuronAI\Providers\OpenAILike;
+use PHPUnit\Framework\Attributes\Group;
+use Psr\EventDispatcher\EventDispatcherInterface;
 
+#[Group('unit')]
 /**
  * 案例的离线测试：工具、配置装配与会话存储，均不发起真实模型请求。
  *
@@ -40,12 +44,8 @@ use NeuronAI\Providers\OpenAILike;
 class ChatCaseTest extends TestCase
 {
     private string $storage;
-    private Container $testContainer;
 
-    protected function container(): Container
-    {
-        return $this->testContainer;
-    }
+    private Container $testContainer;
 
     protected function setUp(): void
     {
@@ -53,8 +53,8 @@ class ChatCaseTest extends TestCase
 
         $this->testContainer = new Container();
         $container = $this->testContainer;
-        $container->bind(ConfigInterface::class, new \Larmias\Config\Config([]));
-        $container->bind(\Psr\EventDispatcher\EventDispatcherInterface::class, new EventDispatcher(new ListenerProvider()));
+        $container->bind(ConfigInterface::class, new Config([]));
+        $container->bind(EventDispatcherInterface::class, new EventDispatcher(new ListenerProvider()));
         $this->storage = LARMIAS_RUNTIME_PATH . '/assistant-test-' . bin2hex(random_bytes(6));
 
         // 单测不启动引擎，这里补上案例依赖的服务提供者
@@ -203,6 +203,11 @@ class ChatCaseTest extends TestCase
             ['role' => 'user', 'content' => '问题'],
             ['role' => 'assistant', 'content' => '回答'],
         ], ChatHistory::messages($store, 'history-thread'));
+    }
+
+    protected function container(): Container
+    {
+        return $this->testContainer;
     }
 
     protected function manager(): AgentManagerInterface

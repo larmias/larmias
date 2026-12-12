@@ -9,10 +9,17 @@ use Larmias\ExceptionHandler\ExceptionHandler;
 use Larmias\ExceptionHandler\ExceptionHandlerDispatcher;
 use Larmias\ExceptionHandler\Render\JsonRender;
 use Larmias\ExceptionHandler\ReportExceptionHandler;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use RuntimeException;
+use Throwable;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ExceptionHandlerTest extends TestCase
 {
     public function testDispatcherChainsHandlersAndRespectsStopPropagation(): void
@@ -22,24 +29,24 @@ class ExceptionHandlerTest extends TestCase
         $exception = new RuntimeException('boom');
 
         $first = new class extends ExceptionHandler {
-            public function handle(\Throwable $e, mixed $result, mixed $args = null): mixed
+            public function handle(Throwable $e, mixed $result, mixed $args = null): mixed
             {
                 return ($result ?? '') . 'first';
             }
         };
         $second = new class extends ExceptionHandler {
-            public function handle(\Throwable $e, mixed $result, mixed $args = null): mixed
+            public function handle(Throwable $e, mixed $result, mixed $args = null): mixed
             {
                 return $result . ':second';
             }
         };
         $third = new class extends ExceptionHandler {
-            public function handle(\Throwable $e, mixed $result, mixed $args = null): mixed
+            public function handle(Throwable $e, mixed $result, mixed $args = null): mixed
             {
                 return $result . ':third';
             }
 
-            public function isValid(\Throwable $e): bool
+            public function isValid(Throwable $e): bool
             {
                 return false;
             }
@@ -48,7 +55,7 @@ class ExceptionHandlerTest extends TestCase
         $this->assertSame('first:second', $dispatcher->dispatch($exception, [$first, $second, $third]));
 
         $stopper = new class extends ExceptionHandler {
-            public function handle(\Throwable $e, mixed $result, mixed $args = null): mixed
+            public function handle(Throwable $e, mixed $result, mixed $args = null): mixed
             {
                 $this->stopPropagation();
                 return 'stopped';
@@ -60,7 +67,7 @@ class ExceptionHandlerTest extends TestCase
     public function testDispatcherResolvesClassesFromContainer(): void
     {
         $handler = new class extends ExceptionHandler {
-            public function handle(\Throwable $e, mixed $result, mixed $args = null): mixed
+            public function handle(Throwable $e, mixed $result, mixed $args = null): mixed
             {
                 return 'handled';
             }
@@ -96,7 +103,7 @@ class ExceptionHandlerTest extends TestCase
     public function testJsonRender(): void
     {
         $render = new JsonRender(['ignore_vars' => ['token*']]);
-        $render->addDataTableCallback('server', static fn() => ['token' => 'secret', 'path' => '/']);
+        $render->addDataTableCallback('server', static fn () => ['token' => 'secret', 'path' => '/']);
 
         $json = $render->render(new RuntimeException('boom'));
         $data = json_decode($json, true);

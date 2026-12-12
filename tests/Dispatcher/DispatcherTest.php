@@ -13,9 +13,15 @@ use Larmias\Dispatcher\DispatcherFactory;
 use Larmias\Dispatcher\Dispatchers\Callback;
 use Larmias\Dispatcher\Dispatchers\Controller;
 use Larmias\Dispatcher\Providers\DispatcherServiceProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class DispatcherTest extends TestCase
 {
     private ContainerInterface $container;
@@ -27,7 +33,7 @@ class DispatcherTest extends TestCase
 
     public function testMakeSelectsDispatcherByHandlerType(): void
     {
-        $this->assertInstanceOf(Callback::class, AbstractDispatcher::make($this->container, new DispatcherRule(static fn() => 'ok')));
+        $this->assertInstanceOf(Callback::class, AbstractDispatcher::make($this->container, new DispatcherRule(static fn () => 'ok')));
         $this->assertInstanceOf(Controller::class, AbstractDispatcher::make($this->container, new DispatcherRule('strlen')));
         $this->assertInstanceOf(Controller::class, AbstractDispatcher::make($this->container, new DispatcherRule([new DispatcherControllerFixture(), 'run'])));
         $this->assertInstanceOf(Controller::class, AbstractDispatcher::make($this->container, new DispatcherRule(new DispatcherInvokableFixture())));
@@ -35,7 +41,7 @@ class DispatcherTest extends TestCase
 
     public function testDispatcherAccessors(): void
     {
-        $rule = new DispatcherRule(static fn() => 'ok');
+        $rule = new DispatcherRule(static fn () => 'ok');
         $dispatcher = AbstractDispatcher::make($this->container, $rule);
 
         $this->assertSame($this->container, $dispatcher->getContainer());
@@ -44,7 +50,7 @@ class DispatcherTest extends TestCase
 
     public function testCallbackDispatch(): void
     {
-        $dispatcher = new Callback($this->container, new DispatcherRule(static fn(string $name) => 'hello ' . $name));
+        $dispatcher = new Callback($this->container, new DispatcherRule(static fn (string $name) => 'hello ' . $name));
 
         $this->assertSame('hello larmias', $dispatcher->dispatch(['name' => 'larmias']));
     }
@@ -92,7 +98,7 @@ class DispatcherTest extends TestCase
     public function testFactoryAndServiceProvider(): void
     {
         $factory = new DispatcherFactory($this->container);
-        $this->assertInstanceOf(Callback::class, $factory->make(new DispatcherRule(static fn() => 1)));
+        $this->assertInstanceOf(Callback::class, $factory->make(new DispatcherRule(static fn () => 1)));
         $this->assertInstanceOf(Controller::class, $factory->make(new DispatcherRule('strlen')));
 
         $container = $this->createMock(ContainerInterface::class);

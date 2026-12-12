@@ -7,13 +7,19 @@ namespace LarmiasTest\Engine\Swoole\Unit;
 use Larmias\Engine\Swoole\Client\Http\Response as HttpResponse;
 use Larmias\Engine\Swoole\Constants;
 use Larmias\Engine\Swoole\WebSocket\Frame;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Swoole\WebSocket\Frame as SwooleFrame;
 
-if (!class_exists(SwooleFrame::class)) {
+if (! class_exists(SwooleFrame::class)) {
     require_once dirname(__DIR__, 3) . '/vendor/swoole/ide-helper/src/swoole/Swoole/WebSocket/Frame.php';
 }
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('engine')]
 class ValueObjectsTest extends TestCase
 {
     public function testConstants(): void

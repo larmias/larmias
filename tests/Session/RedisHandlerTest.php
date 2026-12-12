@@ -6,8 +6,14 @@ namespace LarmiasTest\Session;
 
 use Larmias\Di\Container;
 use Larmias\Session\Handler\RedisHandler;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class RedisHandlerTest extends TestCase
 {
     private RedisHandler $handler;

@@ -7,8 +7,10 @@ namespace LarmiasTest\Ai\Bot;
 use Larmias\Ai\Bot\Message\IncomingEvent;
 use Larmias\Ai\Bot\Message\IncomingMessage;
 use Larmias\Ai\Bot\Protocol;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing

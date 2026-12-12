@@ -5,8 +5,14 @@ declare(strict_types=1);
 namespace LarmiasTest\Stringable;
 
 use Larmias\Stringable\Str;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class StrTest extends TestCase
 {
     public function testContains()

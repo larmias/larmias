@@ -14,12 +14,20 @@ use Larmias\Routing\Contracts\RouterFactoryInterface;
 use Larmias\Routing\Contracts\RouterInterface;
 use Larmias\Routing\Rule;
 use LarmiasTest\HttpServer\Stub\MemoryContext;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
+use ReflectionProperty;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class UrlTest extends TestCase
 {
     protected MemoryContext $context;
+
     protected Request $request;
 
     protected function setUp(): void
@@ -43,18 +51,13 @@ class UrlTest extends TestCase
         $factory->method('make')->willReturn($router);
         Router::init($factory);
         // 清理同一 serverName 下之前测试遗留的 router 实例
-        $ref = new \ReflectionProperty(Router::class, 'routerInstances');
+        $ref = new ReflectionProperty(Router::class, 'routerInstances');
         $ref->setValue(null, []);
     }
 
     protected function tearDown(): void
     {
         Url::setConfig(['domain' => '', 'suffix' => '']);
-    }
-
-    protected function build(string $url = '', array $vars = []): Url
-    {
-        return new Url($this->request, $url, $vars);
     }
 
     public function testBuildRelativePath(): void
@@ -198,12 +201,12 @@ class UrlTest extends TestCase
     public function testBuildWithNamedRoute(): void
     {
         $router = $this->createMock(RouterInterface::class);
-        $rule = new Rule('GET', '/named/{id}', fn() => null);
+        $rule = new Rule('GET', '/named/{id}', fn () => null);
         $router->method('getRule')->willReturn($rule);
         $factory = $this->createMock(RouterFactoryInterface::class);
         $factory->method('make')->willReturn($router);
         Router::init($factory);
-        $ref = new \ReflectionProperty(Router::class, 'routerInstances');
+        $ref = new ReflectionProperty(Router::class, 'routerInstances');
         $ref->setValue(null, []);
 
         self::assertSame(
@@ -223,6 +226,11 @@ class UrlTest extends TestCase
 
     public function testToString(): void
     {
-        self::assertSame('https://req.example.com/path', (string)$this->build('/path'));
+        self::assertSame('https://req.example.com/path', (string) $this->build('/path'));
+    }
+
+    protected function build(string $url = '', array $vars = []): Url
+    {
+        return new Url($this->request, $url, $vars);
     }
 }

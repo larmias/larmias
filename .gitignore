@@ -6,6 +6,7 @@
 /tests/App/runtime/
 /projects
 *.log
+*.pid
 .workbuddy
 .env
 .gitee

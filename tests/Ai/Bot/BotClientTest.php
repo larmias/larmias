@@ -12,9 +12,12 @@ use Larmias\Ai\Bot\Message\IncomingMessage;
 use Larmias\Ai\Bot\Protocol;
 use Larmias\Ai\Bot\Reply\ImageItem;
 use Larmias\Ai\Bot\Reply\TemplateCard;
+use Larmias\Contracts\Coroutine\CoroutineInterface;
 use Larmias\Contracts\TimerInterface;
 use LarmiasTest\Ai\Bot\Stub\FakeCoroutine;
+use LarmiasTest\Ai\Bot\Stub\FakeCoroutineCallable;
 use LarmiasTest\Ai\Bot\Stub\FakeTransport;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use ReflectionProperty;
@@ -25,6 +28,7 @@ use function str_repeat;
 use function strlen;
 use function usleep;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing
@@ -476,11 +480,11 @@ class BotClientTest extends TestCase
 
     public function testStartDefersAuthenticationToTheCoroutine(): void
     {
-        $coroutine = $this->createMock(\Larmias\Contracts\Coroutine\CoroutineInterface::class);
+        $coroutine = $this->createMock(CoroutineInterface::class);
         $task = null;
         $coroutine->method('create')->willReturnCallback(function (callable $callback) use (&$task) {
             $task = $callback;
-            return new \LarmiasTest\Ai\Bot\Stub\FakeCoroutineCallable();
+            return new FakeCoroutineCallable();
         });
         $client = new BotClient(['bot_id' => 'test', 'secret' => 'test'], $this->transport, coroutine: $coroutine);
         $client->on('authenticated', fn () => $client->disconnect());

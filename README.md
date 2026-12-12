@@ -97,14 +97,25 @@ composer install
 composer analyse
 composer cs-fix src
 php vendor/bin/php-cs-fixer fix --dry-run --diff src
-php tests/phpunit --engine=none
 ```
 
-引擎内测试需要对应的扩展或依赖：
+测试按 `unit` / `engine` / `integration` 三层组织，分层与运行方式见 [TESTING.md](TESTING.md)：
 
 ```bash
-php tests/phpunit --engine=swoole
-php tests/phpunit --engine=workerman
+composer test              # unit（默认）
+composer test:unit         # unit
+composer test:engine       # engine，需 Swoole 扩展
+composer test:integration  # integration，需 Redis/MySQL 等外部服务
+composer test:all          # 三层全跑
+```
+
+也可直接用入口脚本，私有参数 `--engine=swoole|workerman|none` 之外的参数透传给 PHPUnit：
+
+```bash
+php tests/phpunit --engine=none
+php tests/phpunit --engine=swoole --group engine
+php tests/phpunit --engine=workerman --group engine
+php tests/phpunit --list-engines
 ```
 
 构建文档站：

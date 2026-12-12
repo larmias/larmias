@@ -45,6 +45,8 @@ return [
         'client' => env('AI_HTTP_CLIENT', 'auto'),
         'timeout' => (float) env('AI_HTTP_TIMEOUT', '120'),
         'connect_timeout' => (float) env('AI_HTTP_CONNECT_TIMEOUT', '10'),
+        // 所有请求都会带上的头，请求自身的头按名称覆盖（不区分大小写）
+        'headers' => [],
     ],
 
     // 对外机器人：目前支持企业微信智能机器人（WebSocket 长连接）
@@ -96,7 +98,7 @@ return [
                     'base_uri' => env('AI_EMBEDDINGS_BASE_URI', 'https://dashscope.aliyuncs.com/compatible-mode/v1'),
                     'key' => env('AI_EMBEDDINGS_KEY', ''),
                     'model' => env('AI_EMBEDDINGS_MODEL', 'text-embedding-v4'),
-                    'dimensions' => (int)env('AI_EMBEDDINGS_DIMENSIONS', '1024'),
+                    'dimensions' => (int) env('AI_EMBEDDINGS_DIMENSIONS', '1024'),
                     'batch' => 10,
                 ],
 
@@ -132,6 +134,44 @@ return [
         //     'toolkit' => \App\Ai\Skills\ReportToolkit::class,
         //     'agents' => ['report', 'support'],   // 也支持 '*' 表示全部 Agent
         // ],
+    ],
+
+    // MCP：把外部 MCP 服务的工具挂到 Agent。
+    // 声明支持双向：Agent 配置里写 mcp 列表，或服务侧写 agents 列表（含 "*" 表示全部）
+    'mcp' => [
+        'client' => [
+            // 单次请求超时，秒；服务配置里的 timeout 优先
+            'timeout' => (float) env('AI_MCP_TIMEOUT', '30'),
+            // tools/list 缓存秒数，0 表示每次都拉取；服务配置里的 cache_ttl 优先
+            'cache_ttl' => (float) env('AI_MCP_CACHE_TTL', '60'),
+            // 服务不可用时是否中断对话；服务配置里的 required 优先
+            'required' => (bool) env('AI_MCP_REQUIRED', 'true'),
+        ],
+
+        'servers' => [
+            // HTTP 服务：走框架协程 HTTP 客户端，引擎内不会阻塞 worker
+            // 'remote' => [
+            //     'url' => env('AI_MCP_REMOTE_URL', 'https://example.com/mcp'),
+            //     'token' => env('AI_MCP_REMOTE_TOKEN', ''),   // 自动拼成 Bearer
+            //     'headers' => [],
+            //     'prefix' => 'remote_',   // 多服务工具重名时加前缀，非法字符会归一化为下划线
+            //     'only' => [],            // 只暴露这些远端工具名
+            //     'exclude' => [],         // 排除这些远端工具名
+            //     'guidelines' => '',      // 追加到系统提示词的用法说明
+            //     'required' => true,      // false 时服务不可用则跳过该服务工具，不中断对话
+            //     'cache_ttl' => 60,       // 覆盖全局 tools/list 缓存秒数，0 表示不缓存
+            //     'agents' => ['*'],       // 服务侧声明挂到哪些 Agent
+            // ],
+
+            // stdio 服务：进程管道是阻塞读，只适合 CLI 或独立进程，不要放在常驻 worker 里
+            // 'fs' => [
+            //     'command' => 'npx',
+            //     'args' => ['-y', '@modelcontextprotocol/server-filesystem', '/data'],
+            //     'env' => [],
+            //     'timeout' => 20,
+            //     'agents' => ['support'],
+            // ],
+        ],
     ],
 
     // 会话存储：memory 仅进程内有效，cache 可跨 worker 共享

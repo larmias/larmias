@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larmias\Ai\Http;
 
+use InvalidArgumentException;
 use Larmias\Client\HttpClient as Client;
 use Larmias\Contracts\Coroutine\ChannelFactoryInterface;
 use NeuronAI\Exceptions\HttpException;
@@ -15,9 +16,12 @@ use NeuronAI\HttpClient\StreamInterface;
 use stdClass;
 use Throwable;
 
+use function basename;
 use function is_array;
 use function is_resource;
+use function microtime;
 use function stream_get_contents;
+use function stream_get_meta_data;
 
 /**
  * 基于框架自身 HTTP 客户端与事件循环的 neuron HTTP 客户端实现。
@@ -46,6 +50,9 @@ class HttpClient implements HttpClientInterface
 
         try {
             $response = $client->request($request->uri, $this->options($request));
+        } catch (InvalidArgumentException $e) {
+            // URL、请求头等参数错误属于调用方问题，不能伪装成网络错误
+            throw $e;
         } catch (Throwable $e) {
             throw HttpException::networkError($request, $e->getMessage(), $e);
         }
@@ -69,7 +76,14 @@ class HttpClient implements HttpClientInterface
     public function stream(HttpRequest $request): StreamInterface
     {
         $client = $this->createClient($request);
-        $stream = new Stream($request, $client, $this->channelFactory->make(1));
+        $timeout = $request->timeout ?? $this->timeout;
+        // 与 neuron 自带客户端一致：超时覆盖整个传输，而不只是等待响应头
+        $stream = new Stream(
+            $request,
+            $client,
+            $this->channelFactory->make(1),
+            $timeout > 0 ? microtime(true) + $timeout : 0.0,
+        );
 
         $options = $this->options($request);
         $options['stream'] = static function (mixed $event) use ($stream): void {
@@ -77,11 +91,27 @@ class HttpClient implements HttpClientInterface
         };
 
         try {
-            $client->request($request->uri, $options);
+            $response = $client->request($request->uri, $options);
+        } catch (InvalidArgumentException $e) {
+            $stream->close();
+
+            throw $e;
         } catch (Throwable $e) {
             $stream->close();
 
             throw HttpException::networkError($request, $e->getMessage(), $e);
+        }
+
+        // 响应头由 request() 返回，流式回调拿不到，错误状态必须在这里判定
+        if ($response->getStatusCode() >= 400) {
+            $body = $stream->drain();
+            $stream->close();
+
+            throw HttpException::statusError($request, new HttpResponse(
+                $response->getStatusCode(),
+                $body,
+                $response->getHeaders(),
+            ));
         }
 
         return $stream;
@@ -124,7 +154,7 @@ class HttpClient implements HttpClientInterface
     }
 
     /**
-     * neuron 的分段结构转换为框架的多段上传结构.
+     * neuron 的分段结构转换为框架的多段上传结构，字段名取自数组键.
      * @param array<int|string, mixed> $parts
      * @return array<string, mixed>
      */
@@ -133,28 +163,50 @@ class HttpClient implements HttpClientInterface
         $files = [];
         $formData = [];
 
-        foreach ($parts as $part) {
-            $part = (array) $part;
-            $name = (string) ($part['name'] ?? '');
-            $contents = $part['contents'] ?? '';
-            $filename = $part['filename'] ?? null;
+        foreach ($parts as $name => $part) {
+            $name = (string) $name;
 
-            if ($filename === null && ! is_resource($contents)) {
-                $formData[$name] = $contents;
+            if (is_resource($part)) {
+                $files[$name] = $this->filePart($name, $part, null, 'application/octet-stream');
+
                 continue;
             }
 
-            if (is_resource($contents)) {
-                $contents = stream_get_contents($contents);
+            if (is_array($part) && isset($part['contents'])) {
+                $files[$name] = $this->filePart(
+                    $name,
+                    $part['contents'],
+                    isset($part['filename']) ? (string) $part['filename'] : null,
+                    (string) ($part['headers']['Content-Type'] ?? 'application/octet-stream'),
+                );
+
+                continue;
             }
 
-            $files[$name] = [
-                'name' => $filename !== null ? (string) $filename : $name,
-                'content' => (string) $contents,
-                'type' => (string) ($part['headers']['Content-Type'] ?? 'application/octet-stream'),
-            ];
+            $formData[$name] = $part;
         }
 
         return ['files' => $files, 'form_data' => $formData];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function filePart(string $name, mixed $contents, ?string $filename, string $type): array
+    {
+        if (is_resource($contents)) {
+            if ($filename === null) {
+                $meta = stream_get_meta_data($contents);
+                $filename = isset($meta['uri']) ? basename((string) $meta['uri']) : $name;
+            }
+
+            $contents = stream_get_contents($contents);
+        }
+
+        return [
+            'name' => $filename ?? $name,
+            'content' => (string) $contents,
+            'type' => $type,
+        ];
     }
 }

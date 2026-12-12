@@ -8,12 +8,14 @@ use Larmias\Ai\Bot\BotClient;
 use Larmias\Ai\Bot\Exceptions\BotException;
 use Larmias\Ai\Bot\Protocol;
 use LarmiasTest\Ai\Bot\Stub\FakeTransport;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 use function base64_decode;
 use function str_repeat;
 use function strlen;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing

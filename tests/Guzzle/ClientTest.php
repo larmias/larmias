@@ -4,16 +4,22 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Guzzle;
 
+use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
 use Larmias\Guzzle\ClientFactory;
-use GuzzleHttp\Client;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+
 use function Larmias\Support\make;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class ClientTest extends TestCase
 {
     /**
-     * @return void
      * @throws GuzzleException
      */
     public function testRequest(): void
@@ -29,7 +35,6 @@ class ClientTest extends TestCase
     }
 
     /**
-     * @return void
      * @throws GuzzleException
      */
     public function testCurlRequest(): void

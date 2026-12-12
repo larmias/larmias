@@ -13,10 +13,16 @@ use Larmias\Log\Contracts\FormatterInterface;
 use Larmias\Log\Contracts\LoggerHandlerInterface;
 use Larmias\Log\Events\LogWrite;
 use Larmias\Log\LoggerManager;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Stringable;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class LoggerTest extends TestCase
 {
     public function testChannelIsConfiguredAndCached(): void
@@ -96,7 +102,7 @@ class LoggerTest extends TestCase
         $dispatcher = $this->createMock(EventDispatcherInterface::class);
         $dispatcher->expects($this->once())
             ->method('dispatch')
-            ->with($this->callback(static fn($event) => $event instanceof LogWrite && $event->name === 'test'));
+            ->with($this->callback(static fn ($event) => $event instanceof LogWrite && $event->name === 'test'));
 
         (new Channel('test', [$handler], $formatter, [], $dispatcher))->record('hello', 'info');
     }
@@ -106,7 +112,7 @@ class LoggerTest extends TestCase
         $formatter = $this->createMock(FormatterInterface::class);
         $formatter->expects($this->once())
             ->method('format')
-            ->with($this->callback(static fn(Stringable $message) => (string)$message === 'hello'), 'test', 'info', ['name' => 'larmias'])
+            ->with($this->callback(static fn (Stringable $message) => (string) $message === 'hello'), 'test', 'info', ['name' => 'larmias'])
             ->willReturn('formatted');
         $handler = $this->createMock(LoggerHandlerInterface::class);
 
@@ -119,7 +125,6 @@ class LoggerTest extends TestCase
     }
 
     /**
-     * @param array $config
      * @return array{0: LoggerManager, 1: LoggerHandlerInterface, 2: FormatterInterface}
      */
     private function makeManager(array $config): array

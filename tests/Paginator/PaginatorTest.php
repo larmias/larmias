@@ -5,15 +5,16 @@ declare(strict_types=1);
 namespace LarmiasTest\Paginator;
 
 use DomainException;
-use Larmias\Paginator\Paginator;
-use Larmias\Paginator\Driver\Bootstrap;
 use Larmias\Collection\Collection;
+use Larmias\Paginator\Driver\Bootstrap;
+use Larmias\Paginator\Paginator;
 use Larmias\Support\Reflection\ClassInvoker;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Traversable;
 
 /**
- * 实现抽象类的测试用例
+ * 实现抽象类的测试用例.
  */
 class TestPaginator extends Paginator
 {
@@ -23,6 +24,11 @@ class TestPaginator extends Paginator
     }
 }
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class PaginatorTest extends TestCase
 {
     protected TestPaginator $paginator;
@@ -101,7 +107,7 @@ class PaginatorTest extends TestCase
         $options = [
             'path' => '/test',
             'query' => ['sort' => 'name'],
-            'var_page' => 'p'
+            'var_page' => 'p',
         ];
         $paginator = new TestPaginator($items, 2, 1, 6, false, $options);
 
@@ -114,7 +120,7 @@ class PaginatorTest extends TestCase
         $items = [1, 2, 3];
         $options = [
             'path' => '/page/[PAGE]',
-            'query' => ['filter' => 'active']
+            'query' => ['filter' => 'active'],
         ];
         $paginator = new TestPaginator($items, 2, 1, 6, false, $options);
 
@@ -331,7 +337,7 @@ class PaginatorTest extends TestCase
         $items = [1, 2, 3];
         $paginator = new TestPaginator($items, 2, 1, 3);
 
-        $this->assertEquals('test render output', (string)$paginator);
+        $this->assertEquals('test render output', (string) $paginator);
     }
 
     public function testToArray(): void
@@ -380,7 +386,7 @@ class PaginatorTest extends TestCase
         $paginator = new TestPaginator($items, 2, 1, 5);
 
         // 测试调用集合方法
-        $filtered = $paginator->filter(fn($item) => $item > 2);
+        $filtered = $paginator->filter(fn ($item) => $item > 2);
 
         $this->assertInstanceOf(Paginator::class, $filtered);
         $this->assertEquals([3, 4, 5], $paginator->values()->items());
@@ -404,7 +410,7 @@ class PaginatorTest extends TestCase
             'var_page' => 'custom_page',
             'path' => '/custom',
             'query' => ['filter' => 'value'],
-            'fragment' => 'section'
+            'fragment' => 'section',
         ];
         $paginator = new TestPaginator($items, 2, 1, 6, false, $options);
         $paginator = ClassInvoker::make($paginator);
@@ -426,11 +432,8 @@ class PaginatorTest extends TestCase
     }
 
     /**
-     * 使用反射调用私有/受保护方法的辅助函数
+     * 使用反射调用私有/受保护方法的辅助函数.
      *
-     * @param object $object
-     * @param string $methodName
-     * @param array $parameters
      * @return mixed
      */
     private function invokeMethod(object $object, string $methodName, array $parameters = [])

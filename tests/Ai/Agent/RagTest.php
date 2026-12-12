@@ -18,6 +18,7 @@ use Larmias\Ai\Agent\Tools\ToolResolver;
 use Larmias\Ai\AiManager;
 use Larmias\Ai\Contracts\AiManagerInterface;
 use Larmias\Ai\Http\HttpClientFactory;
+use Larmias\Ai\Mcp\Client\McpManager;
 use Larmias\Ai\ProviderFactory;
 use Larmias\Cache\Cache;
 use Larmias\Cache\Driver\Memory as MemoryCache;
@@ -33,8 +34,10 @@ use NeuronAI\RAG\Document;
 use NeuronAI\RAG\Retrieval\SimilarityRetrieval;
 use NeuronAI\RAG\VectorStore\MemoryVectorStore;
 use NeuronAI\RAG\VectorStore\SearchRequest;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+#[Group('unit')]
 /**
  * 最小 RAG 闭环：嵌入批量限制、Markdown 切块、索引增量、检索。
  *
@@ -263,7 +266,8 @@ class RagTest extends TestCase
             new PersistenceFactory($container, $config),
             new SkillManager($container, $config),
             new EmbeddingsFactory($container, $config),
-            new VectorStoreFactory($container, $config)
+            new VectorStoreFactory($container, $config),
+            new McpManager($container, $config, new HttpClientFactory($container, $config))
         );
     }
 }

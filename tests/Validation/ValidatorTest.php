@@ -6,13 +6,20 @@ namespace LarmiasTest\Validation;
 
 use Larmias\Contracts\TranslatorInterface;
 use Larmias\Contracts\Validator\ValidatorException;
+use Larmias\Validation\Exceptions\RuleException;
 use Larmias\Validation\Validator;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ValidatorTest extends TestCase
 {
     /**
-     * 测试基本验证功能
+     * 测试基本验证功能.
      */
     public function testBasicValidation(): void
     {
@@ -28,7 +35,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试验证失败情况
+     * 测试验证失败情况.
      */
     public function testValidationFails(): void
     {
@@ -48,7 +55,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试 required 规则
+     * 测试 required 规则.
      */
     public function testRequiredRule(): void
     {
@@ -63,7 +70,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试 string 规则
+     * 测试 string 规则.
      */
     public function testStringRule(): void
     {
@@ -78,7 +85,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试 integer 规则
+     * 测试 integer 规则.
      */
     public function testIntegerRule(): void
     {
@@ -93,7 +100,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试 email 规则
+     * 测试 email 规则.
      */
     public function testEmailRule(): void
     {
@@ -108,7 +115,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试 min 规则
+     * 测试 min 规则.
      */
     public function testMinRule(): void
     {
@@ -123,7 +130,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试 max 规则
+     * 测试 max 规则.
      */
     public function testMaxRule(): void
     {
@@ -138,7 +145,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试 between 规则
+     * 测试 between 规则.
      */
     public function testBetweenRule(): void
     {
@@ -153,7 +160,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试 in 规则
+     * 测试 in 规则.
      */
     public function testInRule(): void
     {
@@ -201,7 +208,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试数据设置和获取
+     * 测试数据设置和获取.
      */
     public function testDataMethod(): void
     {
@@ -214,7 +221,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试规则设置
+     * 测试规则设置.
      */
     public function testRuleMethod(): void
     {
@@ -228,7 +235,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试属性名称自定义
+     * 测试属性名称自定义.
      */
     public function testAttributeMethod(): void
     {
@@ -244,7 +251,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试自定义错误消息
+     * 测试自定义错误消息.
      */
     public function testMessageMethod(): void
     {
@@ -260,7 +267,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试 only 方法
+     * 测试 only 方法.
      */
     public function testOnlyMethod(): void
     {
@@ -269,7 +276,7 @@ class ValidatorTest extends TestCase
             [
                 'name' => 'required|string',
                 'age' => 'required|integer',
-                'email' => 'required|email'
+                'email' => 'required|email',
             ]
         );
         $validator->failException(false)->batch(true);
@@ -283,7 +290,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试 except 方法
+     * 测试 except 方法.
      */
     public function testExceptMethod(): void
     {
@@ -292,7 +299,7 @@ class ValidatorTest extends TestCase
             [
                 'name' => 'required|string',
                 'age' => 'required|integer',
-                'email' => 'required|email'
+                'email' => 'required|email',
             ]
         );
         $validator->failException(false)->batch(true);
@@ -305,7 +312,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试 append 方法
+     * 测试 append 方法.
      */
     public function testAppendMethod(): void
     {
@@ -336,7 +343,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试 remove 方法
+     * 测试 remove 方法.
      */
     public function testRemoveMethod(): void
     {
@@ -352,7 +359,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试 failException 方法
+     * 测试 failException 方法.
      */
     public function testFailExceptionMethod(): void
     {
@@ -388,7 +395,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试扩展验证规则
+     * 测试扩展验证规则.
      */
     public function testExtendMethod(): void
     {
@@ -407,7 +414,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试场景功能
+     * 测试场景功能.
      */
     public function testSceneMethod(): void
     {
@@ -415,14 +422,14 @@ class ValidatorTest extends TestCase
             ['name' => 'John', 'password' => '123456'],
             [
                 'name' => 'required|string',
-                'password' => 'required|string|min:8'
+                'password' => 'required|string|min:8',
             ]
         );
         $validator->failException(false)->batch(true);
 
         // 定义场景
         $validator->scenes([
-            'login' => ['name', 'password']
+            'login' => ['name', 'password'],
         ]);
 
         $validator->scene('login');
@@ -432,7 +439,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试 hasRule 方法
+     * 测试 hasRule 方法.
      */
     public function testHasRuleMethod(): void
     {
@@ -449,7 +456,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试自定义验证消息
+     * 测试自定义验证消息.
      */
     public function testCustomValidationMessage(): void
     {
@@ -466,7 +473,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试验证器工厂方法
+     * 测试验证器工厂方法.
      */
     public function testMakeFactoryMethod(): void
     {
@@ -481,7 +488,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试验证异常
+     * 测试验证异常.
      */
     public function testValidatorException(): void
     {
@@ -497,11 +504,11 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试未实现的规则
+     * 测试未实现的规则.
      */
     public function testNonExistentRule(): void
     {
-        $this->expectException(\Larmias\Validation\Exceptions\RuleException::class);
+        $this->expectException(RuleException::class);
 
         $validator = new Validator(
             ['name' => 'John'],
@@ -512,7 +519,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试验证器创建器回调
+     * 测试验证器创建器回调.
      */
     public function testMakerCallback(): void
     {
@@ -528,7 +535,7 @@ class ValidatorTest extends TestCase
     }
 
     /**
-     * 测试翻译器设置
+     * 测试翻译器设置.
      */
     public function testSetTranslator(): void
     {
@@ -551,13 +558,13 @@ class ValidatorTest extends TestCase
             'list' => [
                 ['id' => 1, 'name' => 'test1'],
                 ['id' => 'errId', 'name' => 'test2'],
-            ]
+            ],
         ], 'list.*.id');
 
         $dataSet2 = Validator::getDataSet([
             'list' => [
                 'items' => [1, 2, [3]],
-            ]
+            ],
         ], 'list.items.*');
 
         $dataSet3 = Validator::getDataSet([

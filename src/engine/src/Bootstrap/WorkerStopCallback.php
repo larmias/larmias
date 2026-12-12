@@ -4,31 +4,24 @@ declare(strict_types=1);
 
 namespace Larmias\Engine\Bootstrap;
 
-use Larmias\Engine\Contracts\WorkerInterface;
-use Larmias\Engine\Constants\Event;
 use Larmias\Contracts\ContainerInterface;
-use Larmias\Engine\Events\WorkerStop;
-use Larmias\Engine\Timer;
-use Psr\EventDispatcher\EventDispatcherInterface;
 use Larmias\Contracts\StdoutLoggerInterface;
+use Larmias\Contracts\TimerInterface;
+use Larmias\Engine\Constants\Event;
+use Larmias\Engine\Contracts\WorkerInterface;
+use Larmias\Engine\Events\WorkerStop;
+use Psr\EventDispatcher\EventDispatcherInterface;
 use Throwable;
 
 class WorkerStopCallback extends BaseCallback
 {
-    /**
-     * @var EventDispatcherInterface|null
-     */
     protected ?EventDispatcherInterface $eventDispatcher = null;
 
-    /**
-     * @var StdoutLoggerInterface|null
-     */
     protected ?StdoutLoggerInterface $logger = null;
 
     /**
      * WorkerStopCallback constructor.
      *
-     * @param ContainerInterface $container
      * @throws Throwable
      */
     public function __construct(protected ContainerInterface $container)
@@ -42,10 +35,6 @@ class WorkerStopCallback extends BaseCallback
         }
     }
 
-    /**
-     * @param WorkerInterface $worker
-     * @return void
-     */
     public function onWorkerStop(WorkerInterface $worker): void
     {
         $this->setProcessTitle($worker);
@@ -54,7 +43,9 @@ class WorkerStopCallback extends BaseCallback
         $workerId = $worker->getWorkerId();
         $logger && $this->logger?->info("{$worker->getWorkerConfig()->getName()} Worker#{$workerId} stop.");
         $this->eventDispatcher && $this->eventDispatcher->dispatch(new WorkerStop($workerId));
-        Timer::clear();
+        if ($this->container->has(TimerInterface::class)) {
+            $this->container->get(TimerInterface::class)->clear();
+        }
         $worker->trigger(Event::ON_WORKER_STOP, [$worker]);
     }
 }

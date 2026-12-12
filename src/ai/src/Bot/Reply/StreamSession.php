@@ -20,6 +20,9 @@ use function microtime;
  * 企微流式消息的 content 是全量内容而不是增量，且 10 分钟内必须 finish，
  * 由本类负责累积增量、按字节上限截断并结束流。
  *
+ * 会话保留未截断的全量内容，截断只发生在推送的帧上，因此触达上限后继续 push()
+ * 不会丢失尾部内容；此时线上帧不再变化，调用方可通过 isTruncated() 感知。
+ *
  * 超过 TTL 后服务端不再接受该 stream_id 的推送，此时 push()/update() 会直接抛错，
  * 调用方需要结束会话并重新开启一个新的流。
  */
@@ -28,7 +31,11 @@ final class StreamSession
     /** 服务端允许的流式消息最长生命周期（秒）。 */
     public const TTL = 600.0;
 
+    /** 未截断的全量内容。 */
     private string $content = '';
+
+    /** 最近一次实际推送的帧内容，用于跳过内容没有变化的重复帧。 */
+    private string $sent = '';
 
     private bool $started = false;
 
@@ -73,7 +80,7 @@ final class StreamSession
     }
 
     /**
-     * 用新的全量内容刷新，内容被截断后不会重复推送同一帧。
+     * 用新的全量内容刷新，线上帧内容没有变化时不会重复推送。
      */
     public function update(string $content): bool
     {
@@ -85,16 +92,19 @@ final class StreamSession
             throw new BotException('流式会话已超过 10 分钟，请先 finish() 再开启新的流。');
         }
 
-        $content = Text::limitBytes($content, $this->maxBytes);
+        $payload = Text::limitBytes($content, $this->maxBytes);
 
-        if ($this->started && $content === $this->content) {
+        if ($this->started && $payload === $this->sent) {
+            // 线上帧没有变化时不必重发，但全量内容仍要累积，否则触顶后的增量会丢失
+            $this->content = $content;
+
             return true;
         }
 
         $result = $this->client->replyStream(
             $this->source,
             $this->streamId,
-            $content,
+            $payload,
             false,
             [],
             $this->started ? null : $this->feedbackId
@@ -102,6 +112,7 @@ final class StreamSession
 
         if ($result) {
             $this->content = $content;
+            $this->sent = $payload;
             $this->started = true;
         }
 
@@ -119,24 +130,34 @@ final class StreamSession
             return true;
         }
 
-        $content = Text::limitBytes($content ?? $this->content, $this->maxBytes);
+        $full = $content ?? $this->content;
+        $payload = Text::limitBytes($full, $this->maxBytes);
         $items = $imageItems !== [] ? $imageItems : $this->imageItems;
 
         $result = $this->client->replyStream(
             $this->source,
             $this->streamId,
-            $content,
+            $payload,
             true,
             $items,
             $this->started ? null : $this->feedbackId
         );
 
         if ($result) {
-            $this->content = $content;
+            $this->content = $full;
+            $this->sent = $payload;
             $this->finished = true;
         }
 
         return $result;
+    }
+
+    /**
+     * 已累积的内容是否超出字节上限（推送的帧会被截断）。
+     */
+    public function isTruncated(): bool
+    {
+        return Text::limitBytes($this->content, $this->maxBytes) !== $this->content;
     }
 
     public function content(): string

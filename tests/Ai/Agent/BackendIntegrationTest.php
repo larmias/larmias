@@ -11,9 +11,11 @@ use Larmias\Cache\Driver\File;
 use Larmias\Di\Container;
 use NeuronAI\Chat\Messages\UserMessage;
 use PDO;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Redis;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing

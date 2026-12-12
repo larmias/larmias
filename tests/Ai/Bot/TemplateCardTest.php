@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace LarmiasTest\Ai\Bot;
 
 use Larmias\Ai\Bot\Reply\TemplateCard;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 use function json_encode;
 
 use const JSON_THROW_ON_ERROR;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing

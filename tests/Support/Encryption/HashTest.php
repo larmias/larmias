@@ -6,8 +6,14 @@ namespace LarmiasTest\Support\Encryption;
 
 use Larmias\Support\Encryption\Hash;
 use LarmiasTest\Support\TestCase;
+use PHPUnit\Framework\Attributes\Group;
 use ValueError;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class HashTest extends TestCase
 {
     public function testMakeAndCheck(): void

@@ -5,8 +5,14 @@ declare(strict_types=1);
 namespace LarmiasTest\Support;
 
 use Larmias\Support\FileLock;
+use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class FileLockTest extends TestCase
 {
     public function testCreateAndLockFile(): void
@@ -21,8 +27,8 @@ class FileLockTest extends TestCase
     {
         $lock = new FileLock('result', $this->tempDir . '/');
 
-        $this->assertSame('done', $lock->tryLock(static fn() => 'done'));
-        $this->assertSame(42, $lock->tryLock(static fn() => 42, false));
+        $this->assertSame('done', $lock->tryLock(static fn () => 'done'));
+        $this->assertSame(42, $lock->tryLock(static fn () => 42, false));
     }
 
     public function testLockIsReleasedWhenCallbackThrows(): void
@@ -38,14 +44,14 @@ class FileLockTest extends TestCase
             $this->assertSame('boom', $e->getMessage());
         }
 
-        $this->assertSame('ok', $lock->tryLock(static fn() => 'ok'));
+        $this->assertSame('ok', $lock->tryLock(static fn () => 'ok'));
     }
 
     public function testLockWithWindowsStyleName(): void
     {
-        $lock = new FileLock('a\\b\\c', $this->tempDir . '/');
+        $lock = new FileLock('a\b\c', $this->tempDir . '/');
 
-        $this->assertSame('second', $lock->tryLock(static fn() => 'second'));
+        $this->assertSame('second', $lock->tryLock(static fn () => 'second'));
         $this->assertFileExists($this->tempFile('a_b_c.lock'));
     }
 }

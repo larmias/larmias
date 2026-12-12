@@ -7,9 +7,16 @@ namespace LarmiasTest\Engine\Swoole\Unit;
 use Larmias\Engine\Swoole\Contracts\WorkerInterface;
 use Larmias\Engine\Swoole\ProcessManager;
 use Larmias\Engine\Swoole\Scheduler\CoWorkerScheduler;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 use RuntimeException;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('engine')]
 class CoWorkerSchedulerTest extends TestCase
 {
     protected function setUp(): void
@@ -23,7 +30,7 @@ class CoWorkerSchedulerTest extends TestCase
         $worker = $this->createMock(WorkerInterface::class);
 
         self::assertSame($scheduler, $scheduler->addWorker($worker));
-        $ref = new \ReflectionProperty($scheduler, 'workers');
+        $ref = new ReflectionProperty($scheduler, 'workers');
         self::assertSame([$worker], $ref->getValue($scheduler));
     }
 
@@ -32,7 +39,7 @@ class CoWorkerSchedulerTest extends TestCase
         $worker = $this->createMock(WorkerInterface::class);
         $scheduler = new CoWorkerScheduler([$worker]);
 
-        $ref = new \ReflectionProperty($scheduler, 'workers');
+        $ref = new ReflectionProperty($scheduler, 'workers');
         self::assertSame([$worker], $ref->getValue($scheduler));
     }
 
@@ -40,7 +47,7 @@ class CoWorkerSchedulerTest extends TestCase
     {
         $scheduler = new CoWorkerScheduler();
         self::assertSame($scheduler, $scheduler->set(['foo' => 'bar']));
-        $ref = new \ReflectionProperty($scheduler, 'settings');
+        $ref = new ReflectionProperty($scheduler, 'settings');
         self::assertSame(['foo' => 'bar'], $ref->getValue($scheduler));
     }
 
@@ -67,8 +74,8 @@ class CoWorkerSchedulerTest extends TestCase
 
         self::assertContains('start:0', $events);
         self::assertContains('start:1', $events);
-        self::assertSame(2, count(array_filter($events, fn($e) => $e === 'process')));
-        self::assertSame(2, count(array_filter($events, fn($e) => $e === 'stop')));
+        self::assertSame(2, count(array_filter($events, fn ($e) => $e === 'process')));
+        self::assertSame(2, count(array_filter($events, fn ($e) => $e === 'stop')));
     }
 
     public function testStartIgnoresWorkerNumInCoWorkerMode(): void
@@ -81,7 +88,7 @@ class CoWorkerSchedulerTest extends TestCase
 
         $scheduler->start();
 
-        self::assertSame(1, count(array_filter($events, fn($e) => $e === 'process')));
+        self::assertSame(1, count(array_filter($events, fn ($e) => $e === 'process')));
     }
 
     public function testStopMarksProcessManagerNotRunning(): void

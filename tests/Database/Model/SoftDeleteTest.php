@@ -9,6 +9,7 @@ use Larmias\Database\Model\Concerns\SoftDelete;
 use Larmias\Support\Reflection\ClassInvoker;
 use LarmiasTest\Database\Model\UserSoftDelModel;
 use LarmiasTest\Database\TestCase;
+use PHPUnit\Framework\Attributes\Group;
 use Throwable;
 
 class SoftDeleteIntModel extends Model
@@ -53,13 +54,15 @@ class SoftDeleteTimestampModel extends Model
     }
 }
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class SoftDeleteTest extends TestCase
 {
     protected const TABLE = 't_soft_delete';
 
-    /**
-     * @return void
-     */
     protected function setUp(): void
     {
         parent::setUp();
@@ -82,9 +85,6 @@ class SoftDeleteTest extends TestCase
         ]);
     }
 
-    /**
-     * @return void
-     */
     protected function tearDown(): void
     {
         try {
@@ -95,9 +95,6 @@ class SoftDeleteTest extends TestCase
         parent::tearDown();
     }
 
-    /**
-     * @return void
-     */
     public function testDelete(): void
     {
         $model = UserSoftDelModel::first();
@@ -106,9 +103,6 @@ class SoftDeleteTest extends TestCase
         $this->assertTrue($model->trashed());
     }
 
-    /**
-     * @return void
-     */
     public function testRestore(): void
     {
         /** @var UserSoftDelModel $model */
@@ -118,9 +112,6 @@ class SoftDeleteTest extends TestCase
         $this->assertFalse($model->trashed());
     }
 
-    /**
-     * @return void
-     */
     public function testForceDelete(): void
     {
         /** @var UserSoftDelModel $model */
@@ -128,9 +119,6 @@ class SoftDeleteTest extends TestCase
         $this->assertTrue($model->forceDelete(true)->delete());
     }
 
-    /**
-     * @return void
-     */
     public function testDefaultQueryExcludesTrashed(): void
     {
         $model = SoftDeleteIntModel::first();
@@ -141,9 +129,6 @@ class SoftDeleteTest extends TestCase
         $this->assertSame(1, SoftDeleteIntModel::onlyTrashed()->count());
     }
 
-    /**
-     * @return void
-     */
     public function testOnlyTrashedReturnsTrashedModel(): void
     {
         SoftDeleteIntModel::first()->delete();
@@ -155,9 +140,6 @@ class SoftDeleteTest extends TestCase
         $this->assertTrue($model->isExists());
     }
 
-    /**
-     * @return void
-     */
     public function testQueryWithTrashedAndOnlyTrashed(): void
     {
         $model = SoftDeleteIntModel::first();
@@ -167,9 +149,6 @@ class SoftDeleteTest extends TestCase
         $this->assertSame(1, $model->queryOnlyTrashed()->count());
     }
 
-    /**
-     * @return void
-     */
     public function testDeleteSetsModelNotExists(): void
     {
         $model = SoftDeleteIntModel::first();
@@ -179,9 +158,6 @@ class SoftDeleteTest extends TestCase
         $this->assertTrue($model->trashed());
     }
 
-    /**
-     * @return void
-     */
     public function testDeleteReturnsFalseWhenAlreadyTrashed(): void
     {
         $model = SoftDeleteIntModel::first();
@@ -190,17 +166,11 @@ class SoftDeleteTest extends TestCase
         $this->assertFalse($model->delete());
     }
 
-    /**
-     * @return void
-     */
     public function testDeleteReturnsFalseWhenModelNotExists(): void
     {
         $this->assertFalse(SoftDeleteIntModel::make()->delete());
     }
 
-    /**
-     * @return void
-     */
     public function testRestoreSetsModelExists(): void
     {
         SoftDeleteIntModel::first()->delete();
@@ -214,17 +184,11 @@ class SoftDeleteTest extends TestCase
         $this->assertSame(2, SoftDeleteIntModel::count());
     }
 
-    /**
-     * @return void
-     */
     public function testRestoreReturnsFalseWhenNotTrashed(): void
     {
         $this->assertFalse(SoftDeleteIntModel::first()->restore());
     }
 
-    /**
-     * @return void
-     */
     public function testForceDeleteRemovesRow(): void
     {
         $model = SoftDeleteIntModel::first();
@@ -239,9 +203,6 @@ class SoftDeleteTest extends TestCase
         $this->assertSame(0, SoftDeleteIntModel::onlyTrashed()->count());
     }
 
-    /**
-     * @return void
-     */
     public function testForceDeleteCanBeDisabled(): void
     {
         $model = SoftDeleteIntModel::first();
@@ -249,9 +210,6 @@ class SoftDeleteTest extends TestCase
         $this->assertFalse($model->forceDelete(false)->isForceDelete());
     }
 
-    /**
-     * @return void
-     */
     public function testTrashedWithNullDefaultValue(): void
     {
         $model = SoftDeleteTimeModel::first();
@@ -261,9 +219,6 @@ class SoftDeleteTest extends TestCase
         $this->assertTrue($model->trashed());
     }
 
-    /**
-     * @return void
-     */
     public function testGetSoftDeleteFieldType(): void
     {
         $this->assertSame('integer', ClassInvoker::make(SoftDeleteIntModel::make())->getSoftDeleteFieldType());
@@ -272,9 +227,6 @@ class SoftDeleteTest extends TestCase
         $this->assertSame('timestamp', ClassInvoker::make(SoftDeleteTimestampModel::make())->getSoftDeleteFieldType());
     }
 
-    /**
-     * @return void
-     */
     public function testGetSoftDeleteValue(): void
     {
         $this->assertSame(1, ClassInvoker::make(SoftDeleteIntModel::make())->getSoftDeleteValue());
@@ -287,9 +239,6 @@ class SoftDeleteTest extends TestCase
         $this->assertIsInt($timestamp);
     }
 
-    /**
-     * @return void
-     */
     public function testSoftDeleteWritesTimeValue(): void
     {
         $model = SoftDeleteTimeModel::first();
@@ -302,9 +251,6 @@ class SoftDeleteTest extends TestCase
         $this->assertSame(1, SoftDeleteTimeModel::onlyTrashed()->count());
     }
 
-    /**
-     * @return void
-     */
     public function testSoftDeleteWritesTimestampValue(): void
     {
         $model = SoftDeleteTimestampModel::first();

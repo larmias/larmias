@@ -11,12 +11,18 @@ use Larmias\Context\RequestContext;
 use Larmias\Context\ResponseContext;
 use Larmias\Contracts\ContainerInterface;
 use Larmias\Contracts\ContextInterface;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use ReflectionProperty;
 use RuntimeException;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ContextTest extends TestCase
 {
     private ReflectionProperty $contextProperty;
@@ -36,8 +42,8 @@ class ContextTest extends TestCase
         $this->assertTrue(Context::has('name'));
         $this->assertSame('larmias', Context::get('name'));
 
-        $this->assertSame('cached', Context::remember('cached', static fn() => 'cached'));
-        $this->assertSame('cached', Context::remember('cached', static fn() => 'other'));
+        $this->assertSame('cached', Context::remember('cached', static fn () => 'cached'));
+        $this->assertSame('cached', Context::remember('cached', static fn () => 'other'));
 
         Context::destroy('name');
         $this->assertFalse(Context::has('name'));
@@ -127,11 +133,6 @@ class FakeContext implements ContextInterface
 
     public bool $fiber = false;
 
-    private function key(string $id, ?int $cid): string
-    {
-        return $cid === null ? $id : $cid . ':' . $id;
-    }
-
     public function get(string $id, mixed $default = null, ?int $cid = null): mixed
     {
         return $this->data[$this->key($id, $cid)] ?? $default;
@@ -145,7 +146,7 @@ class FakeContext implements ContextInterface
 
     public function remember(string $id, Closure $closure, ?int $cid = null): mixed
     {
-        if (!isset($this->data[$this->key($id, $cid)])) {
+        if (! isset($this->data[$this->key($id, $cid)])) {
             $this->data[$this->key($id, $cid)] = $closure();
         }
         return $this->data[$this->key($id, $cid)];
@@ -169,5 +170,10 @@ class FakeContext implements ContextInterface
     public function inFiber(): bool
     {
         return $this->fiber;
+    }
+
+    private function key(string $id, ?int $cid): string
+    {
+        return $cid === null ? $id : $cid . ':' . $id;
     }
 }

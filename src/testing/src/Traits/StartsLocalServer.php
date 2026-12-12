@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Larmias\Testing\Traits;
 
-use Larmias\Testing\Engine;
 use RuntimeException;
 use Throwable;
 
@@ -33,18 +32,14 @@ trait StartsLocalServer
     protected static bool $testServersDisabled = false;
 
     /**
-     * 引擎模式下不启动子进程服务：Swoole 要求 proc_open 在协程内调用，
-     * 而 PHPUnit 的类级钩子可能运行在非协程上下文，会直接抛 Swoole\Error。
+     * 是否无法启动子进程服务。
+     *
+     * 本地服务均为原生 socket 实现，可由标准 PHP 解释器直接在子进程中运行；
+     * 引擎模式下 proc_open 同样可用，因此仅在没有 proc_open 时才禁用。
      */
     protected static function disableTestServersInEngine(): bool
     {
-        if (!function_exists('proc_open')) {
-            static::$testServersDisabled = true;
-            return true;
-        }
-
-        $engine = Engine::name();
-        if ($engine !== null && $engine !== 'none') {
+        if (! function_exists('proc_open')) {
             static::$testServersDisabled = true;
             return true;
         }
@@ -53,23 +48,23 @@ trait StartsLocalServer
     }
 
     /**
-     * 若服务被禁用则跳过当前测试
+     * 若服务被禁用则跳过当前测试.
      */
     protected function skipIfTestServersDisabled(): void
     {
         if (static::$testServersDisabled) {
-            $this->markTestSkipped('Local server tests run with --engine=none (proc_open is unavailable in the Swoole engine context).');
+            $this->markTestSkipped('Local server tests require proc_open, which is unavailable in the current runtime.');
         }
     }
 
     /**
-     * 启动一个本地测试服务，返回监听端口
+     * 启动一个本地测试服务，返回监听端口.
      */
     protected static function startTestServer(?string $script = null, ?int $port = null, array $args = []): int
     {
         $script ??= static::$testServerScript ?? null;
-        if ($script === null || !is_file($script)) {
-            throw new RuntimeException('Test server script not found: ' . (string)$script);
+        if ($script === null || ! is_file($script)) {
+            throw new RuntimeException('Test server script not found: ' . (string) $script);
         }
 
         $port ??= random_int(20000, 40000);
@@ -77,8 +72,8 @@ trait StartsLocalServer
             throw new RuntimeException(sprintf('Test server on port %d is already running.', $port));
         }
 
-        // 使用数组形式绕过 shell，兼容 swoole-cli 下 PHP_BINARY 不可直接调用的场景
-        $command = array_merge([static::testPhpBinary(), $script, (string)$port], $args);
+        // 使用数组形式绕过 shell，避免脚本路径被解释
+        $command = array_merge([static::testPhpBinary(), $script, (string) $port], $args);
         $logFile = static::testServerLogFile($port);
 
         // 输出重定向到文件而不是管道：管道无人读取时子进程会写阻塞导致测试挂死
@@ -94,7 +89,7 @@ trait StartsLocalServer
             throw new RuntimeException('Unable to start local server: ' . $e->getMessage(), 0, $e);
         }
 
-        if (!is_resource($process)) {
+        if (! is_resource($process)) {
             throw new RuntimeException('Failed to start test server.');
         }
 
@@ -117,12 +112,12 @@ trait StartsLocalServer
     }
 
     /**
-     * 停止指定端口的测试服务；未指定则停止最后一个
+     * 停止指定端口的测试服务；未指定则停止最后一个.
      */
     protected static function stopTestServer(?int $port = null): void
     {
         $port ??= static::$testServerPort;
-        if ($port === null || !isset(static::$testServers[$port])) {
+        if ($port === null || ! isset(static::$testServers[$port])) {
             return;
         }
 
@@ -150,12 +145,12 @@ trait StartsLocalServer
     protected static function stopAllTestServers(): void
     {
         foreach (array_keys(static::$testServers) as $port) {
-            static::stopTestServer((int)$port);
+            static::stopTestServer((int) $port);
         }
     }
 
     /**
-     * 等待端口可连接
+     * 等待端口可连接.
      */
     protected static function waitForServerPort(int $port, int $timeoutMs = 5000): void
     {
@@ -173,13 +168,13 @@ trait StartsLocalServer
         throw new RuntimeException(sprintf(
             'Test server on port %d failed to start: %s%s',
             $port,
-            (string)($errstr ?? 'unknown error'),
+            (string) ($errstr ?? 'unknown error'),
             $log === '' ? '' : PHP_EOL . $log
         ));
     }
 
     /**
-     * 服务日志文件路径
+     * 服务日志文件路径.
      */
     protected static function testServerLogFile(int $port): string
     {
@@ -187,7 +182,7 @@ trait StartsLocalServer
     }
 
     /**
-     * 读取服务日志尾部用于报错
+     * 读取服务日志尾部用于报错.
      */
     protected static function readServerLog(?int $port = null): string
     {
@@ -197,16 +192,16 @@ trait StartsLocalServer
         }
 
         $file = static::$testServerLogs[$port] ?? static::testServerLogFile($port);
-        if (!is_file($file)) {
+        if (! is_file($file)) {
             return '';
         }
 
-        $content = (string)@file_get_contents($file);
+        $content = (string) @file_get_contents($file);
         return $content === '' ? '' : trim(substr($content, -2000));
     }
 
     /**
-     * 服务 URL
+     * 服务 URL.
      */
     protected static function serverUrl(string $path = '', ?int $port = null): string
     {
@@ -218,7 +213,7 @@ trait StartsLocalServer
     }
 
     /**
-     * 获取当前测试服务端口
+     * 获取当前测试服务端口.
      */
     protected static function serverPort(): int
     {
@@ -229,16 +224,19 @@ trait StartsLocalServer
     }
 
     /**
-     * swoole-cli 的 PHP_BINARY 不可直接用于 shell，允许显式指定
+     * 启动本地测试服务的 PHP 解释器。
+     *
+     * server 脚本均为原生 socket 实现，优先用当前标准 PHP（PHP_BINARY）即可运行；
+     * LARMIAS_TEST_PHP / TEST_PHP_BINARY 仅作显式覆盖（例如用 swoole-cli 跑特定服务）。
      */
     private static function testPhpBinary(): string
     {
         $php = getenv('LARMIAS_TEST_PHP') ?: getenv('TEST_PHP_BINARY');
-        if (is_string($php) && $php !== '') {
-            return $php;
-        }
         if (PHP_BINARY !== '' && is_executable(PHP_BINARY)) {
             return PHP_BINARY;
+        }
+        if (is_string($php) && $php !== '') {
+            return $php;
         }
         return 'php';
     }

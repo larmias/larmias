@@ -7,7 +7,13 @@ namespace LarmiasTest\AsyncQueue\Unit;
 use Larmias\AsyncQueue\Exceptions\QueueException;
 use Larmias\AsyncQueue\Message\Message;
 use LarmiasTest\AsyncQueue\Stub\FakeRedis;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class RedisDriverUnitTest extends UnitTestCase
 {
     public function testPushToWaitingList(): void

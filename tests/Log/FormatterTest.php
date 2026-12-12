@@ -5,9 +5,15 @@ declare(strict_types=1);
 namespace LarmiasTest\Log;
 
 use Larmias\Log\Formatter\LineFormatter;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Stringable;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class FormatterTest extends TestCase
 {
     public function testDefaultFormat(): void

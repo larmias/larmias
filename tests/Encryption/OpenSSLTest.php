@@ -4,13 +4,25 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Encryption;
 
-use Larmias\Encryption\Driver\OpenSSL;
+use Larmias\Codec\Packer\SecureBase64Packer;
 use Larmias\Contracts\ContainerInterface;
+use Larmias\Contracts\Encryption\EncryptException;
+use Larmias\Encryption\Driver\OpenSSL;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use ReflectionClass;
 
+use const OPENSSL_RAW_DATA;
+
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class OpenSSLTest extends TestCase
 {
     private OpenSSL $driver;
+
     private ContainerInterface $container;
 
     protected function setUp(): void
@@ -57,7 +69,7 @@ class OpenSSLTest extends TestCase
         ];
         $driver = new OpenSSL($this->container, $config);
 
-        $this->expectException(\Larmias\Contracts\Encryption\EncryptException::class);
+        $this->expectException(EncryptException::class);
         $driver->encrypt('test_data');
     }
 
@@ -92,13 +104,13 @@ class OpenSSLTest extends TestCase
         ];
         $driver = new OpenSSL($this->container, $config);
 
-        $this->expectException(\Larmias\Contracts\Encryption\EncryptException::class);
+        $this->expectException(EncryptException::class);
         $driver->decrypt('encrypted_data');
     }
 
     public function testDecryptWithInvalidData(): void
     {
-        $this->expectException(\Larmias\Contracts\Encryption\EncryptException::class);
+        $this->expectException(EncryptException::class);
         $this->driver->decrypt('invalid_encrypted_data');
     }
 
@@ -110,7 +122,7 @@ class OpenSSLTest extends TestCase
         // 修改加密数据以模拟篡改
         $encrypted[-1] = $encrypted[-1] ^ "\x01";
 
-        $this->expectException(\Larmias\Contracts\Encryption\EncryptException::class);
+        $this->expectException(EncryptException::class);
         $this->driver->decrypt($encrypted);
     }
 
@@ -133,7 +145,7 @@ class OpenSSLTest extends TestCase
 
     public function testSupportedCiphers(): void
     {
-        $reflection = new \ReflectionClass(OpenSSL::class);
+        $reflection = new ReflectionClass(OpenSSL::class);
         $supportedCiphersProperty = $reflection->getProperty('supportedCiphers');
         $supportedCiphersProperty->setAccessible(true);
         $supportedCiphers = $supportedCiphersProperty->getValue();
@@ -157,13 +169,13 @@ class OpenSSLTest extends TestCase
         ];
         $driver = new OpenSSL($this->container, $config);
 
-        $reflection = new \ReflectionClass($driver);
+        $reflection = new ReflectionClass($driver);
         $configProperty = $reflection->getProperty('config');
         $configProperty->setAccessible(true);
         $actualConfig = $configProperty->getValue($driver);
 
         $this->assertEquals('aes-128-cbc', $actualConfig['cipher']);
-        $this->assertEquals(\OPENSSL_RAW_DATA, $actualConfig['options']);
+        $this->assertEquals(OPENSSL_RAW_DATA, $actualConfig['options']);
         $this->assertEquals('SHA512', $actualConfig['digest']);
     }
 
@@ -205,7 +217,7 @@ class OpenSSLTest extends TestCase
         $this->assertSame('secret message', $driver->decrypt($encrypted));
         $encrypted[-1] = $encrypted[-1] ^ "\x01";
 
-        $this->expectException(\Larmias\Contracts\Encryption\EncryptException::class);
+        $this->expectException(EncryptException::class);
         $driver->decrypt($encrypted);
     }
 
@@ -239,13 +251,13 @@ class OpenSSLTest extends TestCase
 
     public function testPackerIntegration(): void
     {
-        $packer = new \Larmias\Codec\Packer\SecureBase64Packer();
+        $packer = new SecureBase64Packer();
         $container = $this->createMock(ContainerInterface::class);
         $container->method('make')->willReturn($packer);
         $driver = new OpenSSL($container, [
             'key' => str_repeat('k', 32),
             'cipher' => 'aes-256-cbc',
-            'packer' => \Larmias\Codec\Packer\SecureBase64Packer::class,
+            'packer' => SecureBase64Packer::class,
         ]);
 
         $encrypted = $driver->encrypt('packed');
@@ -255,7 +267,7 @@ class OpenSSLTest extends TestCase
 
     private function callProtectedMethod(string $methodName, array $params = [])
     {
-        $reflection = new \ReflectionClass($this->driver);
+        $reflection = new ReflectionClass($this->driver);
         $method = $reflection->getMethod($methodName);
         $method->setAccessible(true);
         return $method->invokeArgs($this->driver, $params);

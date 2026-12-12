@@ -5,8 +5,16 @@ declare(strict_types=1);
 namespace LarmiasTest\RouterTest;
 
 use Larmias\Routing\Group;
+use PHPUnit\Framework\Attributes\Group as PhpUnitGroup;
 use PHPUnit\Framework\TestCase;
+use ReflectionClass;
+use RuntimeException;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[PhpUnitGroup('unit')]
 class GroupTest extends TestCase
 {
     private Group $group;
@@ -45,11 +53,11 @@ class GroupTest extends TestCase
     public function testSetOption(): void
     {
         $this->group->create(['prefix' => '/api']);
-        $this->group->setOption(0, ['namespace' => 'App\\Controllers']);
+        $this->group->setOption(0, ['namespace' => 'App\Controllers']);
 
         $options = $this->group->getOption([0]);
         $this->assertContains('/api', $options['prefix']);
-        $this->assertContains('App\\Controllers', $options['namespace']);
+        $this->assertContains('App\Controllers', $options['namespace']);
     }
 
     public function testSetOptionForNonExistentGroup(): void
@@ -97,10 +105,10 @@ class GroupTest extends TestCase
         $this->assertContains('/api', $result['prefix']);
         $this->assertContains('auth', $result['middleware']);
 
-        $result = Group::mergeOption(['prefix' => '/api', 'middleware' => ['auth']], ['namespace' => 'App\\Controllers']);
+        $result = Group::mergeOption(['prefix' => '/api', 'middleware' => ['auth']], ['namespace' => 'App\Controllers']);
         $this->assertContains('/api', $result['prefix']);
         $this->assertContains('auth', $result['middleware']);
-        $this->assertContains('App\\Controllers', $result['namespace']);
+        $this->assertContains('App\Controllers', $result['namespace']);
     }
 
     public function testMergeOptionWithArrayValues(): void
@@ -145,12 +153,12 @@ class GroupTest extends TestCase
     public function testSetOptionMultipleTimes(): void
     {
         $this->group->create(['prefix' => '/api']);
-        $this->group->setOption(0, ['namespace' => 'App\\Controllers']);
+        $this->group->setOption(0, ['namespace' => 'App\Controllers']);
         $this->group->setOption(0, ['middleware' => ['auth']]);
 
         $options = $this->group->getOption([0]);
         $this->assertContains('/api', $options['prefix']);
-        $this->assertContains('App\\Controllers', $options['namespace']);
+        $this->assertContains('App\Controllers', $options['namespace']);
         $this->assertContains('auth', $options['middleware']);
     }
 
@@ -161,7 +169,7 @@ class GroupTest extends TestCase
         $this->group->create(['prefix' => '/v3']);
 
         // 测试内部计数器正确递增
-        $reflection = new \ReflectionClass($this->group);
+        $reflection = new ReflectionClass($this->group);
         $groupNumberProperty = $reflection->getProperty('groupNumber');
         $groupNumberProperty->setAccessible(true);
         $this->assertEquals(2, $groupNumberProperty->getValue($this->group));
@@ -171,10 +179,10 @@ class GroupTest extends TestCase
     {
         try {
             $this->group->create(['prefix' => '/api'], static function () {
-                throw new \RuntimeException('boom');
+                throw new RuntimeException('boom');
             });
             $this->fail('Expected callback exception.');
-        } catch (\RuntimeException $e) {
+        } catch (RuntimeException $e) {
             $this->assertSame('boom', $e->getMessage());
         }
 

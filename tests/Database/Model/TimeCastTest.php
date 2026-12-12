@@ -10,27 +10,20 @@ use Larmias\Support\Reflection\ClassInvoker;
 use Larmias\Support\Time\Date;
 use Larmias\Support\Time\Moment;
 use LarmiasTest\Database\TestCase;
+use PHPUnit\Framework\Attributes\Group;
+use Throwable;
 
 use function json_encode;
 
 /**
- * 时间字段测试模型
+ * 时间字段测试模型.
  */
 class TimeFieldModel extends Model
 {
-    /**
-     * @var string|null
-     */
     protected ?string $table = 't_time';
 
-    /**
-     * @var bool
-     */
     protected bool $autoWriteTimestamp = false;
 
-    /**
-     * @var array
-     */
     protected array $cast = [
         'birthday' => 'date',
         'expire_at' => 'datetime:Y/m/d',
@@ -54,11 +47,15 @@ class TimeFieldModel extends Model
     }
 }
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class TimeCastTest extends TestCase
 {
     /**
-     * Model::maker 会读取真实表结构，测试前先建表
-     * @return void
+     * Model::maker 会读取真实表结构，测试前先建表.
      */
     protected function setUp(): void
     {
@@ -81,14 +78,11 @@ class TimeCastTest extends TestCase
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
     }
 
-    /**
-     * @return void
-     */
     protected function tearDown(): void
     {
         try {
             $this->newQuery()->execute('DROP TABLE IF EXISTS t_time');
-        } catch (\Throwable) {
+        } catch (Throwable) {
         }
 
         parent::tearDown();
@@ -124,7 +118,7 @@ class TimeCastTest extends TestCase
         $this->assertInstanceOf(Moment::class, $model->expire_at);
         $this->assertSame('2024/01/02', $model->expire_at->format());
         $this->assertSame('2024/01/02', $model->toArray()['expire_at']);
-        $this->assertSame('{"expire_at":"2024\/01\/02"}', (string)$model);
+        $this->assertSame('{"expire_at":"2024\/01\/02"}', (string) $model);
     }
 
     public function testTimestampCastToObject(): void

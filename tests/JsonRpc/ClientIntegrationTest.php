@@ -18,7 +18,13 @@ use Larmias\JsonRpc\Providers\JsonRpcServiceProvider;
 use Larmias\Testing\Traits\StartsLocalServer;
 use LarmiasTest\JsonRpc\Service\UserService;
 use LarmiasTest\TestCase;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class ClientIntegrationTest extends TestCase
 {
     use StartsLocalServer;

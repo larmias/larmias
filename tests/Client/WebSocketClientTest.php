@@ -11,8 +11,13 @@ use Larmias\Testing\Traits\StartsLocalServer;
 use LarmiasTest\TestCase;
 use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
+use Swoole\Coroutine;
 
-#[Group('integration')]
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('engine')]
 class WebSocketClientTest extends TestCase
 {
     use StartsLocalServer;
@@ -26,20 +31,21 @@ class WebSocketClientTest extends TestCase
         if (static::disableTestServersInEngine()) {
             return;
         }
-        static::$echoPort = static::startTestServer(__DIR__ . '/ws_echo_server.php');
-        static::$rawPort = static::startTestServer(__DIR__ . '/ws_raw_server.php');
-    }
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        $this->skipIfTestServersDisabled();
+        static::$echoPort = static::startTestServer(__DIR__ . '/server/ws_echo_server.php');
+        static::$rawPort = static::startTestServer(__DIR__ . '/server/ws_raw_server.php');
     }
 
     public static function tearDownAfterClass(): void
     {
         static::stopAllTestServers();
         static::$testServersDisabled = false;
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->requireEngineProcess();
+        $this->skipIfTestServersDisabled();
     }
 
     public function testAsyncFirstFrameAcrossHandshakeBoundary(): void
@@ -56,8 +62,8 @@ class WebSocketClientTest extends TestCase
                 });
                 try {
                     $client->connect();
-                    for ($i = 0; $i < 100 && !$frames; $i++) {
-                        \Swoole\Coroutine::sleep(0.01);
+                    for ($i = 0; $i < 100 && ! $frames; ++$i) {
+                        Coroutine::sleep(0.01);
                     }
                     self::assertSame(['early'], $frames, $path);
                 } finally {
@@ -72,18 +78,13 @@ class WebSocketClientTest extends TestCase
         $this->bindSwooleEventLoop();
         $client = new WebSocketClient(['uri' => static::serverUri('piggyback'), 'async' => true]);
         $frames = [];
-        $client->on(Constants::EVENT_CONNECT, fn() => $client->close());
+        $client->on(Constants::EVENT_CONNECT, fn () => $client->close());
         $client->on(Constants::EVENT_DATA, static function (Frame $frame) use (&$frames): void {
             $frames[] = $frame;
         });
         $client->connect();
         self::assertFalse($client->isConnected());
         self::assertSame([], $frames);
-    }
-
-    private static function serverUri(string $path): string
-    {
-        return 'ws://127.0.0.1:' . static::$rawPort . '/' . $path;
     }
 
     public function testPeerCloseAndReconnect(): void
@@ -149,7 +150,7 @@ class WebSocketClientTest extends TestCase
         $closeCount = 0;
         $client = new WebSocketClient(['uri' => 'ws://127.0.0.1:' . static::$echoPort . '/close']);
         $client->on(Constants::EVENT_CLOSE, function () use (&$closeCount): void {
-            $closeCount++;
+            ++$closeCount;
         });
 
         $this->assertTrue($client->connect());
@@ -168,5 +169,10 @@ class WebSocketClientTest extends TestCase
         $this->assertSame('early', $frame->getPayload());
 
         $client->close();
+    }
+
+    private static function serverUri(string $path): string
+    {
+        return 'ws://127.0.0.1:' . static::$rawPort . '/' . $path;
     }
 }

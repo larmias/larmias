@@ -6,14 +6,20 @@ namespace LarmiasTest\Crontab;
 
 use Larmias\Crontab\Crontab;
 use Larmias\Task\Task;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ClosureCompatibilityTest extends TestCase
 {
     public function testCurrentAndLegacyPayloads(): void
     {
         $suffix = "\xff";
-        $handler = static fn(string $value) => $value . $suffix;
+        $handler = static fn (string $value) => $value . $suffix;
         $cron = (new Crontab('* * * * *', $handler))->setExecuteTime(1);
         foreach ([new Task($handler), $cron] as $task) {
             $data = json_decode(json_encode($task, JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);

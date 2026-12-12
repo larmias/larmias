@@ -6,21 +6,25 @@ namespace LarmiasTest\Di;
 
 use Larmias\Contracts\Annotation\AnnotationInterface;
 use Larmias\Contracts\Di\ClassScannerInterface;
-use Larmias\Di\Container;
 use Larmias\Di\AnnotationCollector;
-use LarmiasTest\Di\Classes\User;
+use Larmias\Di\Container;
 use LarmiasTest\Di\Annotation\Classes;
 use LarmiasTest\Di\Annotation\Method;
 use LarmiasTest\Di\Annotation\ParentClasses;
 use LarmiasTest\Di\Annotation\Props;
 use LarmiasTest\Di\Classes\BaseUser;
+use LarmiasTest\Di\Classes\User;
+use PHPUnit\Framework\Attributes\Group;
+
 use function Larmias\Framework\app;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class AnnotationTest extends TestCase
 {
-    /**
-     * @return void
-     */
     public function testAnnotationParse(): void
     {
         /** @var AnnotationInterface $annotation */
@@ -36,7 +40,7 @@ class AnnotationTest extends TestCase
 
         $propAnnotation = AnnotationCollector::get(sprintf('%s.property', User::class));
         $this->assertSame(array_keys($propAnnotation), [
-            'id', 'name', 'baseName', 'userInfo'
+            'id', 'name', 'baseName', 'userInfo',
         ]);
         $this->assertSame(key($propAnnotation['id']), Props::class);
 
@@ -56,7 +60,7 @@ class AnnotationTest extends TestCase
         $classScanner = Container::getInstance()->make(ClassScannerInterface::class, ['config' => $config], true);
         $classScanner->scan();
 
-        /** @var User $user */
+        /* @var User $user */
         Container::getInstance()->make(User::class, [], true);
         $this->assertTrue(true);
     }

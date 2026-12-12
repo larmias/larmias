@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Redis;
 
+use PHPUnit\Framework\Attributes\Group;
+
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class RedisTest extends TestCase
 {
-    /**
-     * @return void
-     */
     public function testConnect(): void
     {
         $redis = $this->getRedis();
@@ -17,9 +21,6 @@ class RedisTest extends TestCase
         $this->assertTrue($redis->exists('larmias_connect_key') > 0);
     }
 
-    /**
-     * @return void
-     */
     public function testStr(): void
     {
         $redis = $this->getRedis();
@@ -36,9 +37,6 @@ class RedisTest extends TestCase
         $this->assertFalse($redis->exists($key2) > 0);
     }
 
-    /**
-     * @return void
-     */
     public function testTrans(): void
     {
         $redis = $this->getRedis();
@@ -51,9 +49,6 @@ class RedisTest extends TestCase
         $this->assertTrue(true);
     }
 
-    /**
-     * @return void
-     */
     public function testSet(): void
     {
         $key = 'larmias_set';

@@ -10,10 +10,17 @@ use Larmias\Redis\Pool\RedisConnection;
 use Larmias\Redis\Providers\RedisServiceProvider;
 use Larmias\Redis\RedisFactory;
 use LarmiasTest\TestCase;
+use PHPUnit\Framework\Attributes\Group;
+use ReflectionClass;
 use ReflectionMethod;
+use SplObjectStorage;
+use Workerman\Coroutine;
 
+#[Group('integration')]
 /**
  * 归还前校验连接可用性：断连的连接必须先关闭再归还（P1-10）。
+ * @internal
+ * @coversNothing
  */
 class RedisProxyReleaseTest extends TestCase
 {
@@ -45,9 +52,9 @@ class RedisProxyReleaseTest extends TestCase
         $connection->method('release')->willReturn(true);
 
         // 注入到 borrowedConnections，使 releaseConnection 认为它是本次借出的连接
-        $ref = new \ReflectionClass($proxy);
+        $ref = new ReflectionClass($proxy);
         $borrowed = $ref->getProperty('borrowedConnections');
-        $borrowed->setValue($proxy, new \SplObjectStorage());
+        $borrowed->setValue($proxy, new SplObjectStorage());
         $borrowed->getValue($proxy)->attach($connection);
 
         $method = new ReflectionMethod($proxy, 'releaseConnection');
@@ -55,6 +62,7 @@ class RedisProxyReleaseTest extends TestCase
 
         $this->assertTrue($closed, '归还前应关闭已断开的连接');
     }
+
     public function testSynchronousSessionLeavesPoolAvailable(): void
     {
         $proxy = $this->container()->get(RedisFactoryInterface::class)->get('release_test');
@@ -95,7 +103,7 @@ class RedisProxyReleaseTest extends TestCase
     {
         $this->requireEngine('workerman');
         $proxy = $this->container()->get(RedisFactoryInterface::class)->get('release_test');
-        \Workerman\Coroutine::create(function () use ($proxy) {
+        Coroutine::create(function () use ($proxy) {
             $proxy->watch('larmias:release:watch');
         });
         $connection = $proxy->getConnection();

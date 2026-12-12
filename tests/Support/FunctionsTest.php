@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace LarmiasTest\Support;
 
 use Larmias\Contracts\DotEnvInterface;
+use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
+use stdClass;
 use Throwable;
 
 use function Larmias\Support\class_basename;
@@ -22,19 +24,24 @@ use function Larmias\Support\throw_if;
 use function Larmias\Support\throw_unless;
 use function Larmias\Support\value;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class FunctionsTest extends TestCase
 {
     public function testMake(): void
     {
-        $this->assertInstanceOf(\stdClass::class, make(\stdClass::class));
+        $this->assertInstanceOf(stdClass::class, make(stdClass::class));
         $this->assertInstanceOf(FunctionsFixture::class, make(FunctionsFixture::class, ['name' => 'larmias']));
-        $this->assertNotSame(make(\stdClass::class), make(\stdClass::class, [], true));
+        $this->assertNotSame(make(stdClass::class), make(stdClass::class, [], true));
     }
 
     public function testInvoke(): void
     {
-        $this->assertSame(5, invoke(static fn(int $a, int $b) => $a + $b, [2, 3]));
-        $this->assertSame('larmias', invoke(static fn(string $name) => $name, ['name' => 'larmias']));
+        $this->assertSame(5, invoke(static fn (int $a, int $b) => $a + $b, [2, 3]));
+        $this->assertSame('larmias', invoke(static fn (string $name) => $name, ['name' => 'larmias']));
     }
 
     public function testEnv(): void
@@ -136,16 +143,16 @@ class FunctionsTest extends TestCase
         $this->assertSame('value', tap('value'));
 
         $this->assertSame('plain', value('plain'));
-        $this->assertSame('computed', value(static fn(string $prefix) => $prefix . 'puted', 'com'));
+        $this->assertSame('computed', value(static fn (string $prefix) => $prefix . 'puted', 'com'));
     }
 
     public function testClassHelpers(): void
     {
         $this->assertSame('FunctionsFixture', class_basename(FunctionsFixture::class));
         $this->assertSame('FunctionsFixture', class_basename(new FunctionsFixture('x')));
-        $this->assertSame('stdClass', class_basename(\stdClass::class));
+        $this->assertSame('stdClass', class_basename(stdClass::class));
         $this->assertTrue(class_has_implement(RuntimeException::class, Throwable::class));
-        $this->assertFalse(class_has_implement(\stdClass::class, Throwable::class));
+        $this->assertFalse(class_has_implement(stdClass::class, Throwable::class));
     }
 
     public function testMsleep(): void

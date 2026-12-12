@@ -12,11 +12,16 @@ use Larmias\Contracts\Validator\ValidatorFactoryInterface;
 use Larmias\Contracts\ValidatorInterface;
 use Larmias\Http\Message\ServerRequest;
 use Larmias\Validation\Request\FormRequest;
-use Larmias\Validation\Validator;
 use Larmias\Validation\ValidatorFactory;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class FormRequestTest extends TestCase
 {
     public function testSceneIsStoredInContext(): void
@@ -153,7 +158,7 @@ class ArrayContext implements ContextInterface
 
     public function remember(string $id, Closure $closure, ?int $cid = null): mixed
     {
-        if (!$this->has($id)) {
+        if (! $this->has($id)) {
             $this->set($id, $closure());
         }
         return $this->get($id);
@@ -201,9 +206,9 @@ class ValidationTestContainer implements ContainerInterface
         return $this->get($abstract);
     }
 
-    public function bind(string|array $abstract, mixed $concrete = null, bool $force = true): ContainerInterface
+    public function bind(array|string $abstract, mixed $concrete = null, bool $force = true): ContainerInterface
     {
-        foreach ((array)$abstract as $key => $value) {
+        foreach ((array) $abstract as $key => $value) {
             if (is_int($key)) {
                 $this->items[$value] = $concrete;
             } else {
@@ -213,7 +218,7 @@ class ValidationTestContainer implements ContainerInterface
         return $this;
     }
 
-    public function bindIf(string|array $abstract, mixed $concrete = null): ContainerInterface
+    public function bindIf(array|string $abstract, mixed $concrete = null): ContainerInterface
     {
         return $this->bind($abstract, $concrete, false);
     }
@@ -239,7 +244,7 @@ class ValidationTestContainer implements ContainerInterface
         return $callable(...$params);
     }
 
-    public function resolving(string|Closure $abstract, ?Closure $callback = null, int $priority = 999): void
+    public function resolving(Closure|string $abstract, ?Closure $callback = null, int $priority = 999): void
     {
     }
 }

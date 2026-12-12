@@ -6,8 +6,14 @@ namespace LarmiasTest\Cache;
 
 use Larmias\Cache\Driver\Redis;
 use Larmias\Di\Container;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class RedisDriverTest extends TestCase
 {
     private Redis $driver;

@@ -4,15 +4,24 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Validation;
 
-use Larmias\Validation\ValidateUtils;
+use InvalidArgumentException;
 use Larmias\Validation\Exceptions\RuleException;
+use Larmias\Validation\ValidateUtils;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use SplFileInfo;
+use stdClass;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ValidateUtilsTest extends TestCase
 {
     /**
-     * 测试 isRequired 方法
+     * 测试 isRequired 方法.
      */
     public function testIsRequired(): void
     {
@@ -24,7 +33,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 isAccepted 方法
+     * 测试 isAccepted 方法.
      */
     public function testIsAccepted(): void
     {
@@ -37,7 +46,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 isDate 方法
+     * 测试 isDate 方法.
      */
     public function testIsDate(): void
     {
@@ -50,7 +59,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 isActiveUrl 方法
+     * 测试 isActiveUrl 方法.
      */
     public function testIsActiveUrl(): void
     {
@@ -59,7 +68,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 isString 方法
+     * 测试 isString 方法.
      */
     public function testIsString(): void
     {
@@ -70,7 +79,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 isBoolean 方法
+     * 测试 isBoolean 方法.
      */
     public function testIsBoolean(): void
     {
@@ -85,7 +94,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 isNumber 方法
+     * 测试 isNumber 方法.
      */
     public function testIsNumber(): void
     {
@@ -105,7 +114,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 isArray 方法
+     * 测试 isArray 方法.
      */
     public function testIsArray(): void
     {
@@ -129,7 +138,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 isEmail 方法
+     * 测试 isEmail 方法.
      */
     public function testIsEmail(): void
     {
@@ -141,7 +150,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 isInteger 方法
+     * 测试 isInteger 方法.
      */
     public function testIsInteger(): void
     {
@@ -153,7 +162,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 isUrl 方法
+     * 测试 isUrl 方法.
      */
     public function testIsUrl(): void
     {
@@ -165,7 +174,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 isMobile 方法
+     * 测试 isMobile 方法.
      */
     public function testIsMobile(): void
     {
@@ -178,7 +187,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 isIdCard 方法
+     * 测试 isIdCard 方法.
      */
     public function testIsIdCard(): void
     {
@@ -190,7 +199,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 isZip 方法
+     * 测试 isZip 方法.
      */
     public function testIsZip(): void
     {
@@ -202,7 +211,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 isMacAddr 方法
+     * 测试 isMacAddr 方法.
      */
     public function testIsMacAddr(): void
     {
@@ -213,7 +222,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 isFloat 方法
+     * 测试 isFloat 方法.
      */
     public function testIsFloat(): void
     {
@@ -225,7 +234,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 isFile 方法
+     * 测试 isFile 方法.
      */
     public function testIsFile(): void
     {
@@ -239,7 +248,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 isImage 方法
+     * 测试 isImage 方法.
      */
     public function testIsImage(): void
     {
@@ -249,13 +258,13 @@ class ValidateUtilsTest extends TestCase
         $image = new SplFileInfo($tempFile);
 
         $this->assertTrue(ValidateUtils::isImage($image));
-        $this->assertFalse(ValidateUtils::isImage(new \stdClass()));
+        $this->assertFalse(ValidateUtils::isImage(new stdClass()));
 
         unlink($tempFile);
     }
 
     /**
-     * 测试 max 方法
+     * 测试 max 方法.
      */
     public function testMax(): void
     {
@@ -265,7 +274,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 min 方法
+     * 测试 min 方法.
      */
     public function testMin(): void
     {
@@ -275,7 +284,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 in 方法
+     * 测试 in 方法.
      */
     public function testIn(): void
     {
@@ -291,7 +300,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 notIn 方法
+     * 测试 notIn 方法.
      */
     public function testNotIn(): void
     {
@@ -300,7 +309,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 between 方法
+     * 测试 between 方法.
      */
     public function testBetween(): void
     {
@@ -312,7 +321,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 notBetween 方法
+     * 测试 notBetween 方法.
      */
     public function testNotBetween(): void
     {
@@ -322,7 +331,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 length 方法
+     * 测试 length 方法.
      */
     public function testLength(): void
     {
@@ -353,7 +362,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 dateFormat 方法
+     * 测试 dateFormat 方法.
      */
     public function testDateFormat(): void
     {
@@ -365,7 +374,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 regex 方法
+     * 测试 regex 方法.
      */
     public function testRegex(): void
     {
@@ -376,7 +385,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 filter 方法
+     * 测试 filter 方法.
      */
     public function testFilter(): void
     {
@@ -386,7 +395,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 checkFileMime 方法
+     * 测试 checkFileMime 方法.
      */
     public function testCheckFileMime(): void
     {
@@ -401,7 +410,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 checkFileExt 方法
+     * 测试 checkFileExt 方法.
      */
     public function testCheckFileExt(): void
     {
@@ -420,7 +429,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 getSize 方法
+     * 测试 getSize 方法.
      */
     public function testGetSize(): void
     {
@@ -436,7 +445,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 compare 方法
+     * 测试 compare 方法.
      */
     public function testCompare(): void
     {
@@ -451,16 +460,16 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 compare 方法抛出异常
+     * 测试 compare 方法抛出异常.
      */
     public function testCompareThrowsException(): void
     {
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         ValidateUtils::compare(1, 2, 'invalid_operator');
     }
 
     /**
-     * 测试 is 方法
+     * 测试 is 方法.
      */
     public function testIs(): void
     {
@@ -471,7 +480,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 is 方法对未知规则抛出异常
+     * 测试 is 方法对未知规则抛出异常.
      */
     public function testIsWithUnknownRule(): void
     {
@@ -480,7 +489,7 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 __callStatic 方法
+     * 测试 __callStatic 方法.
      */
     public function testCallStatic(): void
     {
@@ -489,11 +498,11 @@ class ValidateUtilsTest extends TestCase
     }
 
     /**
-     * 测试 __callStatic 方法对未知方法抛出异常
+     * 测试 __callStatic 方法对未知方法抛出异常.
      */
     public function testCallStaticWithUnknownMethod(): void
     {
-        $this->expectException(\RuntimeException::class);
+        $this->expectException(RuntimeException::class);
         ValidateUtils::unknownMethod('test');
     }
 }

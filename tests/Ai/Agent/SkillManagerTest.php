@@ -15,6 +15,7 @@ use Larmias\Ai\AiManager;
 use Larmias\Ai\Contracts\AiManagerInterface;
 use Larmias\Ai\Exceptions\AiException;
 use Larmias\Ai\Http\HttpClientFactory;
+use Larmias\Ai\Mcp\Client\McpManager;
 use Larmias\Ai\ProviderFactory;
 use Larmias\Config\Config;
 use Larmias\Contracts\ConfigInterface;
@@ -24,8 +25,10 @@ use LarmiasTest\Ai\Fixtures\SampleService;
 use LarmiasTest\Ai\Fixtures\Skill\DemoToolkit;
 use LarmiasTest\Ai\Fixtures\Skill\NotAToolkit;
 use NeuronAI\Tools\Toolkits\ToolkitInterface;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+#[Group('unit')]
 /**
  * 技能（工具包）的配置化挂载。
  *
@@ -141,7 +144,8 @@ class SkillManagerTest extends TestCase
             new PersistenceFactory($container, $config),
             new SkillManager($container, $config),
             new EmbeddingsFactory($container, $config),
-            new VectorStoreFactory($container, $config)
+            new VectorStoreFactory($container, $config),
+            new McpManager($container, $config, new HttpClientFactory($container, $config))
         );
     }
 

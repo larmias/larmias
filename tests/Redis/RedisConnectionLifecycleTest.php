@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace LarmiasTest\Redis;
 
 use Larmias\Redis\Pool\RedisConnection;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Redis;
 use RedisException;
 
+#[Group('integration')]
 /**
  * RedisConnection 生命周期回归：getRaw 未连接时不抛 Error，connect 失败不泄漏 socket。
+ * @internal
+ * @coversNothing
  */
 class RedisConnectionLifecycleTest extends TestCase
 {
@@ -140,6 +144,7 @@ class RedisConnectionLifecycleTest extends TestCase
         $this->assertFalse($connection->select(99999));
         $this->assertSame(4, $connection->getDatabase());
     }
+
     public function testRejectedConfiguredDatabaseFailsInitialization(): void
     {
         $connection = new RedisConnection(['db' => 99999]);

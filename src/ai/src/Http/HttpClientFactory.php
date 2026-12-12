@@ -54,6 +54,11 @@ class HttpClientFactory
             return false;
         }
 
+        // 框架的流式请求必须在协程里并且要有定时器，否则等待响应头会退化成忙等
+        if (! Runtime::isCo() || Runtime::getTimer() === null) {
+            return false;
+        }
+
         if (! $this->container->has(ChannelFactoryInterface::class)) {
             return false;
         }

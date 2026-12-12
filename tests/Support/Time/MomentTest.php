@@ -5,15 +5,18 @@ declare(strict_types=1);
 namespace LarmiasTest\Support\Time;
 
 use DateTime as BaseDateTime;
+use DateTimeZone;
 use InvalidArgumentException;
 use Larmias\Support\Time\Contracts\TimeInterface;
 use Larmias\Support\Time\Date;
 use Larmias\Support\Time\Moment;
 use LarmiasTest\Support\TestCase;
+use PHPUnit\Framework\Attributes\Group;
 
 use function json_encode;
 use function time;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing
@@ -34,7 +37,7 @@ class MomentTest extends TestCase
 
     public function testSameDayUsesTheReceiversTimeZone(): void
     {
-        $local = Moment::parse('2024-01-01 00:30', new \DateTimeZone('Asia/Shanghai'));
+        $local = Moment::parse('2024-01-01 00:30', new DateTimeZone('Asia/Shanghai'));
         self::assertTrue($local->isSameDay($local));
         self::assertTrue($local->isSameDay(new BaseDateTime('2023-12-31 16:30:00 UTC')));
         self::assertFalse($local->isSameDay(new BaseDateTime('2023-12-31 15:30:00 UTC')));

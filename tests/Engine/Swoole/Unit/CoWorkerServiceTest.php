@@ -4,21 +4,28 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Engine\Swoole\Unit;
 
+use Closure;
 use Larmias\Engine\Swoole\Contracts\WorkerInterface;
 use Larmias\Engine\Swoole\ProcessManager;
 use Larmias\Engine\Swoole\Scheduler\CoWorkerScheduler;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Swoole\Coroutine\Client as CoClient;
 use Swoole\Coroutine\Http\Client as CoHttpClient;
 use Swoole\Coroutine\Http\Server as CoHttpServer;
 use Swoole\Coroutine\Server as CoServer;
 use Swoole\Coroutine\Server\Connection as CoConnection;
+use Swoole\Coroutine\Socket;
 use Swoole\Http\Request as SwooleRequest;
 use Swoole\Http\Response as SwooleResponse;
+use Swoole\Timer;
 
+#[Group('engine')]
 /**
  * 验证 CoWorkerScheduler 协程调度模式下，承载网络服务的 Worker 能正常启动并处理请求。
  * 每个用例使用独立端口，不依赖多进程（Swoole\Process / fork）。
+ * @internal
+ * @coversNothing
  */
 class CoWorkerServiceTest extends TestCase
 {
@@ -27,7 +34,7 @@ class CoWorkerServiceTest extends TestCase
 
     protected function setUp(): void
     {
-        if (!class_exists(CoServer::class)) {
+        if (! class_exists(CoServer::class)) {
             self::markTestSkipped('Swoole Coroutine Server 不可用。');
         }
         ProcessManager::setRunning(true);
@@ -54,7 +61,7 @@ class CoWorkerServiceTest extends TestCase
 
         // scheduler.start() 会阻塞直到协程结束；客户端验证放入另一个协程，
         // 通过 Timer 延迟启动，等服务端协程就绪。
-        \Swoole\Timer::after(80, function () use ($port, &$result) {
+        Timer::after(80, function () use ($port, &$result) {
             go(function () use ($port, &$result) {
                 $client = new CoClient(SWOOLE_SOCK_TCP);
                 if ($client->connect('127.0.0.1', $port, 0.5)) {
@@ -74,14 +81,14 @@ class CoWorkerServiceTest extends TestCase
 
     public function testUdpServiceHandlesPacketUnderCoWorkerScheduler(): void
     {
-        if (!class_exists(\Swoole\Coroutine\Socket::class)) {
+        if (! class_exists(Socket::class)) {
             self::markTestSkipped('Swoole Coroutine Socket 不可用。');
         }
         $port = $this->pickPort();
         $result = ['serverReceived' => null, 'clientGot' => null, 'lifecycle' => []];
 
         $worker = new ServiceWorker(function () use ($port, &$result) {
-            $socket = new \Swoole\Coroutine\Socket(AF_INET, SOCK_DGRAM, 0);
+            $socket = new Socket(AF_INET, SOCK_DGRAM, 0);
             $socket->bind('127.0.0.1', $port);
             $peer = null;
             $data = $socket->recvfrom($peer);
@@ -92,9 +99,9 @@ class CoWorkerServiceTest extends TestCase
 
         $scheduler = new CoWorkerScheduler([$worker]);
 
-        \Swoole\Timer::after(80, function () use ($port, &$result) {
+        Timer::after(80, function () use ($port, &$result) {
             go(function () use ($port, &$result) {
-                $client = new \Swoole\Coroutine\Socket(AF_INET, SOCK_DGRAM, 0);
+                $client = new Socket(AF_INET, SOCK_DGRAM, 0);
                 $client->sendto('127.0.0.1', $port, 'ping');
                 $peer = null;
                 $result['clientGot'] = $client->recvfrom($peer);
@@ -111,7 +118,7 @@ class CoWorkerServiceTest extends TestCase
 
     public function testHttpServiceHandlesRequestUnderCoWorkerScheduler(): void
     {
-        if (!class_exists(CoHttpServer::class)) {
+        if (! class_exists(CoHttpServer::class)) {
             self::markTestSkipped('Swoole Coroutine Http Server 不可用。');
         }
         $port = $this->pickPort();
@@ -129,7 +136,7 @@ class CoWorkerServiceTest extends TestCase
 
         $scheduler = new CoWorkerScheduler([$worker]);
 
-        \Swoole\Timer::after(80, function () use ($port, &$result) {
+        Timer::after(80, function () use ($port, &$result) {
             go(function () use ($port, &$result) {
                 $client = new CoHttpClient('127.0.0.1', $port);
                 $client->get('/');
@@ -148,7 +155,7 @@ class CoWorkerServiceTest extends TestCase
     }
 
     /**
-     * 选取一个未使用的本地端口（20000-30000 范围随机）
+     * 选取一个未使用的本地端口（20000-30000 范围随机）.
      */
     private function pickPort(): int
     {
@@ -168,7 +175,7 @@ class ServiceWorker implements WorkerInterface
     public int $workerNum = 1;
 
     /** @param array<int, string> $lifecycle */
-    public function __construct(private \Closure $service, public array &$lifecycle)
+    public function __construct(private Closure $service, public array &$lifecycle)
     {
     }
 

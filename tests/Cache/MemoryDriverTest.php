@@ -6,10 +6,17 @@ namespace LarmiasTest\Cache;
 
 use Larmias\Cache\Driver\Memory;
 use Larmias\Cache\Exception\InvalidCacheKeyException;
+use Larmias\Codec\Packer\PhpSerializerPacker;
 use Larmias\Contracts\ContainerInterface;
 use Larmias\Di\Container;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class MemoryDriverTest extends TestCase
 {
     private Memory $driver;
@@ -23,7 +30,7 @@ class MemoryDriverTest extends TestCase
         $config = [
             'prefix' => 'test_',
             'tag_prefix' => 'tag:',
-            'packer' => \Larmias\Codec\Packer\PhpSerializerPacker::class,
+            'packer' => PhpSerializerPacker::class,
             'expire' => 3600,
             'size' => 0,
         ];
@@ -221,7 +228,7 @@ class MemoryDriverTest extends TestCase
         $expected = [
             'key1' => 'value1',
             'key2' => 'value2',
-            'key3' => 'value3'
+            'key3' => 'value3',
         ];
         $this->assertEquals($expected, $result);
     }
@@ -236,7 +243,7 @@ class MemoryDriverTest extends TestCase
         $result = $this->driver->getMultiple($keys, $default);
         $expected = [
             'existing_key' => 'existing_value',
-            'non_existing_key' => 'default_value'
+            'non_existing_key' => 'default_value',
         ];
         $this->assertEquals($expected, $result);
     }
@@ -246,7 +253,7 @@ class MemoryDriverTest extends TestCase
         $values = [
             'key1' => 'value1',
             'key2' => 'value2',
-            'key3' => 'value3'
+            'key3' => 'value3',
         ];
 
         $result = $this->driver->setMultiple($values);

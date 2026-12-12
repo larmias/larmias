@@ -280,6 +280,11 @@
     "prefer-stable": true,
     "scripts": {
         "analyse": "phpstan analyse --memory-limit=-1 -c phpstan.neon.dist src",
-        "cs-fix": "php-cs-fixer fix $1"
+        "cs-fix": "php-cs-fixer fix $1",
+        "test": "@php tests/phpunit --engine=none --group unit",
+        "test:unit": "@php tests/phpunit --engine=none --group unit",
+        "test:engine": "@php tests/phpunit --engine=swoole --group engine",
+        "test:integration": "@php tests/phpunit --engine=none --group integration",
+        "test:all": "@php tests/phpunit --engine=swoole --group unit,engine,integration"
     }
 }

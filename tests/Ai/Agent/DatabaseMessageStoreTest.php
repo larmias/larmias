@@ -21,8 +21,10 @@ use Larmias\Event\ListenerProvider;
 use LarmiasTest\Ai\Fixtures\ArrayContext;
 use LarmiasTest\Ai\Fixtures\NullTimer;
 use NeuronAI\Chat\History\MessageStoreInterface;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing

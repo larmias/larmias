@@ -4,9 +4,19 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Collection;
 
+use ArrayIterator;
+use ArrayObject;
+use InvalidArgumentException;
 use Larmias\Collection\Arr;
+use Larmias\Collection\Collection;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ArrTest extends TestCase
 {
     public function testAccessible()
@@ -16,7 +26,7 @@ class ArrTest extends TestCase
         $this->assertTrue(Arr::accessible([1, 2, 3]));
 
         // 测试 ArrayAccess 对象
-        $arrayAccess = new \ArrayObject([1, 2, 3]);
+        $arrayAccess = new ArrayObject([1, 2, 3]);
         $this->assertTrue(Arr::accessible($arrayAccess));
 
         // 测试非数组/ArrayAccess 对象
@@ -32,7 +42,7 @@ class ArrTest extends TestCase
         $result = Arr::add($array, 'email', 'taylor@example.com');
         $this->assertEquals([
             'name' => 'Taylor',
-            'email' => 'taylor@example.com'
+            'email' => 'taylor@example.com',
         ], $result);
 
         // 键存在时不改变
@@ -40,7 +50,7 @@ class ArrTest extends TestCase
         $result = Arr::add($array, 'email', 'new@example.com');
         $this->assertEquals([
             'name' => 'Taylor',
-            'email' => 'original@example.com'
+            'email' => 'original@example.com',
         ], $result);
     }
 
@@ -51,7 +61,7 @@ class ArrTest extends TestCase
         $this->assertEquals([1, 2, 3, 4, 5, 6], $result);
 
         // 包含 Collection 对象
-        $collection = new \Larmias\Collection\Collection([7, 8]);
+        $collection = new Collection([7, 8]);
         $array = [[1, 2], $collection];
         $result = Arr::collapse($array);
         $this->assertEquals([1, 2, 7, 8], $result);
@@ -66,7 +76,7 @@ class ArrTest extends TestCase
                 yield 1;
                 yield 2;
             })(),
-            new \ArrayIterator([3, 4]),
+            new ArrayIterator([3, 4]),
         ];
         $result = Arr::collapse($array);
         $this->assertEquals([1, 2, 3, 4], $result);
@@ -79,7 +89,7 @@ class ArrTest extends TestCase
             [0 => 1, 1 => 'a'],
             [0 => 1, 1 => 'b'],
             [0 => 2, 1 => 'a'],
-            [0 => 2, 1 => 'b']
+            [0 => 2, 1 => 'b'],
         ];
         $this->assertEquals($expected, $result);
 
@@ -89,7 +99,7 @@ class ArrTest extends TestCase
             [0 => 1, 1 => 'a', 2 => 'x'],
             [0 => 1, 1 => 'a', 2 => 'y'],
             [0 => 1, 1 => 'b', 2 => 'x'],
-            [0 => 1, 1 => 'b', 2 => 'y']
+            [0 => 1, 1 => 'b', 2 => 'y'],
         ];
         $this->assertEquals($expected, $result);
     }
@@ -109,16 +119,16 @@ class ArrTest extends TestCase
             'meta' => [
                 'age' => 25,
                 'hobby' => [
-                    'name' => 'coding'
-                ]
-            ]
+                    'name' => 'coding',
+                ],
+            ],
         ];
 
         $result = Arr::dot($array);
         $expected = [
             'name' => 'Taylor',
             'meta.age' => 25,
-            'meta.hobby.name' => 'coding'
+            'meta.hobby.name' => 'coding',
         ];
         $this->assertEquals($expected, $result);
 
@@ -127,7 +137,7 @@ class ArrTest extends TestCase
         $expected = [
             'user.name' => 'Taylor',
             'user.meta.age' => 25,
-            'user.meta.hobby.name' => 'coding'
+            'user.meta.hobby.name' => 'coding',
         ];
         $this->assertEquals($expected, $result);
     }
@@ -163,7 +173,7 @@ class ArrTest extends TestCase
         $this->assertFalse(Arr::exists($array, 'email'));
 
         // ArrayAccess 对象
-        $arrayAccess = new \ArrayObject(['name' => 'Taylor']);
+        $arrayAccess = new ArrayObject(['name' => 'Taylor']);
         $this->assertTrue(Arr::exists($arrayAccess, 'name'));
     }
 
@@ -228,7 +238,7 @@ class ArrTest extends TestCase
         $this->assertEquals([1, 2, 3, 4, 5, 6], array_values($result));
 
         // 包含 Collection 对象
-        $collection = new \Larmias\Collection\Collection([7, 8]);
+        $collection = new Collection([7, 8]);
         $array = [1, [2, $collection]];
         $result = Arr::flatten($array);
         $this->assertEquals([1, 2, 7, 8], array_values($result));
@@ -270,9 +280,9 @@ class ArrTest extends TestCase
             'meta' => [
                 'age' => 25,
                 'address' => [
-                    'city' => 'Beijing'
-                ]
-            ]
+                    'city' => 'Beijing',
+                ],
+            ],
         ];
 
         // 直接键获取
@@ -299,8 +309,8 @@ class ArrTest extends TestCase
         $array = [
             'name' => 'Taylor',
             'meta' => [
-                'age' => 25
-            ]
+                'age' => 25,
+            ],
         ];
 
         // 单个键存在
@@ -370,7 +380,7 @@ class ArrTest extends TestCase
         $result = Arr::only($array, ['name', 'email']);
         $this->assertEquals([
             'name' => 'Taylor',
-            'email' => 'taylor@example.com'
+            'email' => 'taylor@example.com',
         ], $result);
 
         // 获取不存在的键
@@ -386,7 +396,7 @@ class ArrTest extends TestCase
     {
         $array = [
             ['name' => 'Taylor', 'email' => 'taylor@example.com'],
-            ['name' => 'Abigail', 'email' => 'abigail@example.com']
+            ['name' => 'Abigail', 'email' => 'abigail@example.com'],
         ];
 
         // 只提取值
@@ -397,13 +407,13 @@ class ArrTest extends TestCase
         $result = Arr::pluck($array, 'email', 'name');
         $this->assertEquals([
             'Taylor' => 'taylor@example.com',
-            'Abigail' => 'abigail@example.com'
+            'Abigail' => 'abigail@example.com',
         ], $result);
 
         // 嵌套值提取
         $array = [
             ['user' => ['name' => 'Taylor']],
-            ['user' => ['name' => 'Abigail']]
+            ['user' => ['name' => 'Abigail']],
         ];
         $result = Arr::pluck($array, 'user.name');
         $this->assertEquals(['Taylor', 'Abigail'], $result);
@@ -458,13 +468,13 @@ class ArrTest extends TestCase
         $this->assertEquals([], $result);
 
         // 请求超过数组长度的元素数，抛出异常
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
         Arr::random($array, 10);
     }
 
     public function testRandomRejectsNegativeCount()
     {
-        $this->expectException(\InvalidArgumentException::class);
+        $this->expectException(InvalidArgumentException::class);
 
         Arr::random([1, 2, 3], -1);
     }
@@ -478,8 +488,8 @@ class ArrTest extends TestCase
         $this->assertEquals([
             'user' => [
                 'name' => 'Taylor',
-                'email' => 'taylor@example.com'
-            ]
+                'email' => 'taylor@example.com',
+            ],
         ], $array);
 
         // 设置多层键
@@ -489,9 +499,9 @@ class ArrTest extends TestCase
                 'name' => 'Taylor',
                 'email' => 'taylor@example.com',
                 'profile' => [
-                    'age' => 25
-                ]
-            ]
+                    'age' => 25,
+                ],
+            ],
         ], $array);
 
         // 替换整个数组
@@ -536,9 +546,9 @@ class ArrTest extends TestCase
         $array = [
             'person' => [
                 'name' => 'Taylor',
-                'age' => 25
+                'age' => 25,
             ],
-            'hobbies' => ['b', 'a']
+            'hobbies' => ['b', 'a'],
         ];
 
         $result = Arr::sortRecursive($array);
@@ -546,8 +556,8 @@ class ArrTest extends TestCase
             'hobbies' => ['a', 'b'],
             'person' => [
                 'age' => 25,
-                'name' => 'Taylor'
-            ]
+                'name' => 'Taylor',
+            ],
         ], $result);
     }
 
@@ -577,7 +587,7 @@ class ArrTest extends TestCase
         $array = [
             'a' => 1,
             'b' => 2,
-            'c' => 3
+            'c' => 3,
         ];
         $result = Arr::where($array, function ($value, $key) {
             return $value > 1 && $key !== 'c';
@@ -620,15 +630,15 @@ class ArrTest extends TestCase
     {
         $this->assertSame('b', Arr::get(['a', 'b', 'c'], 1));
         $this->assertSame('fallback', Arr::get(['a', 'b', 'c'], 10, 'fallback'));
-        $this->assertSame('fallback', Arr::get(new \ArrayObject(['a']), 10, 'fallback'));
+        $this->assertSame('fallback', Arr::get(new ArrayObject(['a']), 10, 'fallback'));
     }
 
     public function testAddWithArrayAccess(): void
     {
-        $array = new \ArrayObject(['name' => 'larmias']);
+        $array = new ArrayObject(['name' => 'larmias']);
 
         $result = Arr::add($array, 'age', 18);
-        $this->assertInstanceOf(\ArrayObject::class, $result);
+        $this->assertInstanceOf(ArrayObject::class, $result);
         $this->assertSame(18, $array['age']);
 
         Arr::add($array, 'meta.city', 'Beijing');
@@ -641,7 +651,7 @@ class ArrTest extends TestCase
     public function testAddUsesLiteralAsteriskAndWritesBackNestedOffsets(): void
     {
         $this->assertSame(['existing' => 1, '*' => 2], Arr::add(['existing' => 1], '*', 2));
-        foreach ([new \Larmias\Collection\Collection(), new \ArrayObject()] as $target) {
+        foreach ([new Collection(), new ArrayObject()] as $target) {
             $target['group'] = ['a' => 1];
             Arr::add($target, 'group.b', 2);
             Arr::add($target, 'group.a', 3);
@@ -651,11 +661,11 @@ class ArrTest extends TestCase
 
     public function testExceptWithArrayAccess(): void
     {
-        $array = new \ArrayObject(['name' => 'larmias', 'age' => 18]);
+        $array = new ArrayObject(['name' => 'larmias', 'age' => 18]);
 
         $result = Arr::except($array, 'age');
 
-        $this->assertInstanceOf(\ArrayObject::class, $result);
+        $this->assertInstanceOf(ArrayObject::class, $result);
         $this->assertSame(['name' => 'larmias'], $array->getArrayCopy());
     }
 }

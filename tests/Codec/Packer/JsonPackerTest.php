@@ -7,8 +7,14 @@ namespace LarmiasTest\Codec\Packer;
 use InvalidArgumentException;
 use Larmias\Codec\Packer\JsonPacker;
 use Larmias\Contracts\PackerInterface;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class JsonPackerTest extends TestCase
 {
     public function testImplementsPackerInterface(): void

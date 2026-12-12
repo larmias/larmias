@@ -4,12 +4,20 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Translation;
 
-use Larmias\Translation\Translator;
-use Larmias\Contracts\ContextInterface;
+use Closure;
 use Larmias\Contracts\ConfigInterface;
+use Larmias\Contracts\ContextInterface;
+use Larmias\Translation\Translator;
 use Mockery;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use ReflectionMethod;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class TranslatorTest extends TestCase
 {
     private Translator $translator;
@@ -19,7 +27,7 @@ class TranslatorTest extends TestCase
         $this->translator = $this->createTranslator([
             'locale' => 'en_US',
             'fallback_locale' => 'zh_CN',
-            'path' => __DIR__ . '/lang'
+            'path' => __DIR__ . '/lang',
         ]);
     }
 
@@ -33,7 +41,7 @@ class TranslatorTest extends TestCase
     {
         $tempDir = sys_get_temp_dir();
         $langDir = $tempDir . '/test_lang';
-        if (!is_dir($langDir)) {
+        if (! is_dir($langDir)) {
             mkdir($langDir, 0755, true);
         }
 
@@ -43,7 +51,7 @@ class TranslatorTest extends TestCase
         $translator = $this->createTranslator([
             'locale' => 'en_US',
             'fallback_locale' => 'zh_CN',
-            'path' => $tempDir . '/test_lang'
+            'path' => $tempDir . '/test_lang',
         ]);
 
         $this->assertEquals('Hello', $translator->trans('hello'));
@@ -58,18 +66,17 @@ class TranslatorTest extends TestCase
     {
         $tempDir = sys_get_temp_dir();
         $langDir = $tempDir . '/test_lang_fallback';
-        if (!is_dir($langDir)) {
+        if (! is_dir($langDir)) {
             mkdir($langDir, 0755, true);
         }
 
         $zhFile = $langDir . '/zh_CN.php';
         file_put_contents($zhFile, '<?php return ["fallback" => "回退文本"];');
 
-
         $translator = $this->createTranslator([
             'locale' => 'en_US',
             'fallback_locale' => 'zh_CN',
-            'path' => $tempDir . '/test_lang_fallback'
+            'path' => $tempDir . '/test_lang_fallback',
         ]);
 
         // 测试回退到默认语言
@@ -166,7 +173,6 @@ class TranslatorTest extends TestCase
         unlink($tempFile);
     }
 
-
     public function testLocaleStoredInContext(): void
     {
         $context = new ArrayTranslatorContext();
@@ -190,7 +196,7 @@ class TranslatorTest extends TestCase
         file_put_contents($path, 'plain text');
 
         try {
-            $method = new \ReflectionMethod(Translator::class, 'parse');
+            $method = new ReflectionMethod(Translator::class, 'parse');
             $this->assertSame([], $method->invoke($this->translator, $path));
         } finally {
             unlink($path);
@@ -222,7 +228,7 @@ class ArrayTranslatorContext implements ContextInterface
         return $this->items[$id] = $value;
     }
 
-    public function remember(string $id, \Closure $closure, ?int $cid = null): mixed
+    public function remember(string $id, Closure $closure, ?int $cid = null): mixed
     {
         return $this->items[$id] ??= $closure();
     }

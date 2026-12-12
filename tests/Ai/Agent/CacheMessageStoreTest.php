@@ -13,9 +13,11 @@ use Larmias\Event\EventDispatcher;
 use Larmias\Event\ListenerProvider;
 use NeuronAI\Chat\History\MessageStoreInterface;
 use NeuronAI\Chat\Messages\UserMessage;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing

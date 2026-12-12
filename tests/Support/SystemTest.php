@@ -5,9 +5,16 @@ declare(strict_types=1);
 namespace LarmiasTest\Support;
 
 use Larmias\Support\System;
+use PHPUnit\Framework\Attributes\Group;
+
 use function Larmias\Support\get_cpu_num;
 use function Larmias\Support\is_unix;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class SystemTest extends TestCase
 {
     public function testEnvironmentFlags(): void

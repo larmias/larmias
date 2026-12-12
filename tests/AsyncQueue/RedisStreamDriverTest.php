@@ -5,7 +5,13 @@ declare(strict_types=1);
 namespace LarmiasTest\AsyncQueue;
 
 use Larmias\AsyncQueue\Message\Message;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class RedisStreamDriverTest extends TestCase
 {
     protected function setUp(): void

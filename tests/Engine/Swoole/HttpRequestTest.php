@@ -5,14 +5,20 @@ declare(strict_types=1);
 namespace LarmiasTest\Engine\Swoole;
 
 use Larmias\Engine\Swoole\Http\Request;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Swoole\Http\Request as SwooleRequest;
 
-if (!class_exists(SwooleRequest::class)) {
+if (! class_exists(SwooleRequest::class)) {
     require_once dirname(__DIR__, 3) . '/vendor/swoole/ide-helper/src/swoole/Swoole/Http/Request.php';
 }
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('engine')]
 class HttpRequestTest extends TestCase
 {
     public function testReadsRequestData(): void
@@ -122,11 +128,11 @@ class HttpRequestTest extends TestCase
 
 class TestSwooleRequest extends SwooleRequest
 {
-    public string|false $content = '';
+    public false|string $content = '';
 
-    public string|false $data = '';
+    public false|string $data = '';
 
-    public string|false $method = 'GET';
+    public false|string $method = 'GET';
 
     public function __construct()
     {
@@ -138,22 +144,22 @@ class TestSwooleRequest extends SwooleRequest
         $this->post = [];
     }
 
-    public function getContent(): string|false
+    public function getContent(): false|string
     {
         return $this->content;
     }
 
-    public function rawContent(): string|false
+    public function rawContent(): false|string
     {
         return $this->content;
     }
 
-    public function getData(): string|false
+    public function getData(): false|string
     {
         return $this->data;
     }
 
-    public function getMethod(): string|false
+    public function getMethod(): false|string
     {
         return $this->method;
     }

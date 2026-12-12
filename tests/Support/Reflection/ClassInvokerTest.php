@@ -6,9 +6,15 @@ namespace LarmiasTest\Support\Reflection;
 
 use Larmias\Support\Reflection\ClassInvoker;
 use LarmiasTest\Support\TestCase;
+use PHPUnit\Framework\Attributes\Group;
 use ReflectionClass;
 use ReflectionMethod;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ClassInvokerTest extends TestCase
 {
     public function testMakeWithObject(): void
@@ -58,14 +64,13 @@ class ClassInvokerTest extends TestCase
         $this->assertSame('secret:value', ClassInvoker::invokeMethod([$invoker->getInstance(), $method], ['value'], true));
         $this->assertSame('secret:value', $invoker->invoke('secret', ['value'], true));
     }
-
 }
 
 class ClassInvokerTarget
 {
-    private string $name;
-
     public int $count = 0;
+
+    private string $name;
 
     public function __construct(string $name = 'default')
     {

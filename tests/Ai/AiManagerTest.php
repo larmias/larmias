@@ -10,8 +10,13 @@ use Larmias\Ai\Http\HttpClientFactory;
 use Larmias\Ai\ProviderFactory;
 use Larmias\Config\Config;
 use Larmias\Di\Container;
+use LarmiasTest\Ai\Assistant\Support\MockProvider;
+use LarmiasTest\Ai\Assistant\Tools\ClockTool;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing
@@ -45,10 +50,10 @@ class AiManagerTest extends TestCase
             self::assertSame($content[$i], $streams[$i]->getReturn()->message()->getContent());
         }
         $first = $manager->provider();
-        $first->systemPrompt('private')->setTools([new \LarmiasTest\Ai\Assistant\Tools\ClockTool()]);
+        $first->systemPrompt('private')->setTools([new ClockTool()]);
         $second = $manager->provider();
-        self::assertNull((new \ReflectionProperty($second, 'system'))->getValue($second));
-        self::assertSame([], (new \ReflectionProperty($second, 'tools'))->getValue($second));
+        self::assertNull((new ReflectionProperty($second, 'system'))->getValue($second));
+        self::assertSame([], (new ReflectionProperty($second, 'tools'))->getValue($second));
     }
 
     public function testNamedProviderIsSeparate(): void
@@ -80,7 +85,7 @@ class AiManagerTest extends TestCase
             'ai' => [
                 'default' => 'deepseek',
                 'providers' => [
-                    'mock' => ['driver' => \LarmiasTest\Ai\Assistant\Support\MockProvider::class],
+                    'mock' => ['driver' => MockProvider::class],
                     'deepseek' => [
                         'driver' => 'deepseek',
                         'key' => 'sk-test',

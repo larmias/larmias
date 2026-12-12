@@ -7,8 +7,14 @@ namespace LarmiasTest\Support\Reflection;
 use InvalidArgumentException;
 use Larmias\Support\Reflection\Parameter;
 use LarmiasTest\Support\TestCase;
+use PHPUnit\Framework\Attributes\Group;
 use ReflectionMethod;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ParameterTest extends TestCase
 {
     protected function tearDown(): void
@@ -78,7 +84,7 @@ class ParameterTest extends TestCase
     {
         $reflect = new ReflectionMethod(ParameterTarget::class, 'handleDependency');
         $dependency = new ParameterDependency('global');
-        Parameter::setGlobalMakeClassHandler(static fn() => $dependency);
+        Parameter::setGlobalMakeClassHandler(static fn () => $dependency);
 
         $this->assertSame([$dependency], (new Parameter())->bindReflect($reflect));
     }

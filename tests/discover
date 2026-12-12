@@ -1,0 +1,37 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * 手动触发测试应用的服务发现，生成 services.php / proxyClassMap.php / proxy/ 产物。
+ *
+ * 用法：
+ *   php tests/discover
+ *
+ * bootstrap.php 默认不执行 discover（避免子进程扫描在受限环境阻塞）；
+ * 需要刷新产物时运行本脚本。脚本会拉起子进程完成实际扫描，
+ * 子进程通过 SCAN_PROC_WORKER 环境变量识别并短路，不会重复拉起。
+ */
+
+// bootstrap.php 依赖 composer autoload，需先加载（tests/phpunit 由 larmias-phpunit 入口负责加载）。
+$autoloadFile = dirname(__DIR__) . '/vendor/autoload.php';
+if (! is_file($autoloadFile)) {
+    fwrite(STDERR, "include composer autoload.php fail\n");
+    exit(1);
+}
+require $autoloadFile;
+unset($autoloadFile);
+
+putenv('LARMIAS_TEST_DISCOVER=true');
+
+require __DIR__ . '/bootstrap.php';
+
+// 父进程：discover() 已通过子进程完成扫描并返回；子进程在 ServiceDiscover::runHandle() 里 exit。
+$servicesFile = LARMIAS_RUNTIME_PATH . '/services.php';
+if (is_file($servicesFile)) {
+    fwrite(STDOUT, "Discover 完成：{$servicesFile}\n");
+} else {
+    fwrite(STDERR, "Discover 未生成 services.php，请检查运行环境。\n");
+    exit(1);
+}

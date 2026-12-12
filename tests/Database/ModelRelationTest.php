@@ -8,43 +8,15 @@ use Larmias\Database\Model\Collection;
 use LarmiasTest\Database\Model\UserInfoModel;
 use LarmiasTest\Database\Model\UserMessageModel;
 use LarmiasTest\Database\Model\UserModel;
+use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class ModelRelationTest extends TestCase
 {
-    /**
-     * 取一个用户，并保证其至少有一条消息（关联测试依赖关联数据存在）
-     * @return UserModel
-     */
-    protected function userWithMessages(): UserModel
-    {
-        /** @var UserModel $user */
-        $user = UserModel::orderBy('id')->firstOrFail();
-
-        if ($user->messages()->count() === 0) {
-            $user->messages()->save(['content' => 'relation test']);
-        }
-
-        return $user;
-    }
-
-    /**
-     * 创建一个没有消息的用户（用于 doesntHave 断言）
-     * @return UserModel
-     */
-    protected function userWithoutMessages(): UserModel
-    {
-        /** @var UserModel $user */
-        $user = UserModel::create([
-            'username' => 'no_message_' . mt_rand(100000, 999999),
-            'password' => '123456',
-        ]);
-
-        return $user;
-    }
-
-    /**
-     * @return void
-     */
     public function testUserInfoSave(): void
     {
         $model = UserModel::first();
@@ -55,9 +27,6 @@ class ModelRelationTest extends TestCase
         $this->assertSame($model->id, $model->userInfo->user_id);
     }
 
-    /**
-     * @return void
-     */
     public function testUserInfoGet(): void
     {
         $model = UserModel::first();
@@ -69,9 +38,6 @@ class ModelRelationTest extends TestCase
         $this->assertSame($address, $userInfo->address);
     }
 
-    /**
-     * @return void
-     */
     public function testUserInfoUpdate(): void
     {
         $model = UserModel::first();
@@ -80,9 +46,6 @@ class ModelRelationTest extends TestCase
         $this->assertSame($age, $model->userInfo->age);
     }
 
-    /**
-     * @return void
-     */
     public function testHasOneWith(): void
     {
         $list = UserModel::with(['userInfo' => function ($query) {
@@ -101,7 +64,7 @@ class ModelRelationTest extends TestCase
         $userList = UserModel::with('userInfo')
             ->where('id', 1)
             ->paginate();
-        $this->assertTrue(!$userList->isEmpty());
+        $this->assertTrue(! $userList->isEmpty());
     }
 
     public function testAttrUpdateWith(): void
@@ -115,9 +78,6 @@ class ModelRelationTest extends TestCase
         $this->assertTrue(true);
     }
 
-    /**
-     * @return void
-     */
     public function testBelongsToWith(): void
     {
         $list = UserInfoModel::make()->with(['user' => function ($query) {
@@ -132,9 +92,6 @@ class ModelRelationTest extends TestCase
         $this->assertSame($data->user_id, $data->user->id);
     }
 
-    /**
-     * @return void
-     */
     public function testHasManyWith(): void
     {
         $user = $this->userWithMessages();
@@ -150,9 +107,6 @@ class ModelRelationTest extends TestCase
         $this->assertSame($data->id, $data->messages[0]->user_id);
     }
 
-    /**
-     * @return void
-     */
     public function testWithMultipleRelations(): void
     {
         $user = $this->userWithMessages();
@@ -164,9 +118,6 @@ class ModelRelationTest extends TestCase
         $this->assertTrue($data->messages->isNotEmpty());
     }
 
-    /**
-     * @return void
-     */
     public function testNestedWith(): void
     {
         $user = UserModel::orderBy('id')->firstOrFail();
@@ -178,9 +129,6 @@ class ModelRelationTest extends TestCase
         $this->assertSame($user->id, $data->userInfo->user->id);
     }
 
-    /**
-     * @return void
-     */
     public function testWithCount(): void
     {
         $user = $this->userWithMessages();
@@ -200,9 +148,6 @@ class ModelRelationTest extends TestCase
         $this->assertSame(1, $data->nested_total);
     }
 
-    /**
-     * @return void
-     */
     public function testHas(): void
     {
         $user = $this->userWithMessages();
@@ -211,9 +156,6 @@ class ModelRelationTest extends TestCase
         $this->assertFalse(UserModel::has('messages', '>=', 100000)->where('id', $user->id)->exists());
     }
 
-    /**
-     * @return void
-     */
     public function testOrHas(): void
     {
         $user = $this->userWithMessages();
@@ -221,9 +163,6 @@ class ModelRelationTest extends TestCase
         $this->assertTrue(UserModel::where('id', -1)->orHas('messages')->where('id', $user->id)->exists());
     }
 
-    /**
-     * @return void
-     */
     public function testDoesntHave(): void
     {
         $user = $this->userWithMessages();
@@ -235,9 +174,6 @@ class ModelRelationTest extends TestCase
         $lonely->delete();
     }
 
-    /**
-     * @return void
-     */
     public function testOrDoesntHave(): void
     {
         $lonely = $this->userWithoutMessages();
@@ -247,9 +183,6 @@ class ModelRelationTest extends TestCase
         $lonely->delete();
     }
 
-    /**
-     * @return void
-     */
     public function testWhereHas(): void
     {
         $user = $this->userWithMessages();
@@ -263,9 +196,6 @@ class ModelRelationTest extends TestCase
         })->where('id', $user->id)->exists());
     }
 
-    /**
-     * @return void
-     */
     public function testOrWhereHas(): void
     {
         $user = $this->userWithMessages();
@@ -275,9 +205,6 @@ class ModelRelationTest extends TestCase
         })->where('id', $user->id)->exists());
     }
 
-    /**
-     * @return void
-     */
     public function testWhereDoesntHave(): void
     {
         $user = $this->userWithMessages();
@@ -287,9 +214,6 @@ class ModelRelationTest extends TestCase
         })->where('id', $user->id)->exists());
     }
 
-    /**
-     * @return void
-     */
     public function testOrWhereDoesntHave(): void
     {
         $lonely = $this->userWithoutMessages();
@@ -299,9 +223,6 @@ class ModelRelationTest extends TestCase
         $lonely->delete();
     }
 
-    /**
-     * @return void
-     */
     public function testLoad(): void
     {
         $user = $this->userWithMessages();
@@ -312,9 +233,6 @@ class ModelRelationTest extends TestCase
         $this->assertTrue($user->messages->isNotEmpty());
     }
 
-    /**
-     * @return void
-     */
     public function testLoadMissing(): void
     {
         $user = $this->userWithMessages();
@@ -326,9 +244,6 @@ class ModelRelationTest extends TestCase
         $this->assertSame($first, $user->getRelation('messages'));
     }
 
-    /**
-     * @return void
-     */
     public function testRelationAccessors(): void
     {
         $user = $this->userWithMessages();
@@ -345,9 +260,6 @@ class ModelRelationTest extends TestCase
         $this->assertNull($user->getRelation('custom'));
     }
 
-    /**
-     * @return void
-     */
     public function testHasManySaveManyAndCreateMany(): void
     {
         $user = $this->userWithMessages();
@@ -366,9 +278,6 @@ class ModelRelationTest extends TestCase
         $this->assertTrue($created[0]->isExists());
     }
 
-    /**
-     * @return void
-     */
     public function testBelongsToAssociateAndDissociate(): void
     {
         /** @var UserInfoModel $userInfo */
@@ -382,9 +291,6 @@ class ModelRelationTest extends TestCase
         $this->assertNull($userInfo->user_id);
     }
 
-    /**
-     * @return void
-     */
     public function testHasOneCreate(): void
     {
         $user = UserModel::orderBy('id')->firstOrFail();
@@ -397,9 +303,6 @@ class ModelRelationTest extends TestCase
         $this->assertSame($user->id, $userInfo->user_id);
     }
 
-    /**
-     * @return void
-     */
     public function testBelongsToManySave(): void
     {
         $user = UserModel::find(1);
@@ -408,9 +311,6 @@ class ModelRelationTest extends TestCase
         $this->assertSame($user->id, $pivotList[0]->user_id);
     }
 
-    /**
-     * @return void
-     */
     public function testBelongsToManyGet(): void
     {
         $user = UserModel::find(1);
@@ -418,22 +318,43 @@ class ModelRelationTest extends TestCase
         $this->assertTrue($user->roles->isNotEmpty());
     }
 
-    /**
-     * @return void
-     */
     public function testBelongsToManyWith(): void
     {
         $userList = UserModel::with(['roles'])->where('id', 1)->get();
         $this->assertTrue($userList[0]->roles->isNotEmpty());
     }
 
-    /**
-     * @return void
-     */
     public function testBelongsToManyDel(): void
     {
         $user = UserModel::find(1);
         $count = $user->roles()->detach();
         $this->assertTrue($count > 0);
+    }
+
+    /**
+     * 取一个用户，并保证其至少有一条消息（关联测试依赖关联数据存在）.
+     */
+    protected function userWithMessages(): UserModel
+    {
+        /** @var UserModel $user */
+        $user = UserModel::orderBy('id')->firstOrFail();
+
+        if ($user->messages()->count() === 0) {
+            $user->messages()->save(['content' => 'relation test']);
+        }
+
+        return $user;
+    }
+
+    /**
+     * 创建一个没有消息的用户（用于 doesntHave 断言）.
+     */
+    protected function userWithoutMessages(): UserModel
+    {
+        /** @var UserModel $user */
+        return UserModel::create([
+            'username' => 'no_message_' . mt_rand(100000, 999999),
+            'password' => '123456',
+        ]);
     }
 }

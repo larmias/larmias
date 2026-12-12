@@ -6,10 +6,20 @@ namespace LarmiasTest\Database\Query;
 
 use Closure;
 use Larmias\Database\Contracts\ConnectionInterface;
+use Larmias\Database\Entity\Expression;
+use Larmias\Database\Exceptions\QueryException;
 use Larmias\Database\Query\Contracts\JoinClauseInterface;
 use LarmiasTest\Database\Builder\TestBuilder;
+use Mockery;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use ReflectionClass;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class JoinQueryTest extends TestCase
 {
     private TestBaseQuery $joinQuery;
@@ -17,7 +27,7 @@ class JoinQueryTest extends TestCase
     protected function setUp(): void
     {
         $this->joinQuery = new TestBaseQuery();
-        $this->joinQuery->setConnection(\Mockery::mock(ConnectionInterface::class));
+        $this->joinQuery->setConnection(Mockery::mock(ConnectionInterface::class));
         $this->joinQuery->setBuilder(new TestBuilder());
     }
 
@@ -147,7 +157,7 @@ class JoinQueryTest extends TestCase
 
     public function testJoinWithExpressionCondition(): void
     {
-        $expression = new \Larmias\Database\Entity\Expression('users.id = posts.user_id', [1]);
+        $expression = new Expression('users.id = posts.user_id', [1]);
 
         $this->joinQuery->join('posts', $expression, 'LEFT');
 
@@ -230,15 +240,13 @@ class JoinQueryTest extends TestCase
 
     public function testJoinRejectsInvalidJoinType(): void
     {
-        $this->expectException(\Larmias\Database\Exceptions\QueryException::class);
+        $this->expectException(QueryException::class);
 
         $this->joinQuery->table('users')->join('posts', 'users.id = posts.user_id', 'BOGUS')->buildPrepare();
     }
 
     /**
-     * 执行解析后的 join 闭包
-     * @param Closure $closure
-     * @return JoinClauseInterface
+     * 执行解析后的 join 闭包.
      */
     private function executeJoinClosure(Closure $closure): JoinClauseInterface
     {
@@ -249,7 +257,7 @@ class JoinQueryTest extends TestCase
 
     private function invokeMethod($object, string $methodName, array $parameters = []): mixed
     {
-        $reflection = new \ReflectionClass($object);
+        $reflection = new ReflectionClass($object);
         $method = $reflection->getMethod($methodName);
         $method->setAccessible(true);
         return $method->invokeArgs($object, $parameters);

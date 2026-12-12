@@ -17,6 +17,7 @@ use Larmias\Ai\AiManager;
 use Larmias\Ai\Contracts\AiManagerInterface;
 use Larmias\Ai\Exceptions\AiException;
 use Larmias\Ai\Http\HttpClientFactory;
+use Larmias\Ai\Mcp\Client\McpManager;
 use Larmias\Ai\ProviderFactory;
 use Larmias\Cache\Cache;
 use Larmias\Cache\Driver\Memory;
@@ -32,9 +33,11 @@ use LarmiasTest\Ai\Fixtures\SampleTool;
 use NeuronAI\Agent\AgentState;
 use NeuronAI\Chat\History\InMemoryMessageStore;
 use NeuronAI\Providers\Deepseek\Deepseek;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing
@@ -214,7 +217,8 @@ class AgentManagerTest extends TestCase
             new PersistenceFactory($container, $config),
             new SkillManager($container, $config),
             new EmbeddingsFactory($container, $config),
-            new VectorStoreFactory($container, $config)
+            new VectorStoreFactory($container, $config),
+            new McpManager($container, $config, new HttpClientFactory($container, $config))
         );
     }
 }

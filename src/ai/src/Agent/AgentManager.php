@@ -16,6 +16,7 @@ use Larmias\Ai\Agent\Skills\SkillManager;
 use Larmias\Ai\Agent\Tools\ToolResolver;
 use Larmias\Ai\Contracts\AiManagerInterface;
 use Larmias\Ai\Exceptions\AiException;
+use Larmias\Ai\Mcp\Contracts\McpManagerInterface;
 use Larmias\Contracts\ConfigInterface;
 use Larmias\Contracts\ContainerInterface;
 use Larmias\Contracts\ContextInterface;
@@ -53,6 +54,7 @@ class AgentManager implements AgentManagerInterface
         protected SkillManager $skills,
         protected EmbeddingsFactory $embeddings,
         protected VectorStoreFactory $vectorStores,
+        protected McpManagerInterface $mcp,
     ) {
     }
 
@@ -113,6 +115,11 @@ class AgentManager implements AgentManagerInterface
 
         // 技能在 Agent 自身声明的工具之后挂载，指南文本由 neuron 追加到系统提示词
         foreach ($this->skills->resolve($name) as $toolkit) {
+            $agent->addTool($toolkit);
+        }
+
+        // MCP 工具包与技能同层挂载：会话由 McpManager 按 worker 复用，未配置服务时不会建连
+        foreach ($this->mcp->toolkits($name) as $toolkit) {
             $agent->addTool($toolkit);
         }
 

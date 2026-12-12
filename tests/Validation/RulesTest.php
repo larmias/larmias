@@ -6,8 +6,14 @@ namespace LarmiasTest\Validation;
 
 use Larmias\Validation\Rule;
 use Larmias\Validation\RuleSet;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class RulesTest extends TestCase
 {
     public function testParseStringRules(): void
@@ -23,7 +29,7 @@ class RulesTest extends TestCase
 
     public function testParseArrayRules(): void
     {
-        $closure = static fn() => true;
+        $closure = static fn () => true;
         $rules = new RuleSet([
             'required',
             'length:6',

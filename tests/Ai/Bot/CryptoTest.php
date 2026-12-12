@@ -8,6 +8,7 @@ use Larmias\Ai\Bot\Exceptions\BotException;
 use Larmias\Ai\Bot\Support\ContentDisposition;
 use Larmias\Ai\Bot\Support\Crypto;
 use Larmias\Ai\Bot\Support\Text;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 use function base64_encode;
@@ -21,6 +22,7 @@ use function str_starts_with;
 use function strlen;
 use function substr;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing

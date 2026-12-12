@@ -8,12 +8,16 @@ use Larmias\Ai\AiManager;
 use Larmias\Ai\Contracts\AiManagerInterface;
 use Larmias\Ai\Contracts\ProviderFactoryInterface;
 use Larmias\Ai\Http\HttpClientFactory;
+use Larmias\Ai\Mcp\Client\McpManager;
+use Larmias\Ai\Mcp\Contracts\McpManagerInterface;
 use Larmias\Ai\Providers\AiServiceProvider;
 use Larmias\Config\Config;
 use Larmias\Contracts\ConfigInterface;
 use Larmias\Di\Container;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing
@@ -27,6 +31,13 @@ class AiServiceProviderTest extends TestCase
         $this->assertInstanceOf(AiManager::class, $container->get(AiManagerInterface::class));
         $this->assertInstanceOf(ProviderFactoryInterface::class, $container->get(ProviderFactoryInterface::class));
         $this->assertInstanceOf(HttpClientFactory::class, $container->get(HttpClientFactory::class));
+    }
+
+    public function testMcpManagerBinding(): void
+    {
+        $container = $this->container();
+
+        $this->assertInstanceOf(McpManager::class, $container->get(McpManagerInterface::class));
     }
 
     public function testInterfaceAndClassShareInstance(): void

@@ -12,30 +12,24 @@ use Larmias\Database\Model\Relations\HasOne;
 use Larmias\Stringable\Str;
 use Larmias\Support\Time\Moment;
 use LarmiasTest\Database\TestCase;
+use PHPUnit\Framework\Attributes\Group;
 
 use function json_encode;
 
 /**
- * 属性输出/序列化测试模型
+ * 属性输出/序列化测试模型.
  */
 class ConvUserModel extends Model
 {
-    /**
-     * @var string|null
-     */
     protected ?string $table = 't_user';
 
-    /**
-     * @var array
-     */
     protected array $cast = [
         'integral' => 'int',
         'info' => 'array',
     ];
 
     /**
-     * 初始化
-     * @return void
+     * 初始化.
      */
     public function initialize(): void
     {
@@ -53,8 +47,6 @@ class ConvUserModel extends Model
 
     /**
      * 访问器：昵称由用户名派生
-     * @param mixed $value
-     * @return string
      */
     public function getNicknameAttr(mixed $value): string
     {
@@ -62,46 +54,31 @@ class ConvUserModel extends Model
     }
 
     /**
-     * 访问器：返回时间对象，用于验证输出归一化
-     * @param mixed $value
-     * @return Moment
+     * 访问器：返回时间对象，用于验证输出归一化.
      */
     public function getBirthdayTextAttr(mixed $value): Moment
     {
         return Moment::from('2000-01-02 03:04:05');
     }
 
-    /**
-     * @return HasOne
-     */
     public function userInfo(): HasOne
     {
         return $this->hasOne(UserInfoModel::class, 'user_id', 'id');
     }
 
-    /**
-     * @return HasMany
-     */
     public function messages(): HasMany
     {
         return $this->hasMany(UserMessageModel::class, 'user_id', 'id');
     }
 }
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class ConversionTest extends TestCase
 {
-    /**
-     * @param array $data
-     * @return ConvUserModel
-     */
-    protected function makeModel(array $data = []): ConvUserModel
-    {
-        return ConvUserModel::make($data);
-    }
-
-    /**
-     * @return void
-     */
     public function testToArrayReturnsDataWithCast(): void
     {
         $model = $this->makeModel([
@@ -120,17 +97,11 @@ class ConversionTest extends TestCase
         $this->assertArrayNotHasKey('nickname', $result);
     }
 
-    /**
-     * @return void
-     */
     public function testEmptyModelToArray(): void
     {
         $this->assertSame([], $this->makeModel()->toArray());
     }
 
-    /**
-     * @return void
-     */
     public function testHiddenAttributeExcluded(): void
     {
         $model = $this->makeModel(['username' => 'alice', 'password' => '123456']);
@@ -143,9 +114,6 @@ class ConversionTest extends TestCase
         $this->assertFalse($model->isHidden('username'));
     }
 
-    /**
-     * @return void
-     */
     public function testHiddenMerge(): void
     {
         $model = $this->makeModel(['username' => 'alice', 'password' => '123456', 'status' => 1]);
@@ -158,9 +126,6 @@ class ConversionTest extends TestCase
         $this->assertTrue($model->isHidden('status'));
     }
 
-    /**
-     * @return void
-     */
     public function testHiddenResetWithoutArguments(): void
     {
         $model = $this->makeModel(['username' => 'alice', 'password' => '123456']);
@@ -172,9 +137,6 @@ class ConversionTest extends TestCase
         $this->assertArrayHasKey('password', $model->toArray());
     }
 
-    /**
-     * @return void
-     */
     public function testVisibleOnlyOutputsWhitelist(): void
     {
         $model = $this->makeModel(['username' => 'alice', 'password' => '123456', 'integral' => 2]);
@@ -185,8 +147,7 @@ class ConversionTest extends TestCase
     }
 
     /**
-     * 显式 visible 优先于 hidden
-     * @return void
+     * 显式 visible 优先于 hidden.
      */
     public function testVisibleWinsOverHidden(): void
     {
@@ -197,9 +158,6 @@ class ConversionTest extends TestCase
         $this->assertSame(['password' => '123456'], $result);
     }
 
-    /**
-     * @return void
-     */
     public function testIsVisibleDefault(): void
     {
         $model = $this->makeModel(['username' => 'alice']);
@@ -209,9 +167,6 @@ class ConversionTest extends TestCase
         $this->assertFalse($model->isHidden('username'));
     }
 
-    /**
-     * @return void
-     */
     public function testAppendAccessor(): void
     {
         $model = $this->makeModel(['username' => 'alice']);
@@ -221,9 +176,6 @@ class ConversionTest extends TestCase
         $this->assertSame('nick_alice', $result['nickname']);
     }
 
-    /**
-     * @return void
-     */
     public function testAppendMerge(): void
     {
         $model = $this->makeModel(['username' => 'alice']);
@@ -236,8 +188,7 @@ class ConversionTest extends TestCase
     }
 
     /**
-     * 追加的访问器返回可转换对象时输出标量
-     * @return void
+     * 追加的访问器返回可转换对象时输出标量.
      */
     public function testAppendCastableAccessorIsNormalized(): void
     {
@@ -249,8 +200,7 @@ class ConversionTest extends TestCase
     }
 
     /**
-     * 追加已加载关联时输出数组
-     * @return void
+     * 追加已加载关联时输出数组.
      */
     public function testAppendRelationIsConverted(): void
     {
@@ -262,9 +212,6 @@ class ConversionTest extends TestCase
         $this->assertSame(['age' => 18, 'address' => 'earth'], $result['userInfo']);
     }
 
-    /**
-     * @return void
-     */
     public function testAppendMissingAttributeThrows(): void
     {
         $model = $this->makeModel(['username' => 'alice']);
@@ -275,9 +222,6 @@ class ConversionTest extends TestCase
         $model->append(['not_exists'])->toArray();
     }
 
-    /**
-     * @return void
-     */
     public function testMappingInputAlias(): void
     {
         $model = $this->makeModel(['username' => 'alice'])->mapping(['nick' => 'username']);
@@ -285,9 +229,6 @@ class ConversionTest extends TestCase
         $this->assertSame('alice', $model->nick);
     }
 
-    /**
-     * @return void
-     */
     public function testConvertNameTypeSnake(): void
     {
         $model = $this->makeModel(['userName' => 'alice']);
@@ -297,9 +238,6 @@ class ConversionTest extends TestCase
         $this->assertSame(['user_name' => 'alice'], $result);
     }
 
-    /**
-     * @return void
-     */
     public function testConvertNameTypeCamel(): void
     {
         $model = $this->makeModel(['user_name' => 'alice']);
@@ -309,9 +247,6 @@ class ConversionTest extends TestCase
         $this->assertSame(['userName' => 'alice'], $result);
     }
 
-    /**
-     * @return void
-     */
     public function testConvertNameTypeStudly(): void
     {
         $model = $this->makeModel(['user_name' => 'alice']);
@@ -322,8 +257,7 @@ class ConversionTest extends TestCase
     }
 
     /**
-     * 未知类型保持原样，传入 null 关闭转换
-     * @return void
+     * 未知类型保持原样，传入 null 关闭转换.
      */
     public function testConvertNameTypeUnknownAndReset(): void
     {
@@ -334,8 +268,7 @@ class ConversionTest extends TestCase
     }
 
     /**
-     * 关联与追加字段同样参与命名转换
-     * @return void
+     * 关联与追加字段同样参与命名转换.
      */
     public function testConvertNameTypeAppliesToRelations(): void
     {
@@ -347,9 +280,6 @@ class ConversionTest extends TestCase
         $this->assertSame(['age' => 18], $result['user_info']);
     }
 
-    /**
-     * @return void
-     */
     public function testLoadedRelationIsOutput(): void
     {
         $model = $this->makeModel(['username' => 'alice']);
@@ -360,9 +290,6 @@ class ConversionTest extends TestCase
         $this->assertSame(['age' => 18, 'address' => 'earth'], $result['userInfo']);
     }
 
-    /**
-     * @return void
-     */
     public function testRelationCollectionIsOutput(): void
     {
         $model = $this->makeModel(['username' => 'alice']);
@@ -377,9 +304,6 @@ class ConversionTest extends TestCase
         $this->assertSame([['content' => 'hello'], ['content' => 'world']], $result['messages']);
     }
 
-    /**
-     * @return void
-     */
     public function testNullRelationIsOutput(): void
     {
         $model = $this->makeModel(['username' => 'alice']);
@@ -391,9 +315,6 @@ class ConversionTest extends TestCase
         $this->assertNull($result['userInfo']);
     }
 
-    /**
-     * @return void
-     */
     public function testRelationRespectsHidden(): void
     {
         $model = $this->makeModel(['username' => 'alice']);
@@ -404,9 +325,6 @@ class ConversionTest extends TestCase
         $this->assertArrayNotHasKey('userInfo', $result);
     }
 
-    /**
-     * @return void
-     */
     public function testRelationOnlyWithVisibleWhitelist(): void
     {
         $model = $this->makeModel(['username' => 'alice']);
@@ -418,8 +336,7 @@ class ConversionTest extends TestCase
     }
 
     /**
-     * 未加载的关联不参与输出
-     * @return void
+     * 未加载的关联不参与输出.
      */
     public function testUnloadedRelationIsNotOutput(): void
     {
@@ -429,8 +346,7 @@ class ConversionTest extends TestCase
     }
 
     /**
-     * 时间字段读取为对象，输出归一化为字符串
-     * @return void
+     * 时间字段读取为对象，输出归一化为字符串.
      */
     public function testTimeObjectNormalizedOnOutput(): void
     {
@@ -440,9 +356,6 @@ class ConversionTest extends TestCase
         $this->assertSame('2024-01-02 03:04:05', $model->toArray()['create_time']);
     }
 
-    /**
-     * @return void
-     */
     public function testToJson(): void
     {
         $model = $this->makeModel(['username' => '张三', 'integral' => 3]);
@@ -451,19 +364,13 @@ class ConversionTest extends TestCase
         $this->assertSame('{"username":"\u5f20\u4e09","integral":3}', $model->toJson(0));
     }
 
-    /**
-     * @return void
-     */
     public function testToStringEqualsToJson(): void
     {
         $model = $this->makeModel(['username' => 'alice']);
 
-        $this->assertSame($model->toJson(), (string)$model);
+        $this->assertSame($model->toJson(), (string) $model);
     }
 
-    /**
-     * @return void
-     */
     public function testJsonSerialize(): void
     {
         $model = $this->makeModel(['username' => 'alice', 'integral' => 2]);
@@ -472,9 +379,6 @@ class ConversionTest extends TestCase
         $this->assertSame('{"username":"alice","integral":2}', json_encode($model, JSON_UNESCAPED_UNICODE));
     }
 
-    /**
-     * @return void
-     */
     public function testHiddenAffectsJsonOutput(): void
     {
         $model = $this->makeModel(['username' => 'alice', 'password' => '123456'])->hidden(['password']);
@@ -484,8 +388,7 @@ class ConversionTest extends TestCase
     }
 
     /**
-     * 集合批量设置输出规则
-     * @return void
+     * 集合批量设置输出规则.
      */
     public function testCollectionBatchOutputOptions(): void
     {
@@ -500,5 +403,10 @@ class ConversionTest extends TestCase
             ['username' => 'a', 'nickname' => 'nick_a'],
             ['username' => 'b', 'nickname' => 'nick_b'],
         ], $users->toArray());
+    }
+
+    protected function makeModel(array $data = []): ConvUserModel
+    {
+        return ConvUserModel::make($data);
     }
 }

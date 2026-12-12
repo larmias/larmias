@@ -4,22 +4,32 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Database\Query;
 
-use Larmias\Database\Contracts\ConnectionInterface;
+use Generator;
+use Larmias\Contracts\CollectionInterface;
 use Larmias\Database\Contracts\BuilderInterface;
+use Larmias\Database\Contracts\ConnectionInterface;
 use Larmias\Database\Contracts\ExecuteResultInterface;
 use Larmias\Database\Contracts\SqlPrepareInterface;
 use Larmias\Database\Entity\Expression;
 use Larmias\Database\Exceptions\QueryException;
+use Larmias\Database\Query\BaseQuery;
 use LarmiasTest\Database\Builder\TestBuilder;
 use Mockery;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use ReflectionClass;
+use RuntimeException;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class BaseQueryTest extends TestCase
 {
     private TestBaseQuery $baseQuery;
 
     private ConnectionInterface $connection;
-
 
     protected function setUp(): void
     {
@@ -402,7 +412,7 @@ class BaseQueryTest extends TestCase
     public function testDynamicFindBy(): void
     {
         // 测试动态 findBy 方法
-        $reflection = new \ReflectionClass($this->baseQuery);
+        $reflection = new ReflectionClass($this->baseQuery);
         $method = $reflection->getMethod('__call');
         $method->setAccessible(true);
 
@@ -420,11 +430,11 @@ class BaseQueryTest extends TestCase
     public function testDynamicWhere(): void
     {
         // 测试动态 where 方法
-        $reflection = new \ReflectionClass($this->baseQuery);
+        $reflection = new ReflectionClass($this->baseQuery);
         $method = $reflection->getMethod('__call');
         $method->setAccessible(true);
 
-        $this->expectException(\RuntimeException::class);
+        $this->expectException(RuntimeException::class);
         $method->invoke($this->baseQuery, 'invalidMethod', []);
     }
 
@@ -539,7 +549,7 @@ class BaseQueryTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('Chunk count must be greater than zero');
 
-        $this->baseQuery->chunk(0, fn() => true);
+        $this->baseQuery->chunk(0, fn () => true);
     }
 
     public function testChunkRejectsInvalidOrder(): void
@@ -547,7 +557,7 @@ class BaseQueryTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('Chunk order must be asc or desc');
 
-        $this->baseQuery->chunk(10, fn() => true, 'id', 'bad');
+        $this->baseQuery->chunk(10, fn () => true, 'id', 'bad');
     }
 
     public function testChunkWithEmptyResult(): void
@@ -563,20 +573,20 @@ class BaseQueryTest extends TestCase
 
     public function testChunkByIdWithEmptyResult(): void
     {
-        $this->assertTrue($this->baseQuery->chunkById(10, fn() => true));
+        $this->assertTrue($this->baseQuery->chunkById(10, fn () => true));
     }
 
     public function testLazyWithEmptyResult(): void
     {
         $generator = $this->baseQuery->lazy(10);
-        $this->assertInstanceOf(\Generator::class, $generator);
+        $this->assertInstanceOf(Generator::class, $generator);
         $this->assertSame([], iterator_to_array($generator));
     }
 
     public function testCursorWithEmptyResult(): void
     {
         $generator = $this->baseQuery->cursor(10);
-        $this->assertInstanceOf(\Generator::class, $generator);
+        $this->assertInstanceOf(Generator::class, $generator);
         $this->assertSame([], iterator_to_array($generator));
     }
 
@@ -634,9 +644,9 @@ class BaseQueryTest extends TestCase
     }
 }
 
-class EmptyBaseQuery extends \Larmias\Database\Query\BaseQuery
+class EmptyBaseQuery extends BaseQuery
 {
-    public function get(): \Larmias\Contracts\CollectionInterface
+    public function get(): CollectionInterface
     {
         return \Larmias\Collection\collect();
     }

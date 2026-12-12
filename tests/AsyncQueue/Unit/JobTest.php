@@ -7,8 +7,14 @@ namespace LarmiasTest\AsyncQueue\Unit;
 use Larmias\AsyncQueue\Contracts\QueueDriverInterface;
 use Larmias\AsyncQueue\Job;
 use Larmias\AsyncQueue\Message\Message;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class JobTest extends TestCase
 {
     public function testGetters(): void

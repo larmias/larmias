@@ -6,6 +6,7 @@ namespace LarmiasTest\Database\Model;
 
 use Larmias\Database\Model;
 use LarmiasTest\Database\TestCase;
+use PHPUnit\Framework\Attributes\Group;
 use Throwable;
 
 use function array_filter;
@@ -15,7 +16,7 @@ use function random_bytes;
 use function str_starts_with;
 
 /**
- * 事件顺序记录器
+ * 事件顺序记录器.
  */
 class EventLog
 {
@@ -24,25 +25,17 @@ class EventLog
      */
     public static array $entries = [];
 
-    /**
-     * @return void
-     */
     public static function reset(): void
     {
         static::$entries = [];
     }
 
-    /**
-     * @param string $entry
-     * @return void
-     */
     public static function add(string $entry): void
     {
         static::$entries[] = $entry;
     }
 
     /**
-     * @param string|null $prefix
      * @return string[]
      */
     public static function entries(?string $prefix = null): array
@@ -51,48 +44,29 @@ class EventLog
             return static::$entries;
         }
 
-        return array_values(array_filter(static::$entries, fn($item) => str_starts_with($item, $prefix)));
+        return array_values(array_filter(static::$entries, fn ($item) => str_starts_with($item, $prefix)));
     }
 }
 
 /**
- * 事件测试模型
+ * 事件测试模型.
  */
 class EventUserModel extends Model
 {
-    /**
-     * @var string|null
-     */
+    public static bool $blockSaving = false;
+
+    public static bool $blockCreating = false;
+
+    public static bool $blockUpdating = false;
+
+    public static bool $blockDeleting = false;
+
     protected ?string $table = 't_user';
 
-    /**
-     * @var array
-     */
     protected array $cast = ['integral' => 'int'];
 
     /**
-     * @var bool
-     */
-    public static bool $blockSaving = false;
-
-    /**
-     * @var bool
-     */
-    public static bool $blockCreating = false;
-
-    /**
-     * @var bool
-     */
-    public static bool $blockUpdating = false;
-
-    /**
-     * @var bool
-     */
-    public static bool $blockDeleting = false;
-
-    /**
      * 重置静态状态
-     * @return void
      */
     public static function resetState(): void
     {
@@ -102,86 +76,50 @@ class EventUserModel extends Model
         static::$blockDeleting = false;
     }
 
-    /**
-     * @param self $model
-     * @return bool
-     */
     public static function onSaving(self $model): bool
     {
         EventLog::add('model:onSaving');
-        return !static::$blockSaving;
+        return ! static::$blockSaving;
     }
 
-    /**
-     * @param self $model
-     * @return void
-     */
     public static function onSaved(self $model): void
     {
         EventLog::add('model:onSaved');
     }
 
-    /**
-     * @param self $model
-     * @return bool
-     */
     public static function onCreating(self $model): bool
     {
         EventLog::add('model:onCreating');
-        return !static::$blockCreating;
+        return ! static::$blockCreating;
     }
 
-    /**
-     * @param self $model
-     * @return void
-     */
     public static function onCreated(self $model): void
     {
         EventLog::add('model:onCreated');
     }
 
-    /**
-     * @param self $model
-     * @return bool
-     */
     public static function onUpdating(self $model): bool
     {
         EventLog::add('model:onUpdating');
-        return !static::$blockUpdating;
+        return ! static::$blockUpdating;
     }
 
-    /**
-     * @param self $model
-     * @return void
-     */
     public static function onUpdated(self $model): void
     {
         EventLog::add('model:onUpdated');
     }
 
-    /**
-     * @param self $model
-     * @return bool
-     */
     public static function onDeleting(self $model): bool
     {
         EventLog::add('model:onDeleting');
-        return !static::$blockDeleting;
+        return ! static::$blockDeleting;
     }
 
-    /**
-     * @param self $model
-     * @return void
-     */
     public static function onDeleted(self $model): void
     {
         EventLog::add('model:onDeleted');
     }
 
-    /**
-     * @param self $model
-     * @return void
-     */
     public static function onRetrieved(self $model): void
     {
         EventLog::add('model:onRetrieved');
@@ -189,14 +127,14 @@ class EventUserModel extends Model
 }
 
 /**
- * 子模型：验证父类注册的观察者同样生效
+ * 子模型：验证父类注册的观察者同样生效.
  */
 class EventChildModel extends EventUserModel
 {
 }
 
 /**
- * 记录事件的观察者
+ * 记录事件的观察者.
  */
 class EventObserver
 {
@@ -206,17 +144,12 @@ class EventObserver
     public array $events = [];
 
     /**
-     * @param string $tag
-     * @param string|null $blockEvent 返回 false 的事件名
+     * @param null|string $blockEvent 返回 false 的事件名
      */
     public function __construct(public string $tag = 'observer', public ?string $blockEvent = null)
     {
     }
 
-    /**
-     * @param string $event
-     * @return bool
-     */
     public function hit(string $event): bool
     {
         $this->events[] = $event;
@@ -225,82 +158,46 @@ class EventObserver
         return $this->blockEvent !== $event;
     }
 
-    /**
-     * @param EventUserModel $model
-     * @return bool
-     */
     public function saving(EventUserModel $model): bool
     {
         return $this->hit('saving');
     }
 
-    /**
-     * @param EventUserModel $model
-     * @return void
-     */
     public function saved(EventUserModel $model): void
     {
         $this->hit('saved');
     }
 
-    /**
-     * @param EventUserModel $model
-     * @return bool
-     */
     public function creating(EventUserModel $model): bool
     {
         return $this->hit('creating');
     }
 
-    /**
-     * @param EventUserModel $model
-     * @return void
-     */
     public function created(EventUserModel $model): void
     {
         $this->hit('created');
     }
 
-    /**
-     * @param EventUserModel $model
-     * @return bool
-     */
     public function updating(EventUserModel $model): bool
     {
         return $this->hit('updating');
     }
 
-    /**
-     * @param EventUserModel $model
-     * @return void
-     */
     public function updated(EventUserModel $model): void
     {
         $this->hit('updated');
     }
 
-    /**
-     * @param EventUserModel $model
-     * @return bool
-     */
     public function deleting(EventUserModel $model): bool
     {
         return $this->hit('deleting');
     }
 
-    /**
-     * @param EventUserModel $model
-     * @return void
-     */
     public function deleted(EventUserModel $model): void
     {
         $this->hit('deleted');
     }
 
-    /**
-     * @param EventUserModel $model
-     * @return void
-     */
     public function retrieved(EventUserModel $model): void
     {
         $this->hit('retrieved');
@@ -308,7 +205,7 @@ class EventObserver
 }
 
 /**
- * 只实现 saved 方法的观察者
+ * 只实现 saved 方法的观察者.
  */
 class SavedOnlyObserver
 {
@@ -317,10 +214,6 @@ class SavedOnlyObserver
      */
     public array $events = [];
 
-    /**
-     * @param EventUserModel $model
-     * @return void
-     */
     public function saved(EventUserModel $model): void
     {
         $this->events[] = 'saved';
@@ -328,23 +221,15 @@ class SavedOnlyObserver
 }
 
 /**
- * 在事件里修改属性的观察者
+ * 在事件里修改属性的观察者.
  */
 class MutateObserver
 {
-    /**
-     * @param EventUserModel $model
-     * @return void
-     */
     public function updating(EventUserModel $model): void
     {
         $model->setAttribute('integral', 11);
     }
 
-    /**
-     * @param EventUserModel $model
-     * @return void
-     */
     public function saving(EventUserModel $model): void
     {
         $model->setAttribute('balance', 3.5);
@@ -352,29 +237,18 @@ class MutateObserver
 }
 
 /**
- * 记录 getChanges 与 wasRecentlyCreated 的观察者
+ * 记录 getChanges 与 wasRecentlyCreated 的观察者.
  */
 class InspectObserver extends EventObserver
 {
-    /**
-     * @var array
-     */
     public array $captured = [];
 
-    /**
-     * @param EventUserModel $model
-     * @return bool
-     */
     public function creating(EventUserModel $model): bool
     {
         $this->captured['creating_created'] = $model->wasRecentlyCreated();
         return $this->hit('creating');
     }
 
-    /**
-     * @param EventUserModel $model
-     * @return void
-     */
     public function created(EventUserModel $model): void
     {
         $this->captured['created_created'] = $model->wasRecentlyCreated();
@@ -382,10 +256,6 @@ class InspectObserver extends EventObserver
         $this->hit('created');
     }
 
-    /**
-     * @param EventUserModel $model
-     * @return void
-     */
     public function updated(EventUserModel $model): void
     {
         $this->captured['updated'] = $model->getChanges();
@@ -393,11 +263,13 @@ class InspectObserver extends EventObserver
     }
 }
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class ModelEventTest extends TestCase
 {
-    /**
-     * @return void
-     */
     protected function setUp(): void
     {
         parent::setUp();
@@ -406,9 +278,6 @@ class ModelEventTest extends TestCase
         EventLog::reset();
     }
 
-    /**
-     * @return void
-     */
     protected function tearDown(): void
     {
         $this->cleanup();
@@ -421,51 +290,6 @@ class ModelEventTest extends TestCase
         parent::tearDown();
     }
 
-    /**
-     * 清理测试数据
-     * @return void
-     */
-    protected function cleanup(): void
-    {
-        try {
-            EventUserModel::where('username', 'like', 'evt_%')->delete();
-        } catch (Throwable) {
-        }
-    }
-
-    /**
-     * @return string
-     */
-    protected function newUsername(): string
-    {
-        return 'evt_' . bin2hex(random_bytes(5));
-    }
-
-    /**
-     * @param array $data
-     * @return EventUserModel
-     */
-    protected function newModel(array $data = []): EventUserModel
-    {
-        return EventUserModel::make(array_merge([
-            'username' => $this->newUsername(),
-            'password' => '123456',
-            'integral' => 0,
-        ], $data));
-    }
-
-    /**
-     * @param EventUserModel $model
-     * @return int
-     */
-    protected function countByUsername(EventUserModel $model): int
-    {
-        return (int)EventUserModel::where('username', $model->getDataValue('username'))->count();
-    }
-
-    /**
-     * @return void
-     */
     public function testObserverReceivesInsertEvents(): void
     {
         $observer = new EventObserver('o1');
@@ -477,8 +301,7 @@ class ModelEventTest extends TestCase
     }
 
     /**
-     * 触发顺序：观察者 → 模型静态方法
-     * @return void
+     * 触发顺序：观察者 → 模型静态方法.
      */
     public function testObserverRunsBeforeStaticModelEvents(): void
     {
@@ -498,9 +321,6 @@ class ModelEventTest extends TestCase
         ], EventLog::entries());
     }
 
-    /**
-     * @return void
-     */
     public function testStaticModelEventsWithoutObservers(): void
     {
         $this->assertTrue($this->newModel()->save());
@@ -513,9 +333,6 @@ class ModelEventTest extends TestCase
         ], EventLog::entries());
     }
 
-    /**
-     * @return void
-     */
     public function testObserverBlocksCreating(): void
     {
         $observer = new EventObserver('o1', 'creating');
@@ -528,9 +345,6 @@ class ModelEventTest extends TestCase
         $this->assertSame(0, $this->countByUsername($model));
     }
 
-    /**
-     * @return void
-     */
     public function testObserverBlocksSaving(): void
     {
         $observer = new EventObserver('o1', 'saving');
@@ -542,9 +356,6 @@ class ModelEventTest extends TestCase
         $this->assertSame(0, $this->countByUsername($model));
     }
 
-    /**
-     * @return void
-     */
     public function testObserverBlocksUpdating(): void
     {
         $model = $this->newModel(['integral' => 1]);
@@ -554,12 +365,9 @@ class ModelEventTest extends TestCase
 
         $this->assertFalse($model->save(['integral' => 5]));
         $this->assertTrue($model->isExists());
-        $this->assertSame(1, (int)$model->fresh()->getDataValue('integral'));
+        $this->assertSame(1, (int) $model->fresh()->getDataValue('integral'));
     }
 
-    /**
-     * @return void
-     */
     public function testObserverBlocksDeleting(): void
     {
         $model = $this->newModel();
@@ -573,8 +381,7 @@ class ModelEventTest extends TestCase
     }
 
     /**
-     * 后置事件返回 false 不改变结果
-     * @return void
+     * 后置事件返回 false 不改变结果.
      */
     public function testAfterEventReturnFalseDoesNotBlock(): void
     {
@@ -585,9 +392,6 @@ class ModelEventTest extends TestCase
         $this->assertTrue($model->isExists());
     }
 
-    /**
-     * @return void
-     */
     public function testDeleteEventsAndExistsState(): void
     {
         $model = $this->newModel();
@@ -603,9 +407,6 @@ class ModelEventTest extends TestCase
         $this->assertSame(['o1:deleting', 'model:onDeleting', 'o1:deleted', 'model:onDeleted'], EventLog::entries());
     }
 
-    /**
-     * @return void
-     */
     public function testStaticDeletingBlocksDelete(): void
     {
         $model = $this->newModel();
@@ -617,8 +418,7 @@ class ModelEventTest extends TestCase
     }
 
     /**
-     * 静默保存跳过全部事件
-     * @return void
+     * 静默保存跳过全部事件.
      */
     public function testQuietSaveSkipsEvents(): void
     {
@@ -633,9 +433,6 @@ class ModelEventTest extends TestCase
         $this->assertTrue($model->isExists());
     }
 
-    /**
-     * @return void
-     */
     public function testWithEventToggle(): void
     {
         EventUserModel::observe(new EventObserver('o1'));
@@ -648,25 +445,19 @@ class ModelEventTest extends TestCase
         $this->assertNotEmpty(EventLog::entries());
     }
 
-    /**
-     * @return void
-     */
     public function testWithoutEventsRestoresFlag(): void
     {
         $observer = new EventObserver('o1');
         EventUserModel::observe($observer);
 
         $model = $this->newModel();
-        $this->assertTrue($model->withoutEvents(fn() => $model->save()));
+        $this->assertTrue($model->withoutEvents(fn () => $model->save()));
         $this->assertSame([], $observer->events);
 
         $this->assertTrue($model->save(['integral' => 3]));
         $this->assertSame(['saving', 'updating', 'updated', 'saved'], $observer->events);
     }
 
-    /**
-     * @return void
-     */
     public function testMultipleObserversInRegistrationOrder(): void
     {
         EventUserModel::observe([new EventObserver('o1'), new EventObserver('o2')]);
@@ -680,9 +471,6 @@ class ModelEventTest extends TestCase
         ], array_slice(EventLog::entries(), 0, 3));
     }
 
-    /**
-     * @return void
-     */
     public function testObserveByClassName(): void
     {
         EventUserModel::observe(EventObserver::class);
@@ -702,8 +490,7 @@ class ModelEventTest extends TestCase
     }
 
     /**
-     * 工厂只在首次解析时调用
-     * @return void
+     * 工厂只在首次解析时调用.
      */
     public function testObserverFactoryCreatedOnce(): void
     {
@@ -711,7 +498,7 @@ class ModelEventTest extends TestCase
         $observer = new EventObserver('o1');
 
         EventUserModel::observe(function () use (&$count, $observer) {
-            $count++;
+            ++$count;
             return $observer;
         });
 
@@ -724,20 +511,18 @@ class ModelEventTest extends TestCase
     }
 
     /**
-     * 不存在的观察者类被忽略
-     * @return void
+     * 不存在的观察者类被忽略.
      */
     public function testInvalidObserverClassIsIgnored(): void
     {
-        EventUserModel::observe('LarmiasTest\\Database\\Model\\NotExistsObserver');
+        EventUserModel::observe('LarmiasTest\Database\Model\NotExistsObserver');
 
         $this->assertTrue($this->newModel()->save());
         $this->assertSame(['model:onSaving', 'model:onCreating', 'model:onCreated', 'model:onSaved'], EventLog::entries());
     }
 
     /**
-     * 未实现该事件的观察者方法被跳过
-     * @return void
+     * 未实现该事件的观察者方法被跳过.
      */
     public function testObserverWithoutEventMethodIsSkipped(): void
     {
@@ -749,9 +534,6 @@ class ModelEventTest extends TestCase
         $this->assertSame(['saved'], $observer->events);
     }
 
-    /**
-     * @return void
-     */
     public function testClearObservers(): void
     {
         EventUserModel::observe(new EventObserver('o1'));
@@ -761,9 +543,6 @@ class ModelEventTest extends TestCase
         $this->assertSame([], EventLog::entries('o1:'));
     }
 
-    /**
-     * @return void
-     */
     public function testFlushObservers(): void
     {
         EventUserModel::observe(new EventObserver('o1'));
@@ -775,8 +554,7 @@ class ModelEventTest extends TestCase
     }
 
     /**
-     * 父类注册的观察者对子类生效
-     * @return void
+     * 父类注册的观察者对子类生效.
      */
     public function testParentObserverAppliesToChildModel(): void
     {
@@ -800,9 +578,6 @@ class ModelEventTest extends TestCase
         ], EventLog::entries());
     }
 
-    /**
-     * @return void
-     */
     public function testRetrievedEvent(): void
     {
         $model = $this->newModel();
@@ -820,8 +595,7 @@ class ModelEventTest extends TestCase
     }
 
     /**
-     * 数据没有变化时不触发 updating / updated
-     * @return void
+     * 数据没有变化时不触发 updating / updated.
      */
     public function testNoUpdatingEventsWhenNothingChanged(): void
     {
@@ -843,7 +617,6 @@ class ModelEventTest extends TestCase
 
     /**
      * 事件回调内可获取本次改动与创建状态
-     * @return void
      */
     public function testChangesAndCreatedStateInsideEvents(): void
     {
@@ -866,8 +639,7 @@ class ModelEventTest extends TestCase
     }
 
     /**
-     * saving / updating 事件里修改的属性应写入数据库
-     * @return void
+     * saving / updating 事件里修改的属性应写入数据库.
      */
     public function testHookMutationsArePersisted(): void
     {
@@ -879,13 +651,12 @@ class ModelEventTest extends TestCase
         $this->assertTrue($model->save(['username' => $this->newUsername()]));
 
         $fresh = $model->fresh();
-        $this->assertSame(11, (int)$fresh->getDataValue('integral'));
-        $this->assertSame(3.5, (float)$fresh->getDataValue('balance'));
+        $this->assertSame(11, (int) $fresh->getDataValue('integral'));
+        $this->assertSame(3.5, (float) $fresh->getDataValue('balance'));
     }
 
     /**
-     * 已解析观察者后新增的观察者立即生效
-     * @return void
+     * 已解析观察者后新增的观察者立即生效.
      */
     public function testObserverAddedAfterResolveTakesEffect(): void
     {
@@ -907,8 +678,7 @@ class ModelEventTest extends TestCase
     }
 
     /**
-     * 保存失败时不应刷新原始数据，未保存的改动仍然可重试
-     * @return void
+     * 保存失败时不应刷新原始数据，未保存的改动仍然可重试.
      */
     public function testFailedSaveKeepsDirtyState(): void
     {
@@ -923,19 +693,46 @@ class ModelEventTest extends TestCase
         $this->assertFalse($model->save());
 
         $this->assertTrue($model->isDirty(['integral']));
-        $this->assertSame(1, (int)$model->fresh()->getDataValue('integral'));
+        $this->assertSame(1, (int) $model->fresh()->getDataValue('integral'));
 
         EventUserModel::clearObservers();
         $this->assertTrue($model->save());
-        $this->assertSame(20, (int)$model->fresh()->getDataValue('integral'));
+        $this->assertSame(20, (int) $model->fresh()->getDataValue('integral'));
         $this->assertFalse($model->isDirty());
     }
 
-    /**
-     * @return void
-     */
     public function testFireEventUnknownEventReturnsTrue(): void
     {
         $this->assertTrue($this->newModel()->fireEvent('not_exists_event'));
+    }
+
+    /**
+     * 清理测试数据.
+     */
+    protected function cleanup(): void
+    {
+        try {
+            EventUserModel::where('username', 'like', 'evt_%')->delete();
+        } catch (Throwable) {
+        }
+    }
+
+    protected function newUsername(): string
+    {
+        return 'evt_' . bin2hex(random_bytes(5));
+    }
+
+    protected function newModel(array $data = []): EventUserModel
+    {
+        return EventUserModel::make(array_merge([
+            'username' => $this->newUsername(),
+            'password' => '123456',
+            'integral' => 0,
+        ], $data));
+    }
+
+    protected function countByUsername(EventUserModel $model): int
+    {
+        return (int) EventUserModel::where('username', $model->getDataValue('username'))->count();
     }
 }

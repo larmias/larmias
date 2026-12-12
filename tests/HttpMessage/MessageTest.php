@@ -5,8 +5,14 @@ declare(strict_types=1);
 namespace LarmiasTest\HttpMessage;
 
 use Larmias\Http\Message\Message;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class MessageTest extends TestCase
 {
     public function testWithProtocolVersion(): void
@@ -90,7 +96,7 @@ class MessageTest extends TestCase
         $headers = [
             'Content-Type' => 'application/json',
             'Authorization' => 'Bearer token',
-            'Accept' => ['application/json', 'text/html']
+            'Accept' => ['application/json', 'text/html'],
         ];
         $newMessage = $message->withHeaders($headers);
 

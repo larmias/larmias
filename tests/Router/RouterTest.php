@@ -6,10 +6,17 @@ namespace LarmiasTest\RouterTest;
 
 use Larmias\Di\Container;
 use Larmias\Routing\Dispatched;
+use Larmias\Routing\Exceptions\RouteException;
 use Larmias\Routing\Router;
 use Larmias\Routing\Rule;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class RouterTest extends TestCase
 {
     protected Router $router;
@@ -21,12 +28,12 @@ class RouterTest extends TestCase
 
     public function testRuleMatch(): void
     {
-        $this->router->rule('GET', '', fn() => []);
-        $this->router->rule('GET', 'test/1', fn() => []);
-        $this->router->rule('GET', '/test/2', fn() => []);
-        $this->router->rule('GET', '/test/2', fn() => [])->prefix('prefix1');
-        $this->router->rule('GET', '/test/2', fn() => [])->prefix('prefix2/');
-        $this->router->rule('GET', '/test/2', fn() => [])->prefix('/prefix3/');
+        $this->router->rule('GET', '', fn () => []);
+        $this->router->rule('GET', 'test/1', fn () => []);
+        $this->router->rule('GET', '/test/2', fn () => []);
+        $this->router->rule('GET', '/test/2', fn () => [])->prefix('prefix1');
+        $this->router->rule('GET', '/test/2', fn () => [])->prefix('prefix2/');
+        $this->router->rule('GET', '/test/2', fn () => [])->prefix('/prefix3/');
 
         $dispatched = $this->router->dispatch('GET', '/');
         $this->assertSame(1, $dispatched->status);
@@ -103,10 +110,10 @@ class RouterTest extends TestCase
 
     public function testNamespace(): void
     {
-        $this->router->rule('GET', '/test', 'TestController@index')->namespace('App\\Controllers');
+        $this->router->rule('GET', '/test', 'TestController@index')->namespace('App\Controllers');
         $rules = $this->router->getRules();
 
-        $this->assertEquals('App\\Controllers', $rules[0]->getOption('namespace'));
+        $this->assertEquals('App\Controllers', $rules[0]->getOption('namespace'));
     }
 
     public function testGetRule(): void
@@ -191,7 +198,7 @@ class RouterTest extends TestCase
 
     public function testAddOptionWithoutRule(): void
     {
-        $this->expectException(\Larmias\Routing\Exceptions\RouteException::class);
+        $this->expectException(RouteException::class);
         $this->router->prefix('/api');
     }
 
@@ -227,7 +234,7 @@ class RouterTest extends TestCase
             ->prefix('/api')
             ->name('api.test')
             ->middleware(['auth', 'guest'])
-            ->namespace('App\\Http\\Controllers');
+            ->namespace('App\Http\Controllers');
 
         $rules = $this->router->getRules();
         $this->assertCount(1, $rules);
@@ -238,7 +245,7 @@ class RouterTest extends TestCase
         $this->assertEquals('api.test', $rules[0]->getName());
         $this->assertContains('auth', $rules[0]->getOption('middleware'));
         $this->assertContains('guest', $rules[0]->getOption('middleware'));
-        $this->assertEquals('App\\Http\\Controllers', $rules[0]->getOption('namespace'));
+        $this->assertEquals('App\Http\Controllers', $rules[0]->getOption('namespace'));
     }
 
     public function testDispatchNotFound(): void

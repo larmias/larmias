@@ -5,8 +5,14 @@ declare(strict_types=1);
 namespace LarmiasTest\Crontab;
 
 use Larmias\Crontab\Parser;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ParserTest extends TestCase
 {
     private Parser $parser;

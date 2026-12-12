@@ -21,11 +21,13 @@ use LarmiasTest\Ai\Fixtures\Workflow\FakeAgentManager;
 use LarmiasTest\Ai\Fixtures\Workflow\GuardWorkflow;
 use LarmiasTest\Ai\Fixtures\Workflow\TextWorkflow;
 use NeuronAI\Workflow\Persistence\InMemoryPersistence;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use stdClass;
 use Throwable;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing

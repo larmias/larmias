@@ -6,8 +6,14 @@ namespace LarmiasTest\AsyncQueue\Unit;
 
 use Larmias\AsyncQueue\Exceptions\QueueException;
 use Larmias\AsyncQueue\Message\Message;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class MessageTest extends TestCase
 {
     public function testDefaults(): void

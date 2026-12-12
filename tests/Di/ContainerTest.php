@@ -5,8 +5,15 @@ declare(strict_types=1);
 namespace LarmiasTest\Di;
 
 use Larmias\Di\Container;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use Throwable;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ContainerTest extends TestCase
 {
     private Container $container;
@@ -227,7 +234,7 @@ class ContainerTest extends TestCase
 
         $count = 0;
         foreach ($this->container as $instance) {
-            $count++;
+            ++$count;
         }
 
         $this->assertEquals(5, $count);
@@ -275,7 +282,7 @@ class ContainerTest extends TestCase
 
     public function testUnbindingAliasPreservesSharedFactoryAndInstance(): void
     {
-        $this->container->bind('factory', static fn() => new TestService());
+        $this->container->bind('factory', static fn () => new TestService());
         $this->container->bind('first_alias', 'factory');
         $this->container->bind('second_alias', 'factory');
         $instance = $this->container->get('first_alias');
@@ -297,7 +304,7 @@ class ContainerTest extends TestCase
         $this->container->unbind('test_service');
         $this->assertFalse($this->container->has('test_service'));
 
-        $this->expectException(\Throwable::class);
+        $this->expectException(Throwable::class);
         $this->container->make('test_service');
     }
 }
@@ -322,6 +329,7 @@ class AnotherTestService
 class TestServiceWithParams
 {
     private string $name;
+
     private int $value;
 
     public function __construct(string $name, int $value)

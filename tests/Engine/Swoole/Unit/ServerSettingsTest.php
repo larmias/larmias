@@ -7,8 +7,14 @@ namespace LarmiasTest\Engine\Swoole\Unit;
 use Larmias\Engine\Constants;
 use Larmias\Engine\Contracts\WorkerConfigInterface;
 use Larmias\Engine\Swoole\Server;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('engine')]
 class ServerSettingsTest extends TestCase
 {
     public function testGetServerSettingsMapsOptions(): void

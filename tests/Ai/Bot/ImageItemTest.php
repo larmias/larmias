@@ -6,11 +6,13 @@ namespace LarmiasTest\Ai\Bot;
 
 use Larmias\Ai\Bot\Exceptions\BotException;
 use Larmias\Ai\Bot\Reply\ImageItem;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 use function base64_encode;
 use function md5;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing

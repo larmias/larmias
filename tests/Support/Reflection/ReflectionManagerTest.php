@@ -7,11 +7,18 @@ namespace LarmiasTest\Support\Reflection;
 use InvalidArgumentException;
 use Larmias\Support\Reflection\ReflectionManager;
 use LarmiasTest\Support\TestCase;
+use PHPUnit\Framework\Attributes\Group;
 use ReflectionClass;
 use ReflectionException;
 use ReflectionMethod;
 use ReflectionProperty;
+use Stringable;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('unit')]
 class ReflectionManagerTest extends TestCase
 {
     public function testReflectClass(): void
@@ -25,15 +32,15 @@ class ReflectionManagerTest extends TestCase
 
     public function testReflectClassAcceptsInterface(): void
     {
-        $this->assertInstanceOf(ReflectionClass::class, ReflectionManager::reflectClass(\Stringable::class));
+        $this->assertInstanceOf(ReflectionClass::class, ReflectionManager::reflectClass(Stringable::class));
     }
 
     public function testReflectMissingClassThrows(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('Class Not\\Exists\\Class not exist');
+        $this->expectExceptionMessage('Class Not\Exists\Class not exist');
 
-        ReflectionManager::reflectClass('Not\\Exists\\Class');
+        ReflectionManager::reflectClass('Not\Exists\Class');
     }
 
     public function testReflectMethod(): void

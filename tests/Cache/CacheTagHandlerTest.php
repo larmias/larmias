@@ -8,15 +8,21 @@ use Larmias\Cache\CacheManager;
 use Larmias\Cache\CacheTagHandler;
 use Larmias\Contracts\CacheInterface;
 use Larmias\Di\Container;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class CacheTagHandlerTest extends TestCase
 {
+    protected CacheManager $cacheManager;
+
     private CacheTagHandler $cacheTagHandler;
 
     private CacheInterface $cache;
-
-    protected CacheManager $cacheManager;
 
     protected function setUp(): void
     {
@@ -78,7 +84,7 @@ class CacheTagHandlerTest extends TestCase
 
         $expected = [
             'tag1' => $members1,
-            'tag2' => $members2
+            'tag2' => $members2,
         ];
         $this->assertEquals($expected, $result);
     }

@@ -5,10 +5,16 @@ declare(strict_types=1);
 namespace LarmiasTest\Redis;
 
 use Larmias\Redis\Pool\RedisConnection;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Redis;
 use RedisException;
 
+/**
+ * @internal
+ * @coversNothing
+ */
+#[Group('integration')]
 class RedisConnectionTest extends TestCase
 {
     private array $defaultConfig = [
@@ -44,7 +50,7 @@ class RedisConnectionTest extends TestCase
         $config = [
             'host' => '127.0.0.1',
             'port' => 6379,
-            'timeout' => 1.0
+            'timeout' => 1.0,
         ];
 
         $connection = new RedisConnection($config);
@@ -60,7 +66,7 @@ class RedisConnectionTest extends TestCase
             'host' => '127.0.0.1',
             'port' => 6379,
             'auth' => 'password',
-            'timeout' => 1.0
+            'timeout' => 1.0,
         ];
 
         $connection = new RedisConnection($config);
@@ -76,7 +82,7 @@ class RedisConnectionTest extends TestCase
             'host' => '127.0.0.1',
             'port' => 6379,
             'db' => 1,
-            'timeout' => 1.0
+            'timeout' => 1.0,
         ];
 
         $connection = new RedisConnection($config);
@@ -92,9 +98,9 @@ class RedisConnectionTest extends TestCase
             'port' => 6379,
             'options' => [
                 Redis::OPT_SERIALIZER => Redis::SERIALIZER_JSON,
-                Redis::OPT_PREFIX => 'test:'
+                Redis::OPT_PREFIX => 'test:',
             ],
-            'timeout' => 1.0
+            'timeout' => 1.0,
         ];
 
         $connection = new RedisConnection($config);
@@ -109,7 +115,7 @@ class RedisConnectionTest extends TestCase
             'host' => '127.0.0.1',
             'port' => 6379,
             'db' => 1,
-            'timeout' => 1.0
+            'timeout' => 1.0,
         ];
 
         $connection = new RedisConnection($config);
@@ -129,7 +135,7 @@ class RedisConnectionTest extends TestCase
             'host' => '127.0.0.1',
             'port' => 6379,
             'db' => 1,
-            'timeout' => 1.0
+            'timeout' => 1.0,
         ];
 
         $connection = new RedisConnection($config);
@@ -144,7 +150,7 @@ class RedisConnectionTest extends TestCase
         $config = [
             'host' => '127.0.0.1',
             'port' => 6379,
-            'timeout' => 1.0
+            'timeout' => 1.0,
         ];
 
         $connection = new RedisConnection($config);
@@ -164,7 +170,7 @@ class RedisConnectionTest extends TestCase
         $config = [
             'host' => '127.0.0.1',
             'port' => 6379,
-            'timeout' => 1.0
+            'timeout' => 1.0,
         ];
 
         $connection = new RedisConnection($config);
@@ -184,7 +190,7 @@ class RedisConnectionTest extends TestCase
         $config = [
             'host' => '127.0.0.1',
             'port' => 6379,
-            'timeout' => 1.0
+            'timeout' => 1.0,
         ];
 
         $connection = new RedisConnection($config);
@@ -200,7 +206,7 @@ class RedisConnectionTest extends TestCase
         $config = [
             'host' => '127.0.0.1',
             'port' => 6379,
-            'timeout' => 1.0
+            'timeout' => 1.0,
         ];
 
         $connection = new RedisConnection($config);
@@ -218,7 +224,7 @@ class RedisConnectionTest extends TestCase
         $config = [
             'host' => '127.0.0.1',
             'port' => 6379,
-            'timeout' => 1.0
+            'timeout' => 1.0,
         ];
 
         $connection = new RedisConnection($config);
@@ -234,7 +240,7 @@ class RedisConnectionTest extends TestCase
             'host' => '127.0.0.1',
             'port' => 6379,
             'db' => 2,
-            'timeout' => 1.0
+            'timeout' => 1.0,
         ];
 
         $connection = new RedisConnection($config);
@@ -256,7 +262,7 @@ class RedisConnectionTest extends TestCase
         $config = [
             'host' => 'test.host',
             'port' => 1234,
-            'timeout' => 2.0
+            'timeout' => 2.0,
         ];
 
         $connection = new RedisConnection($config);
@@ -272,7 +278,7 @@ class RedisConnectionTest extends TestCase
         $config = [
             'host' => '127.0.0.1',
             'port' => 6379,
-            'timeout' => 1.0
+            'timeout' => 1.0,
         ];
 
         $connection = new RedisConnection($config);
@@ -296,7 +302,7 @@ class RedisConnectionTest extends TestCase
         $config = [
             'host' => 'invalid.host',
             'port' => 9999,
-            'timeout' => 0.1
+            'timeout' => 0.1,
         ];
 
         $connection = new RedisConnection($config);
@@ -310,7 +316,7 @@ class RedisConnectionTest extends TestCase
         $config = [
             'host' => '127.0.0.1',
             'port' => 6379,
-            'timeout' => 0.0
+            'timeout' => 0.0,
         ];
 
         $connection = new RedisConnection($config);

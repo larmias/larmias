@@ -17,10 +17,12 @@ use Larmias\Di\Container;
 use Larmias\Event\EventDispatcher;
 use Larmias\Event\ListenerProvider;
 use NeuronAI\HttpClient\HttpRequest;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use ReflectionProperty;
 
+#[Group('unit')]
 /**
  * @internal
  * @coversNothing
