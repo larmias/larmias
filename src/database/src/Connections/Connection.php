@@ -18,6 +18,12 @@ abstract class Connection extends PoolConnection implements ConnectionInterface
     protected array $config = [];
 
     /**
+     * 是否支持事务保存点
+     * @var bool
+     */
+    protected bool $supportsSavepoints = false;
+
+    /**
      * @var string
      */
     protected string $executeSql = '';
@@ -57,6 +63,15 @@ abstract class Connection extends PoolConnection implements ConnectionInterface
             return $this->config;
         }
         return data_get($this->config, $name, $default);
+    }
+
+    /**
+     * 是否支持事务保存点
+     * @return bool
+     */
+    public function supportsSavepoints(): bool
+    {
+        return (bool)($this->config['savepoints'] ?? $this->supportsSavepoints);
     }
 
     /**

@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://larmias.com/">
+  <a href="https://larmias.github.io/larmias/">
     <img src="./build/resource/logo.png" alt="Larmias" width="220" />
   </a>
 </p>
@@ -72,13 +72,13 @@ Router::get('/', function () {
 
 | 领域 | 组件 | 文档 |
 | --- | --- | --- |
-| 核心 | 容器、服务提供者、事件、注解、协程 | [核心架构](https://larmias.com/core/engine) |
-| HTTP 服务 | 路由、请求、响应、中间件、Session、CSRF | [HTTP 服务](https://larmias.com/net/http/routing) |
-| WebSocket 服务 | WebSocket Server、SocketIO | [WebSocket 服务](https://larmias.com/net/websocket/socket-io) |
-| 客户端 | HTTP、TCP、WebSocket 客户端及连接池代理 | [客户端](https://larmias.com/net/client/) |
-| 数据与存储 | 数据库、缓存、Redis、文件系统、连接池 | [数据库](https://larmias.com/components/database) |
-| 安全与认证 | 认证、JWT、验证码、加密 | [认证](https://larmias.com/components/auth) |
-| AI | Agent、RAG、Workflow、智能机器人 | [AI 能力](https://larmias.com/components/ai) |
+| 核心 | 容器、服务提供者、事件、注解、协程 | [核心架构](https://larmias.github.io/larmias/core/engine) |
+| HTTP 服务 | 路由、请求、响应、中间件、Session、CSRF | [HTTP 服务](https://larmias.github.io/larmias/net/http/routing) |
+| WebSocket 服务 | WebSocket Server、SocketIO | [WebSocket 服务](https://larmias.github.io/larmias/net/websocket/socket-io) |
+| 客户端 | HTTP、TCP、WebSocket 客户端及连接池代理 | [客户端](https://larmias.github.io/larmias/net/client/) |
+| 数据与存储 | 数据库、缓存、Redis、文件系统、连接池 | [数据库](https://larmias.github.io/larmias/components/database) |
+| 安全与认证 | 认证、JWT、验证码、加密 | [认证](https://larmias.github.io/larmias/components/auth) |
+| AI | Agent、RAG、Workflow、智能机器人 | [AI 能力](https://larmias.github.io/larmias/components/ai) |
 
 ## 仓库结构
 
@@ -126,11 +126,11 @@ cd docs && npm ci && npm run build
 
 ## 文档
 
-- [安装](https://larmias.com/guide/installation)
-- [快速开始](https://larmias.com/guide/getting-started)
-- [核心架构](https://larmias.com/core/engine)
-- [HTTP 服务](https://larmias.com/net/http/routing)
-- [客户端](https://larmias.com/net/client/)
+- [安装](https://larmias.github.io/larmias/guide/installation)
+- [快速开始](https://larmias.github.io/larmias/guide/getting-started)
+- [核心架构](https://larmias.github.io/larmias/core/engine)
+- [HTTP 服务](https://larmias.github.io/larmias/net/http/routing)
+- [客户端](https://larmias.github.io/larmias/net/client/)
 
 ## 参与贡献
 

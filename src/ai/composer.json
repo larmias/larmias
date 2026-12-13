@@ -8,7 +8,7 @@
         "llm",
         "neuron"
     ],
-    "homepage": "https://larmias.com/",
+    "homepage": "https://larmias.github.io/larmias/",
     "license": "MIT",
     "authors": [
         {
@@ -21,14 +21,21 @@
         "larmias/contracts": "^1.0",
         "larmias/client": "^1.0",
         "larmias/event": "^1.0",
-        "larmias/framework": "^1.0",
         "larmias/http-server": "^1.0",
         "neuron-core/neuron-ai": "^4.1",
         "psr/event-dispatcher": "^1.0",
         "psr/http-message": "^1.0",
         "psr/http-server-handler": "^1.0",
         "psr/http-server-middleware": "^1.0",
-        "psr/log": "^3.0"
+        "psr/log": "^3.0",
+        "guzzlehttp/guzzle": "^6.3|^7.0",
+        "larmias/cache": "^1.0",
+        "larmias/context": "^1.0",
+        "larmias/database": "^1.0",
+        "larmias/facade": "^1.0",
+        "larmias/guzzle": "^1.0",
+        "larmias/support": "^1.0",
+        "symfony/console": "^5.0 || ^6.0 || ^7.0"
     },
     "autoload": {
         "psr-4": {

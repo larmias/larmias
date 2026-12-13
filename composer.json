@@ -10,7 +10,7 @@
         "psr",
         "framework"
     ],
-    "homepage": "https://larmias.com/",
+    "homepage": "https://larmias.github.io/larmias/",
     "support": {
         "issues": "https://github.com/larmias/larmias/issues",
         "source": "https://github.com/larmias/larmias"
@@ -50,7 +50,7 @@
         "godruoyi/php-snowflake": "^3.0",
         "symfony/console": "^5.0 || ^6.0 || ^7.0",
         "symfony/finder": "^4.3.2||^5.1",
-        "lcobucci/jwt": "^5.3",
+        "lcobucci/jwt": "^5.3 || ^5.7",
         "league/flysystem": "^2.0|^3.0",
         "guzzlehttp/guzzle": "^6.3|^7.0",
         "nikic/php-parser": "^5.6",
@@ -131,7 +131,8 @@
         "larmias/web-tinker": "self.version"
     },
     "suggest": {
-        "ext-swoole": "Required to use swoole (^4.8.*)."
+        "ext-swoole": "Required to use swoole (^4.8.*).",
+        "ext-pdo_pgsql": "Required when using the pgsql driver."
     },
     "autoload": {
         "files": [

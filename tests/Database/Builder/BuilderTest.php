@@ -432,6 +432,11 @@ class BuilderTest extends TestCase
         $result = $this->builder->parseLimit(10, 5);
         $this->assertEquals(' LIMIT ?,?', $result);
         $this->assertEquals([5, 10], $this->builder->getBindings());
+
+        $this->builder->setBindings([]);
+        $result = $this->builder->parseLimit(null, 5);
+        $this->assertEquals(' LIMIT ?,18446744073709551615', $result);
+        $this->assertEquals([5], $this->builder->getBindings());
     }
 
     public function testParseLimitRejectsNegativeValues(): void

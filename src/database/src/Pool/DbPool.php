@@ -8,6 +8,7 @@ use Larmias\Contracts\ContainerInterface;
 use Larmias\Contracts\Pool\ConnectionInterface;
 use Larmias\Database\Connections\Connection;
 use Larmias\Database\Connections\MysqlConnection;
+use Larmias\Database\Connections\PgsqlConnection;
 use Larmias\Database\Connections\SqliteConnection;
 use Larmias\Pool\Pool;
 use Psr\EventDispatcher\EventDispatcherInterface;
@@ -50,11 +51,7 @@ class DbPool extends Pool
     {
         $type = $this->config['type'] ?? 'mysql';
 
-        $class = str_contains($type, '\\') ? $type : match ($type) {
-            'mysql' => MysqlConnection::class,
-            'sqlite' => SqliteConnection::class,
-            default => '',
-        };
+        $class = str_contains($type, '\\') ? $type : $this->connectionClass($type);
 
         if (!$class || !class_exists($class)) {
             throw new RuntimeException('type class not exists:' . $class);
@@ -68,5 +65,20 @@ class DbPool extends Pool
         }
 
         return $connection;
+    }
+
+    /**
+     * 连接类型对应的连接类，别名与 DbManager 的查询构造器保持一致
+     * @param string $type
+     * @return string
+     */
+    protected function connectionClass(string $type): string
+    {
+        return match ($type) {
+            'mysql' => MysqlConnection::class,
+            'sqlite' => SqliteConnection::class,
+            'pgsql', 'postgres', 'postgresql' => PgsqlConnection::class,
+            default => '',
+        };
     }
 }

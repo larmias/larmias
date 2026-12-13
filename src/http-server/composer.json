@@ -9,7 +9,7 @@
         "psr",
         "psr-7"
     ],
-    "homepage": "https://larmias.com/",
+    "homepage": "https://larmias.github.io/larmias/",
     "license": "MIT",
     "authors": [
         {
@@ -26,7 +26,13 @@
         "larmias/support": "^1.0",
         "larmias/routing": "^1.0",
         "larmias/middleware": "^1.0",
-        "larmias/exception-handler": "^1.0"
+        "larmias/exception-handler": "^1.0",
+        "larmias/codec": "^1.0",
+        "larmias/collection": "^1.0",
+        "larmias/context": "^1.0",
+        "larmias/macroable": "^1.0",
+        "psr/event-dispatcher": "^1.0",
+        "psr/http-message": "^1.0"
     },
     "autoload": {
         "files": [

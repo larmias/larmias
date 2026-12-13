@@ -6,7 +6,7 @@
         "larmias",
         "framework"
     ],
-    "homepage": "https://larmias.com/",
+    "homepage": "https://larmias.github.io/larmias/",
     "license": "MIT",
     "authors": [
         {
@@ -24,7 +24,12 @@
         "larmias/event": "^1.0",
         "larmias/support": "^1.0",
         "larmias/env": "^1.0",
-        "larmias/process": "^1.0"
+        "larmias/process": "^1.0",
+        "larmias/collection": "^1.0",
+        "larmias/di": "^1.0",
+        "larmias/stringable": "^1.0",
+        "psr/event-dispatcher": "^1.0",
+        "symfony/console": "^5.0 || ^6.0 || ^7.0"
     },
     "autoload": {
         "psr-4": {

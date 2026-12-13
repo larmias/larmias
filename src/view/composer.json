@@ -6,7 +6,7 @@
         "larmias",
         "view"
     ],
-    "homepage": "https://larmias.com/",
+    "homepage": "https://larmias.github.io/larmias/",
     "license": "MIT",
     "authors": [
         {
@@ -20,7 +20,7 @@
     },
     "autoload": {
         "files": [
-          "src/Driver/Blade/helpers.php"
+            "src/Driver/Blade/helpers.php"
         ],
         "psr-4": {
             "Larmias\\View\\": "src/"

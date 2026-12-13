@@ -6,7 +6,7 @@
         "larmias",
         "support"
     ],
-    "homepage": "https://larmias.com/",
+    "homepage": "https://larmias.github.io/larmias/",
     "license": "MIT",
     "authors": [
         {
@@ -19,7 +19,9 @@
         "larmias/contracts": "^1.0",
         "larmias/context": "^1.0",
         "larmias/collection": "^1.0",
-        "larmias/stringable": "^1.0"
+        "larmias/stringable": "^1.0",
+        "nikic/php-parser": "^5.6",
+        "symfony/finder": "^4.3.2||^5.1"
     },
     "autoload": {
         "psr-4": {
@@ -30,8 +32,6 @@
         ]
     },
     "extra": {
-        "larmias": {
-
-        }
+        "larmias": {}
     }
 }

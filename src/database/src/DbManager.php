@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larmias\Database;
 
+use Larmias\Database\Query\Builder\PgsqlBuilder;
 use Larmias\Database\Query\Builder\SqliteBuilder;
 use Larmias\Database\Query\Contracts\QueryInterface;
 use Larmias\Database\Query\Query;
@@ -129,6 +130,7 @@ class DbManager implements DbManagerInterface
             $builderClass = match ($connection->getConfig('type')) {
                 'mysql' => MysqlBuilder::class,
                 'sqlite' => SqliteBuilder::class,
+                'pgsql', 'postgres', 'postgresql' => PgsqlBuilder::class,
                 default => '',
             };
         }

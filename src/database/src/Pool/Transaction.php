@@ -18,6 +18,12 @@ class Transaction implements TransactionInterface
     protected int $transCount = 0;
 
     /**
+     * 关闭保存点时嵌套层已回滚：整体事务不能再提交
+     * @var bool
+     */
+    protected bool $rollbackOnly = false;
+
+    /**
      * @param DbProxy $dbProxy
      */
     public function __construct(protected DbProxy $dbProxy)
@@ -25,15 +31,15 @@ class Transaction implements TransactionInterface
     }
 
     /**
-     * 开启事务
+     * 开启事务，嵌套时使用保存点
      * @return void
      * @throws Throwable
      */
     public function beginTransaction(): void
     {
         if ($this->transCount === 0) {
+            $connection = $this->getConnection();
             try {
-                $connection = $this->getConnection();
                 throw_if($connection->inTransaction(), TransactionException::class, 'Already in transaction');
                 $connection->beginTransaction();
             } catch (Throwable $e) {
@@ -41,13 +47,22 @@ class Transaction implements TransactionInterface
                 throw $e;
             }
         } else {
-            $this->requireActiveConnection();
+            $connection = $this->requireActiveConnection();
+            if ($connection->supportsSavepoints()) {
+                try {
+                    $connection->beginTransaction();
+                } catch (Throwable $e) {
+                    $connection->close();
+                    $this->release();
+                    throw $e;
+                }
+            }
         }
         $this->transCount++;
     }
 
     /**
-     * 提交事务
+     * 提交事务，嵌套时释放保存点
      * @return void
      * @throws Throwable
      */
@@ -55,22 +70,41 @@ class Transaction implements TransactionInterface
     {
         $connection = $this->requireActiveConnection();
 
+        if ($this->transCount === 1 && $this->rollbackOnly) {
+            // 嵌套层已回滚而又没有保存点可用：只能整体回滚，并让调用方知道事务没有提交
+            try {
+                $connection->rollback();
+            } catch (Throwable $e) {
+                $connection->close();
+                $this->release();
+                throw $e;
+            }
+
+            $this->transCount = 0;
+            $this->release();
+
+            throw new TransactionException('Transaction rolled back: a nested transaction rolled back while savepoints are disabled');
+        }
+
+        try {
+            if ($this->transCount === 1 || $connection->supportsSavepoints()) {
+                $connection->commit();
+            }
+        } catch (Throwable $e) {
+            $connection->close();
+            $this->release();
+            throw $e;
+        }
+
         $this->transCount--;
 
         if ($this->transCount === 0) {
-            try {
-                $connection->commit();
-            } catch (Throwable $e) {
-                $connection->close();
-                throw $e;
-            } finally {
-                $this->release();
-            }
+            $this->release();
         }
     }
 
     /**
-     * 回滚事务
+     * 回滚事务，嵌套时回滚到保存点
      * @return void
      * @throws Throwable
      */
@@ -78,17 +112,23 @@ class Transaction implements TransactionInterface
     {
         $connection = $this->requireActiveConnection();
 
+        try {
+            if ($this->transCount === 1 || $connection->supportsSavepoints()) {
+                $connection->rollback();
+            } else {
+                // 没有保存点时内层无法单独撤销，整条事务只能回滚
+                $this->rollbackOnly = true;
+            }
+        } catch (Throwable $e) {
+            $connection->close();
+            $this->release();
+            throw $e;
+        }
+
         $this->transCount--;
 
         if ($this->transCount === 0) {
-            try {
-                $connection->rollback();
-            } catch (Throwable $e) {
-                $connection->close();
-                throw $e;
-            } finally {
-                $this->release();
-            }
+            $this->release();
         }
     }
 
@@ -99,6 +139,7 @@ class Transaction implements TransactionInterface
     public function release(): void
     {
         $this->transCount = 0;
+        $this->rollbackOnly = false;
         $connection = $this->getStartedConnection();
         $this->dbProxy->getContext()->destroy($this->dbProxy->getTransactionContextKey());
         $this->dbProxy->getContext()->destroy($this->dbProxy->getContextKey());

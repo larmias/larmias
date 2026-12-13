@@ -9,8 +9,12 @@ use Larmias\WebTinker\OutputModifiers\OutputModifier;
 use Psy\Configuration;
 use Psy\Shell;
 use Symfony\Component\Console\Output\BufferedOutput;
+use function call_user_func;
+use function dirname;
+use function function_exists;
+use function getcwd;
+use function is_callable;
 use function Larmias\Collection\collect;
-use function Larmias\Framework\app;
 use function Larmias\Config\config;
 
 class Tinker
@@ -55,11 +59,23 @@ class Tinker
         }, '');
     }
 
+    protected function getRootPath(): string
+    {
+        if (function_exists('Larmias\\Framework\\app')) {
+            $app = call_user_func('Larmias\\Framework\\app');
+            if (is_callable([$app, 'getRootPath'])) {
+                return (string)call_user_func([$app, 'getRootPath']);
+            }
+        }
+
+        return getcwd() ?: dirname(__DIR__, 3);
+    }
+
     protected function createShell(BufferedOutput $output): Shell
     {
         $config = new Configuration([
             'updateCheck' => 'never',
-            'configFile' => config('web-tinker.config_file') !== null ? app()->getRootPath() . '/' . config('web-tinker.config_file') : null,
+            'configFile' => config('web-tinker.config_file') !== null ? $this->getRootPath() . '/' . config('web-tinker.config_file') : null,
         ]);
 
         $config->setHistoryFile(defined('PHP_WINDOWS_VERSION_BUILD') ? 'null' : '/dev/null');
@@ -74,7 +90,7 @@ class Tinker
 
         $shell->setOutput($output);
 
-        $composerClassMap = app()->getRootPath() . '/vendor/composer/autoload_classmap.php';
+        $composerClassMap = $this->getRootPath() . '/vendor/composer/autoload_classmap.php';
         if (file_exists($composerClassMap)) {
             ClassAliasAutoloader::register($shell, $composerClassMap, config('tinker.alias', []), config('tinker.dont_alias', []));
         }

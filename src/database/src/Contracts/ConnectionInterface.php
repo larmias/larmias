@@ -86,6 +86,12 @@ interface ConnectionInterface extends TransactionInterface
     public function getSchemaInfo(string $table, bool $force = false): array;
 
     /**
+     * 是否支持事务保存点
+     * @return bool
+     */
+    public function supportsSavepoints(): bool;
+
+    /**
      * @return EventDispatcherInterface|null
      */
     public function getEventDispatcher(): ?EventDispatcherInterface;

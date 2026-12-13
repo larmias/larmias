@@ -591,6 +591,12 @@ abstract class Builder implements BuilderInterface
             return $this->buildLimit('?');
         }
 
+        if (!$limit) {
+            // 只限制偏移时 MySQL 没有专门的语法，按官方文档用一个足够大的行数表示到结果集末尾
+            $this->bind($offset);
+            return $this->buildLimit('18446744073709551615', '?');
+        }
+
         $this->bind([$offset, $limit]);
 
         return $this->buildLimit('?', '?');

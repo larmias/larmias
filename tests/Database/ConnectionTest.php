@@ -7,6 +7,7 @@ namespace LarmiasTest\Database;
 use Larmias\Contracts\ConfigInterface;
 use Larmias\Database\Connections\Schema;
 use Larmias\Database\Connections\SqliteConnection;
+use Larmias\Database\Contracts\ConnectionInterface;
 use Larmias\Database\DbManager;
 use Larmias\Database\Exceptions\PDOException;
 use Larmias\Database\Exceptions\StatementOutcomeUnknownException;
@@ -39,6 +40,8 @@ class ConnectionTest extends TestCase
      */
     protected const TABLE = 't_connection_test';
 
+    protected DbManager $managerWithoutSavepoints;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -53,6 +56,13 @@ class ConnectionTest extends TestCase
         $this->manager = new DbManager($container, $config);
         $this->manager->setEventDispatcher($container->get(EventDispatcherInterface::class));
 
+        // 关闭保存点的连接池，用于验证嵌套事务的整体回滚
+        foreach ($config['connections'] ?? [] as $name => $connection) {
+            $config['connections'][$name]['savepoints'] = false;
+        }
+        $this->managerWithoutSavepoints = new DbManager($container, $config);
+        $this->managerWithoutSavepoints->setEventDispatcher($container->get(EventDispatcherInterface::class));
+
         // 在协程外预热连接池：Swoole\Coroutine\Channel / 协程内创建的 PDO 在协程运行时结束后析构会段错误
         $connection = $this->getConnection();
         $connection->execute('DROP TABLE IF EXISTS ' . self::TABLE);
@@ -66,6 +76,8 @@ class ConnectionTest extends TestCase
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
         $connection->execute('INSERT INTO ' . self::TABLE . ' (name, score, flag) VALUES (?, ?, ?)', ['first', 1.5, 1]);
         $connection->execute('INSERT INTO ' . self::TABLE . ' (name, score, flag) VALUES (?, ?, ?)', ['second', 2.5, 0]);
+
+        $this->getConnectionWithoutSavepoints()->query('select 1');
     }
 
     protected function tearDown(): void
@@ -330,7 +342,7 @@ class ConnectionTest extends TestCase
     }
 
     /**
-     * 嵌套事务仅做计数，最外层提交后全部生效.
+     * 嵌套事务使用 SAVEPOINT，内层提交只释放保存点，最外层提交后全部生效.
      * @throws Throwable
      */
     public function testNestedTransaction(): void
@@ -350,6 +362,32 @@ class ConnectionTest extends TestCase
             $this->assertFalse($connection->inTransaction());
             $this->assertSame(1, $this->countRows("name = 'outer'"));
             $this->assertSame(1, $this->countRows("name = 'inner'"));
+        });
+    }
+
+    /**
+     * 嵌套事务内层回滚只回滚到保存点，不影响外层数据.
+     * @throws Throwable
+     */
+    public function testNestedTransactionInnerRollback(): void
+    {
+        $this->runInCoroutine(function () {
+            $connection = $this->getConnection();
+
+            $connection->beginTransaction();
+            $connection->execute('insert into ' . self::TABLE . ' (name) values (?)', ['outer']);
+            $connection->beginTransaction();
+            $connection->execute('insert into ' . self::TABLE . ' (name) values (?)', ['inner']);
+            $connection->rollback();
+            $this->assertTrue($connection->inTransaction());
+
+            $connection->execute('insert into ' . self::TABLE . ' (name) values (?)', ['outer2']);
+            $connection->commit();
+
+            $this->assertFalse($connection->inTransaction());
+            $this->assertSame(1, $this->countRows("name = 'outer'"));
+            $this->assertSame(1, $this->countRows("name = 'outer2'"));
+            $this->assertSame(0, $this->countRows("name = 'inner'"));
         });
     }
 
@@ -411,6 +449,90 @@ class ConnectionTest extends TestCase
     }
 
     /**
+     * 事务中执行 DDL 被 MySQL 隐式提交：事务已失效，后续语句与提交/回滚都会明确报错并释放事务.
+     * @throws Throwable
+     */
+    public function testImplicitCommitInsideTransactionIsReported(): void
+    {
+        $table = self::TABLE . '_implicit_commit';
+
+        $this->runInCoroutine(function () use ($table) {
+            $connection = $this->getConnection();
+            $connection->execute('DROP TABLE IF EXISTS ' . $table);
+
+            try {
+                $connection->beginTransaction();
+                $connection->execute('insert into ' . self::TABLE . ' (name) values (?)', ['before ddl']);
+
+                // DDL 会隐式提交当前事务，已有的保存点一并失效
+                $connection->execute('CREATE TABLE ' . $table . ' (`id` int PRIMARY KEY)');
+
+                try {
+                    $connection->execute('insert into ' . self::TABLE . ' (name) values (?)', ['after ddl']);
+                    $this->fail('事务被隐式提交之后，事务内的语句应当抛出异常');
+                } catch (TransactionException $e) {
+                    $this->assertSame('Transaction is no longer active', $e->getMessage());
+                }
+
+                try {
+                    $connection->rollback();
+                    $this->fail('事务被隐式提交之后的回滚应当抛出异常');
+                } catch (TransactionException $e) {
+                    $this->assertSame('Transaction committed or rolled back', $e->getMessage());
+                }
+
+                // 事务已释放：连接可以继续使用并重新开启事务；DDL 之前写入的数据已被隐式提交，之后的没有写入
+                $this->assertFalse($connection->inTransaction());
+                $this->assertSame(1, $this->countRows("name = 'before ddl'"));
+                $this->assertSame(0, $this->countRows("name = 'after ddl'"));
+                $connection->execute('insert into ' . self::TABLE . ' (name) values (?)', ['after release']);
+                $this->assertSame(1, $this->countRows("name = 'after release'"));
+                $connection->beginTransaction();
+                $connection->rollback();
+            } finally {
+                $connection->execute('DROP TABLE IF EXISTS ' . $table);
+            }
+        });
+    }
+
+    /**
+     * 关闭保存点后嵌套事务回滚：整体回滚并明确告知调用方.
+     * @throws Throwable
+     */
+    public function testNestedRollbackWithoutSavepointsRollsBackWholeTransaction(): void
+    {
+        $this->runInCoroutine(function () {
+            $connection = $this->getConnectionWithoutSavepoints();
+            $connection->execute('delete from ' . self::TABLE);
+
+            try {
+                $connection->transaction(function () use ($connection) {
+                    $connection->execute('insert into ' . self::TABLE . ' (name) values (?)', ['outer']);
+
+                    try {
+                        $connection->transaction(function () use ($connection) {
+                            $connection->execute('insert into ' . self::TABLE . ' (name) values (?)', ['inner']);
+                            throw new RuntimeException('inner failed');
+                        });
+                    } catch (RuntimeException) {
+                        // 外层吞掉内层的异常并继续提交
+                    }
+                });
+                $this->fail('嵌套层已回滚且没有保存点时，最外层提交应当抛出异常');
+            } catch (TransactionException $e) {
+                $this->assertStringContainsString('savepoints are disabled', $e->getMessage());
+            }
+
+            // 内层与外层写入的数据都没有提交，连接仍可继续使用
+            $this->assertFalse($connection->inTransaction());
+            $this->assertSame(0, $this->countRows());
+
+            $connection->execute('insert into ' . self::TABLE . ' (name) values (?)', ['after']);
+            $this->assertSame(1, $this->countRows("name = 'after'"));
+        });
+    }
+
+    /**
      * @throws Throwable
      */
     protected function countRows(string $where = ''): int
@@ -419,5 +541,10 @@ class ConnectionTest extends TestCase
         $result = $this->getConnection()->query($sql)->getResultSet();
 
         return (int) $result[0]['c'];
+    }
+
+    protected function getConnectionWithoutSavepoints(): ConnectionInterface
+    {
+        return $this->managerWithoutSavepoints->connection();
     }
 }

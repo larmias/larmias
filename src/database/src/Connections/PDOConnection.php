@@ -62,6 +62,7 @@ abstract class PDOConnection extends Connection
         'options' => [],
         'prefix' => '',
         'retry_times' => 1,
+        'savepoints' => true,
     ];
 
     /**
@@ -128,6 +129,30 @@ abstract class PDOConnection extends Connection
     ];
 
     /**
+     * 是否支持事务保存点
+     * @var bool
+     */
+    protected bool $supportsSavepoints = true;
+
+    /**
+     * 当前事务层级
+     * @var int
+     */
+    protected int $transactionLevel = 0;
+
+    /**
+     * 关闭保存点时嵌套层已回滚：整体事务不能再提交
+     * @var bool
+     */
+    protected bool $transactionRollbackOnly = false;
+
+    /**
+     * 保存点名称前缀
+     * @var string
+     */
+    protected string $savepointPrefix = 'savepoint_';
+
+    /**
      * 执行语句
      * @param string $sql
      * @param array $bindings
@@ -143,8 +168,19 @@ abstract class PDOConnection extends Connection
             executeBindings: $this->executeBindings,
             executeTime: $this->executeTime,
             rowCount: $statement->rowCount(),
-            insertId: $this->isInsertSql($sql) ? $this->getLastInsertId() : null,
+            insertId: $this->extractInsertId($statement, $sql),
         );
+    }
+
+    /**
+     * 获取插入语句的返回值
+     * @param PDOStatement $statement
+     * @param string $sql
+     * @return string|null
+     */
+    protected function extractInsertId(PDOStatement $statement, string $sql): ?string
+    {
+        return $this->isInsertSql($sql) ? $this->getLastInsertId() : null;
     }
 
     /**
@@ -500,36 +536,132 @@ abstract class PDOConnection extends Connection
     }
 
     /**
-     * 开启事务
+     * 开启事务，嵌套时使用保存点
      * @return void
      * @throws Throwable
      */
     public function beginTransaction(): void
     {
-        throw_unless($this->pdo->beginTransaction(), TransactionException::class, 'Transaction begin failed.');
-        $this->dispatch(new TransactionBeginning($this));
+        $this->syncTransactionLevel();
+
+        if ($this->transactionLevel === 0) {
+            throw_unless($this->pdo->beginTransaction(), TransactionException::class, 'Transaction begin failed.');
+            $this->transactionLevel = 1;
+            $this->transactionRollbackOnly = false;
+            $this->dispatch(new TransactionBeginning($this));
+            return;
+        }
+
+        if ($this->supportsSavepoints()) {
+            $this->execSavepoint('SAVEPOINT ' . $this->getSavepointName($this->transactionLevel));
+        }
+
+        $this->transactionLevel++;
     }
 
     /**
-     * 提交事务
+     * 提交事务，嵌套时释放保存点
      * @return void
      * @throws Throwable
      */
     public function commit(): void
     {
-        throw_unless($this->pdo->commit(), TransactionException::class, 'Transaction commit failed.');
-        $this->dispatch(new TransactionCommitted($this));
+        $this->syncTransactionLevel();
+
+        if ($this->transactionLevel === 0) {
+            throw new TransactionException('No active transaction.');
+        }
+
+        if ($this->transactionLevel === 1) {
+            if ($this->transactionRollbackOnly) {
+                // 嵌套层已回滚而又没有保存点可用：只能整体回滚，并让调用方知道事务没有提交
+                throw_unless($this->pdo->rollBack(), TransactionException::class, 'Transaction rollback failed.');
+                $this->transactionLevel = 0;
+                $this->transactionRollbackOnly = false;
+                $this->dispatch(new TransactionRolledBack($this));
+
+                throw new TransactionException('Transaction rolled back: a nested transaction rolled back while savepoints are disabled');
+            }
+
+            throw_unless($this->pdo->commit(), TransactionException::class, 'Transaction commit failed.');
+            $this->transactionLevel = 0;
+            $this->dispatch(new TransactionCommitted($this));
+            return;
+        }
+
+        if ($this->supportsSavepoints()) {
+            $this->execSavepoint('RELEASE SAVEPOINT ' . $this->getSavepointName($this->transactionLevel - 1));
+        }
+
+        $this->transactionLevel--;
     }
 
     /**
-     * 回滚事务
+     * 回滚事务，嵌套时回滚到保存点
      * @return void
      * @throws Throwable
      */
     public function rollback(): void
     {
-        throw_unless($this->pdo->rollBack(), TransactionException::class, 'Transaction rollback failed.');
-        $this->dispatch(new TransactionRolledBack($this));
+        $this->syncTransactionLevel();
+
+        if ($this->transactionLevel === 0) {
+            throw new TransactionException('No active transaction.');
+        }
+
+        if ($this->transactionLevel === 1) {
+            throw_unless($this->pdo->rollBack(), TransactionException::class, 'Transaction rollback failed.');
+            $this->transactionLevel = 0;
+            $this->transactionRollbackOnly = false;
+            $this->dispatch(new TransactionRolledBack($this));
+            return;
+        }
+
+        if ($this->supportsSavepoints()) {
+            $savepoint = $this->getSavepointName($this->transactionLevel - 1);
+            $this->execSavepoint('ROLLBACK TO SAVEPOINT ' . $savepoint);
+            $this->execSavepoint('RELEASE SAVEPOINT ' . $savepoint);
+        } else {
+            // 没有保存点时内层无法单独撤销，整条事务只能回滚
+            $this->transactionRollbackOnly = true;
+        }
+
+        $this->transactionLevel--;
+    }
+
+    /**
+     * 同步事务层级，处理隐式提交导致的层级失效
+     * @return void
+     */
+    protected function syncTransactionLevel(): void
+    {
+        if ($this->transactionLevel > 0 && $this->isConnected() && !$this->pdo->inTransaction()) {
+            $this->transactionLevel = 0;
+            $this->transactionRollbackOnly = false;
+        }
+    }
+
+    /**
+     * 获取保存点名称
+     * @param int $level
+     * @return string
+     */
+    protected function getSavepointName(int $level): string
+    {
+        return $this->savepointPrefix . $level;
+    }
+
+    /**
+     * 执行保存点语句
+     * @param string $sql
+     * @return void
+     * @throws Throwable
+     */
+    protected function execSavepoint(string $sql): void
+    {
+        if ($this->pdo->exec($sql) === false) {
+            throw new TransactionException('Transaction savepoint failed: ' . $sql);
+        }
     }
 
     /**
@@ -608,6 +740,8 @@ abstract class PDOConnection extends Connection
             $this->pdo->rollBack();
         }
 
+        $this->transactionLevel = 0;
+        $this->transactionRollbackOnly = false;
         $this->executeSql = '';
         $this->executeBindings = [];
         $this->executeTime = 0.0;
@@ -621,6 +755,8 @@ abstract class PDOConnection extends Connection
     public function close(): bool
     {
         unset($this->pdo);
+        $this->transactionLevel = 0;
+        $this->transactionRollbackOnly = false;
         return true;
     }
 

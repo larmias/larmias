@@ -4,7 +4,7 @@
 
 ## 1. 项目概述
 
-- 包名：`larmias/larmias`，类型 `library`，许可证 MIT，主页 https://larmias.com/
+- 包名：`larmias/larmias`，类型 `library`，许可证 MIT，主页 https://larmias.github.io/larmias/
 - 定位：常驻内存（memory resident）PHP 开发框架，事件循环 + 多进程，支持 HTTP / WebSocket / TCP / UDP Server
 - PHP 要求：`>=8.1`（`composer.json` → `require.php`）
 - 必需扩展：`ext-mbstring`、`ext-ctype`、`ext-json`、`ext-fileinfo`、`ext-redis`、`ext-curl`、`ext-openssl`、`ext-pdo`、`ext-gd`、`ext-simplexml`、`ext-libxml`

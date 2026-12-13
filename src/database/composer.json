@@ -7,9 +7,11 @@
         "Database",
         "pdo",
         "mysql",
+        "pgsql",
+        "postgresql",
         "pool"
     ],
-    "homepage": "https://larmias.com/",
+    "homepage": "https://larmias.github.io/larmias/",
     "license": "MIT",
     "authors": [
         {
@@ -23,12 +25,19 @@
         "larmias/pool": "^1.0",
         "larmias/support": "^1.0",
         "larmias/paginator": "^1.0",
-        "larmias/facade": "^1.0"
+        "larmias/facade": "^1.0",
+        "larmias/collection": "^1.0",
+        "larmias/event": "^1.0",
+        "larmias/stringable": "^1.0",
+        "psr/event-dispatcher": "^1.0"
     },
     "autoload": {
         "psr-4": {
             "Larmias\\Database\\": "src/"
         }
+    },
+    "suggest": {
+        "ext-pdo_pgsql": "Required when using the pgsql driver."
     },
     "extra": {
         "larmias": {

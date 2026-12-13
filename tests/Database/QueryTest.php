@@ -13,6 +13,11 @@ use Larmias\Database\Query\Contracts\JoinClauseInterface;
 use PHPUnit\Framework\Attributes\Group;
 use Throwable;
 
+use function array_column;
+use function array_filter;
+use function array_values;
+use function stripos;
+
 /**
  * @internal
  * @coversNothing
@@ -167,6 +172,40 @@ class QueryTest extends TestCase
         $query = $this->newQuery();
         $page = $query->table('t_user')->paginate(page: 1);
         $this->assertTrue($page->count() > 0);
+    }
+
+    public function testLimitOffsetAndPageReturnRequestedRows(): void
+    {
+        $rows = fn () => $this->newQuery()->table(self::TABLE)->orderBy('id');
+
+        $this->assertSame(['second', 'third'], array_column($rows()->limit(2)->offset(1)->get()->toArray(), 'name'));
+        $this->assertSame(['first', 'second'], array_column($rows()->page(1, 2)->get()->toArray(), 'name'));
+        $this->assertSame(['third'], array_column($rows()->offset(2)->get()->toArray(), 'name'));
+
+        $page = $rows()->paginate(2, 'page', 2);
+        $this->assertSame(3, $page->total());
+        $this->assertSame(['third'], array_column($page->items(), 'name'));
+    }
+
+    public function testPaginateCountQueryIsNotLocked(): void
+    {
+        DbQueryExecutedListener::$sql = [];
+
+        $page = $this->newQuery()->table(self::TABLE)->lockForUpdate()->paginate(2, 'page', 1);
+
+        $this->assertSame(3, $page->total());
+        $this->assertSame(['first', 'second'], array_column($page->items(), 'name'));
+
+        // 同一条语句可能被多个监听器各记录一次，这里只看出现过的语句
+        $executed = array_values(array_unique(DbQueryExecutedListener::$sql));
+        $countSql = array_values(array_filter($executed, fn ($sql) => stripos($sql, 'COUNT(') !== false));
+        $lockSql = array_values(array_filter($executed, fn ($sql) => stripos($sql, 'FOR UPDATE') !== false));
+
+        // 统计总数不需要加锁，PostgreSQL 也不允许行锁与聚合同用
+        $this->assertCount(1, $countSql);
+        $this->assertStringNotContainsString('FOR UPDATE', $countSql[0]);
+        $this->assertCount(1, $lockSql);
+        $this->assertStringContainsString('LIMIT', $lockSql[0]);
     }
 
     public function testChunk(): void

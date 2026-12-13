@@ -73,7 +73,7 @@ class Schema
             $result = self::TYPE_STRING;
         } elseif (preg_match('/(double|float|decimal|real|numeric)/is', $type)) {
             $result = self::TYPE_FLOAT;
-        } elseif (preg_match('/(int|serial|bit)/is', $type)) {
+        } elseif (preg_match('/\b(tinyint|smallint|mediumint|middleint|bigint|int|integer|serial|bigserial|smallserial|int2|int4|int8|bit)\b/is', $type)) {
             $result = self::TYPE_INT;
         } elseif (preg_match('/bool/is', $type)) {
             $result = self::TYPE_BOOL;

@@ -11,6 +11,7 @@ use Larmias\Database\Contracts\ConnectionInterface;
 use Larmias\Database\Contracts\ExecuteResultInterface;
 use Larmias\Database\Contracts\ExpressionInterface;
 use Larmias\Database\Contracts\QueryInterface;
+use Larmias\Database\Contracts\SequenceInterface;
 use Larmias\Database\Contracts\SqlPrepareInterface;
 use Larmias\Database\Entity\Expression;
 use Larmias\Database\Exceptions\QueryException;
@@ -50,6 +51,7 @@ abstract class BaseQuery implements QueryInterface
      */
     protected array $options = [
         'primary_key' => 'id',
+        'returning' => false,
         'data' => [],
         'table' => '',
         'name' => '',
@@ -478,7 +480,9 @@ abstract class BaseQuery implements QueryInterface
      */
     public function insert(?array $data = null): int
     {
-        return $this->buildExecute(__FUNCTION__, $data)->getRowCount();
+        $result = $this->buildExecute(__FUNCTION__, $data);
+        $this->syncSequenceAfterInsert();
+        return $result->getRowCount();
     }
 
     /**
@@ -488,7 +492,15 @@ abstract class BaseQuery implements QueryInterface
      */
     public function insertGetId(?array $data = null): ?string
     {
-        return $this->buildExecute('insert', $data)->getInsertId();
+        $this->options['returning'] = true;
+
+        try {
+            $result = $this->buildExecute('insert', $data);
+            $this->syncSequenceAfterInsert();
+            return $result->getInsertId();
+        } finally {
+            $this->options['returning'] = false;
+        }
     }
 
     /**
@@ -498,7 +510,32 @@ abstract class BaseQuery implements QueryInterface
      */
     public function insertAll(?array $data = null): int
     {
-        return $this->buildExecute(__FUNCTION__, $data)->getRowCount();
+        $result = $this->buildExecute(__FUNCTION__, $data);
+        $this->syncSequenceAfterInsert();
+        return $result->getRowCount();
+    }
+
+    /**
+     * 显式指定主键写入后同步自增序列（PostgreSQL 的序列不会随显式写入前进）
+     * @return void
+     */
+    protected function syncSequenceAfterInsert(): void
+    {
+        $table = $this->getTable();
+        if (!is_string($table) || !$this->connection instanceof SequenceInterface) {
+            return;
+        }
+
+        $primaryKey = $this->getPrimaryKey();
+        $data = $this->getData();
+        $rows = array_is_list($data) && is_array($data[0] ?? null) ? $data : [$data];
+
+        foreach ($rows as $row) {
+            if (isset($row[$primaryKey])) {
+                $this->connection->syncSequence($table, $primaryKey);
+                return;
+            }
+        }
     }
 
     /**
@@ -904,6 +941,8 @@ abstract class BaseQuery implements QueryInterface
                 ->removeOptions('limit')
                 ->removeOptions('offset')
                 ->removeOptions('field')
+                // 统计总数不需要加锁，PostgreSQL 也不允许行锁与聚合同用
+                ->removeOptions('lock')
                 ->removeOptions('with');
 
             try {

@@ -1,13 +1,13 @@
 # 数据库
 
-`larmias/database` 提供 PDO 连接管理、链式查询构造器与轻量 ORM 模型，内置 MySQL / SQLite 驱动和连接池。查询构造器与模型共享同一套 Builder，支持字段过滤、类型转换、关联、软删除、模型事件与查询作用域。
+`larmias/database` 提供 PDO 连接管理、链式查询构造器与轻量 ORM 模型，内置 MySQL / SQLite / PostgreSQL 驱动和连接池。查询构造器与模型共享同一套 Builder，支持字段过滤、类型转换、关联、软删除、模型事件与查询作用域。
 
 整体调用链：
 
 ```text
-Db 门面 ──▶ DbManager ──▶ DbProxy（按连接名缓存）──▶ DbPool ──▶ MysqlConnection / SqliteConnection
+Db 门面 ──▶ DbManager ──▶ DbProxy（按连接名缓存）──▶ DbPool ──▶ MysqlConnection / SqliteConnection / PgsqlConnection
                                    │
-                                   └── newQuery() ──▶ Query ──▶ MysqlBuilder / SqliteBuilder
+                                   └── newQuery() ──▶ Query ──▶ MysqlBuilder / SqliteBuilder / PgsqlBuilder
                                    └── newModelQuery() ──▶ Model\Query
 ```
 
@@ -26,7 +26,7 @@ return [
     'default' => env('DB_DEFAULT', 'mysql'),
     'connections' => [
         'mysql' => [
-            // 连接类型：mysql / sqlite，或完整的连接类名
+            // 连接类型：mysql / sqlite / pgsql，或完整的连接类名
             'type' => env('DB_CONNECTION', 'mysql'),
             'host' => env('DB_HOST', '127.0.0.1'),
             'port' => (int)env('DB_PORT', 3306),
@@ -68,6 +68,29 @@ return [
                 'max_active' => 10,
                 'wait_timeout' => 3.0,
                 'heartbeat' => 0.0,
+                'max_idle_time' => 60.0,
+                'max_lifetime' => 0.0,
+            ],
+        ],
+        'pgsql' => [
+            'type' => 'pgsql',
+            'host' => env('DB_PGSQL_HOST', '127.0.0.1'),
+            'port' => (int)env('DB_PGSQL_PORT', 5432),
+            'username' => env('DB_PGSQL_USERNAME', 'postgres'),
+            'password' => env('DB_PGSQL_PASSWORD', ''),
+            'database' => env('DB_PGSQL_DATABASE', 'postgres'),
+            // 默认 schema，表名可用 schema.table 覆盖
+            'schema' => env('DB_PGSQL_SCHEMA', 'public'),
+            'charset' => env('DB_PGSQL_CHARSET', 'utf8'),
+            'dsn' => '',
+            'options' => [],
+            'prefix' => env('DB_PGSQL_PREFIX', ''),
+            'retry_times' => 1,
+            'pool' => [
+                'min_active' => 1,
+                'max_active' => 20,
+                'wait_timeout' => 3.0,
+                'heartbeat' => 60.0,
                 'max_idle_time' => 60.0,
                 'max_lifetime' => 0.0,
             ],
@@ -184,7 +207,7 @@ Db::table('users')->distinct();
 Larmias 使用 `field()` 选择字段，**没有** `select()`。多次调用会累加并去重字段。
 :::
 
-字段转义由 Builder 负责：MySQL 下标识符必须是 `[A-Za-z_][A-Za-z0-9_]*`，非法标识符抛 `QueryException`。`field()` 收到含 `(`、引号或 `<` 的字符串时，会自动转成 `fieldRaw()` 原生表达式。
+字段转义由 Builder 负责：MySQL 使用反引号、PostgreSQL 使用双引号，标识符必须是 `[A-Za-z_][A-Za-z0-9_]*`，非法标识符抛 `QueryException`。`field()` 收到含 `(`、引号或 `<` 的字符串时，会自动转成 `fieldRaw()` 原生表达式。
 
 ### 条件查询
 
@@ -394,14 +417,14 @@ Db::table('a')->union(fn ($q) => $q->table('b')->where('status', 1));
 // 闭包子查询不会加括号（SQLite 等方言不支持 UNION ( SELECT ... )）
 Db::table('a')->unionAll('SELECT * FROM b');
 
-Db::table('users')->where('id', 1)->lockForUpdate(); // MySQL: FOR UPDATE
-Db::table('users')->where('id', 1)->sharedLock();    // MySQL: LOCK IN SHARE MODE
+Db::table('users')->where('id', 1)->lockForUpdate(); // MySQL: FOR UPDATE；PostgreSQL: FOR UPDATE
+Db::table('users')->where('id', 1)->sharedLock();    // MySQL: LOCK IN SHARE MODE；PostgreSQL: FOR SHARE
 
 Db::table('users')->forceIndex('idx_name');          // MySQL: FORCE INDEX
 Db::table('users')->comment('user list');            // 输出 /* user list */
 ```
 
-`forceIndex()` 与 `sharedLock()` 是 MySQL 语义；`SqliteBuilder` 会忽略锁，`FORCE INDEX` 在 SQLite 下不可用。
+`forceIndex()` 与 `sharedLock()` 是 MySQL 语义；`SqliteBuilder` 会忽略锁，`PgsqlBuilder` 会忽略 `forceIndex()`，`sharedLock()` 生成 `FOR SHARE`。
 
 ### 增删改
 
@@ -430,7 +453,7 @@ Db::table('users')->whereIn('id', [1, 2])->delete();
 Builder 检测到 WHERE 为空会抛 `QueryException('Update condition cannot be empty')` 或 `Delete condition cannot be empty`，避免误伤全表。
 :::
 
-`insertAll()` 以第一行的键作为列集合，后续行必须是相同的列顺序，空数据会抛 `QueryException`；`incr()` / `decr()` 的步长支持浮点数。
+`insertAll()` 以第一行的键作为列集合，后续行必须是相同的列顺序，空数据会抛 `QueryException`；`incr()` / `decr()` 的步长支持浮点数。PostgreSQL 下 `insertGetId()` 使用 `RETURNING` 取回主键；`update()` / `delete()` 带 `join`、`limit` 或 `offset` 时通过 `ctid` 子查询实现（分区表下 `ctid` 可能跨分区重复，需谨慎）。
 
 ### 原生 SQL、表达式与游标
 
@@ -495,16 +518,43 @@ $result = Db::transaction(function () {
 });
 ```
 
-同一个 `DbProxy` 在协程上下文中通过 Context 复用连接，事务期间查询会落在同一物理连接上。嵌套事务只累加计数，只有最外层提交或回滚才真正生效，不使用数据库 SAVEPOINT：
+同一个 `DbProxy` 在协程上下文中通过 Context 复用连接，事务期间查询会落在同一物理连接上。嵌套事务通过数据库 SAVEPOINT 实现：第一层执行 `BEGIN`，后续每层创建 `SAVEPOINT savepoint_N`，内层提交释放保存点，内层回滚只回滚到对应保存点：
 
 ```php
-Db::beginTransaction();
-Db::beginTransaction(); // 计数 +1，不重复 BEGIN
-Db::commit();           // 计数 -1，仍不提交
-Db::commit();           // 计数归零，真正提交
+Db::beginTransaction();          // BEGIN
+Db::table('users')->insert(['name' => 'outer']);
+
+Db::beginTransaction();          // SAVEPOINT savepoint_1
+Db::table('users')->insert(['name' => 'inner']);
+Db::rollback();                  // ROLLBACK TO SAVEPOINT savepoint_1
+
+Db::commit();                    // COMMIT，outer 生效、inner 不生效
 ```
 
+支持情况：
+
+| 驱动 | 保存点 |
+| --- | --- |
+| MySQL（InnoDB / NDB） | 支持 |
+| SQLite | 支持 |
+| PostgreSQL | 支持 |
+
+`ConnectionInterface::supportsSavepoints()` 可查询当前连接是否支持保存点，`Connection` 默认返回 `false`，`PDOConnection` 默认返回 `true`。可通过连接配置关闭：
+
+```php
+'pgsql' => [
+    // ...
+    'savepoints' => false,
+],
+```
+
+关闭保存点或使用不支持保存点的自定义连接时，嵌套事务退化为旧计数语义：内层 `commit()` / `rollback()` 只减少计数，不会撤销内层写入，只有最外层提交或回滚真正生效。
+
 `commit()` / `rollback()` 在计数为 0 或连接已不在事务中时会抛 `TransactionException`。如果没有开启事务就调用，`DbProxy` 从 Context 取不到事务对象，会触发 PHP 运行时错误，请确保成对调用。
+
+::: warning MySQL 隐式提交
+MySQL 在事务中执行 DDL 会隐式提交，已有保存点全部失效。连接层会重置事务层级，但外层事务计数可能残留，后续提交/回滚会抛事务已结束异常。需要 DDL 时请放在事务外。
+:::
 
 ## 模型
 
@@ -1595,7 +1645,7 @@ $schema = $connection->getSchemaInfo('users');
 // ]
 ```
 
-`getSchemaInfo(string $table, bool $force = false)` 会缓存列信息，`$force = true` 可强制刷新。MySQL 通过 `SHOW FULL COLUMNS`、SQLite 通过 `PRAGMA table_info` 读取。模型 schema 自动注入依赖此方法。
+`getSchemaInfo(string $table, bool $force = false)` 会缓存列信息，`$force = true` 可强制刷新。MySQL 通过 `SHOW FULL COLUMNS`、SQLite 通过 `PRAGMA table_info`、PostgreSQL 通过 `information_schema.columns` 读取。模型 schema 自动注入依赖此方法。
 
 ## 与其它框架的差异与注意事项
 

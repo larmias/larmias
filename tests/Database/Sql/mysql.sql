@@ -53,6 +53,6 @@ CREATE TABLE `t_user_role` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户角色表';
 
 
-INSERT INTO `larmias_test`.`t_role`(`id`, `name`, `update_time`, `create_time`) VALUES (1, '超级管理员', NULL, '2023-07-25 16:43:20');
-INSERT INTO `larmias_test`.`t_role`(`id`, `name`, `update_time`, `create_time`) VALUES (2, '普通管理员', NULL, '2023-07-25 16:43:23');
-INSERT INTO `larmias_test`.`t_role`(`id`, `name`, `update_time`, `create_time`) VALUES (3, '游客', NULL, '2023-07-25 16:43:28');
+INSERT INTO `t_role`(`id`, `name`, `update_time`, `create_time`) VALUES (1, '超级管理员', NULL, '2023-07-25 16:43:20');
+INSERT INTO `t_role`(`id`, `name`, `update_time`, `create_time`) VALUES (2, '普通管理员', NULL, '2023-07-25 16:43:23');
+INSERT INTO `t_role`(`id`, `name`, `update_time`, `create_time`) VALUES (3, '游客', NULL, '2023-07-25 16:43:28');

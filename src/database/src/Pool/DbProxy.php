@@ -10,13 +10,14 @@ use Larmias\Contracts\ContextInterface;
 use Larmias\Database\Contracts\ConnectionInterface;
 use Larmias\Database\Connections\Connection;
 use Larmias\Database\Contracts\ExecuteResultInterface;
+use Larmias\Database\Contracts\SequenceInterface;
 use Larmias\Database\Exceptions\TransactionException;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Throwable;
 use Closure;
 use function Larmias\Support\throw_unless;
 
-class DbProxy implements ConnectionInterface
+class DbProxy implements ConnectionInterface, SequenceInterface
 {
     /**
      * @var DbPool
@@ -212,6 +213,35 @@ class DbProxy implements ConnectionInterface
     public function getSchemaInfo(string $table, bool $force = false): array
     {
         return $this->call(__FUNCTION__, func_get_args());
+    }
+
+    /**
+     * 显式写入自增主键后同步序列
+     * @param string $table
+     * @param string $column
+     * @return void
+     */
+    public function syncSequence(string $table, string $column): void
+    {
+        $connection = $this->getConnection();
+        try {
+            if ($connection instanceof SequenceInterface) {
+                $connection->syncSequence($table, $column);
+            }
+        } finally {
+            if (!$this->context->has($this->getContextKey())) {
+                $connection->release();
+            }
+        }
+    }
+
+    /**
+     * 是否支持事务保存点
+     * @return bool
+     */
+    public function supportsSavepoints(): bool
+    {
+        return (bool)$this->call(__FUNCTION__, func_get_args());
     }
 
     /**
