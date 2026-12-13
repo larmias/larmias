@@ -9,7 +9,9 @@ use Larmias\SharedMemory\Contracts\AuthInterface;
 use Larmias\SharedMemory\Exceptions\AuthenticateException;
 use Larmias\SharedMemory\Message\Command;
 use Throwable;
+use function hash_equals;
 use function in_array;
+use function is_scalar;
 
 class Auth implements AuthInterface
 {
@@ -28,7 +30,8 @@ class Auth implements AuthInterface
      */
     public function __construct(protected WorkerInterface $worker)
     {
-        $this->password = $this->worker->getSettings('auth_password');
+        $password = $this->worker->getSettings('auth_password');
+        $this->password = $password === null || $password === '' ? null : (string)$password;
     }
 
     /**
@@ -39,8 +42,13 @@ class Auth implements AuthInterface
      */
     public function login(array $params, bool $throwException = true): bool
     {
-        $password = $params[0] ?? '';
-        if ($password && $password === $this->password) {
+        if ($this->password === null) {
+            Context::setConnectionData(self::KEY_AUTH, true);
+            return true;
+        }
+
+        $password = isset($params[0]) && is_scalar($params[0]) ? (string)$params[0] : '';
+        if ($password !== '' && hash_equals($this->password, $password)) {
             Context::setConnectionData(self::KEY_AUTH, true);
             return true;
         }
@@ -55,7 +63,7 @@ class Auth implements AuthInterface
      */
     public function check(Command $command, bool $throwException = true): bool
     {
-        if (!$this->password || in_array($command->name, [Command::COMMAND_PING, Command::COMMAND_AUTH])) {
+        if ($this->password === null || in_array($command->name, [Command::COMMAND_PING, Command::COMMAND_AUTH])) {
             return true;
         }
         if (!Context::getConnectionData(self::KEY_AUTH)) {

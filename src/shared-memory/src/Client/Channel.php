@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Larmias\SharedMemory\Client;
 
 use Larmias\SharedMemory\Client\Command\AsyncCommand;
+use function array_shift;
+use function call_user_func;
 
 class Channel extends AsyncCommand
 {
@@ -21,10 +23,9 @@ class Channel extends AsyncCommand
                 }
                 break;
             case 'channels':
-                if (isset($this->callbacks['channels'])) {
-                    foreach ($this->callbacks['channels'] as $callback) {
-                        call_user_func($callback, $data['data']);
-                    }
+                if (!empty($this->callbacks['channels'])) {
+                    $callback = array_shift($this->callbacks['channels']);
+                    call_user_func($callback, $data['data']);
                 }
                 break;
         }
@@ -60,7 +61,11 @@ class Channel extends AsyncCommand
      */
     public function unsubscribe(string|array $channels): bool
     {
-        return $this->conn->sendCommand('channel:unsubscribe', $channels);
+        $result = $this->conn->sendCommand('channel:unsubscribe', $channels);
+        foreach ((array)$channels as $channel) {
+            unset($this->callbacks['message'][$channel]);
+        }
+        return $result;
     }
 
     /**
@@ -78,6 +83,8 @@ class Channel extends AsyncCommand
      */
     public function unsubscribeAll(): bool
     {
-        return $this->conn->sendCommand('channel:unsubscribeAll');
+        $result = $this->conn->sendCommand('channel:unsubscribeAll');
+        $this->callbacks['message'] = [];
+        return $result;
     }
 }

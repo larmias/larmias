@@ -223,6 +223,11 @@ class DbProxy implements ConnectionInterface, SequenceInterface
      */
     public function syncSequence(string $table, string $column): void
     {
+        // 只有实现了序列同步的驱动（目前是 PostgreSQL）需要处理，其它驱动直接跳过，避免多一次连接池取还
+        if (! $this->pool->supportsSequence()) {
+            return;
+        }
+
         $connection = $this->getConnection();
         try {
             if ($connection instanceof SequenceInterface) {

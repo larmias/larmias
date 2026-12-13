@@ -209,7 +209,8 @@ class PgsqlBuilder extends Builder
             throw new QueryException('PostgreSQL does not support lock clauses in UPDATE');
         }
 
-        if (empty($options['where'])) {
+        // 与基类一致：按解析后的条件判断，克隆实例解析避免污染当前绑定
+        if (trim((clone $this)->parseWhere($options['where'] ?? [])) === '') {
             throw new QueryException('Update condition cannot be empty');
         }
 
@@ -241,7 +242,7 @@ class PgsqlBuilder extends Builder
             throw new QueryException('PostgreSQL does not support lock clauses in DELETE');
         }
 
-        if (empty($options['where'])) {
+        if (trim((clone $this)->parseWhere($options['where'] ?? [])) === '') {
             throw new QueryException('Delete condition cannot be empty');
         }
 

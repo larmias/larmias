@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Larmias\SharedMemory\Providers;
 
+use Larmias\Contracts\ApplicationInterface;
 use Larmias\Contracts\ContainerInterface;
 use Larmias\Contracts\ServiceProviderInterface;
+use Larmias\Contracts\VendorPublishInterface;
 use Larmias\SharedMemory\Auth;
 use Larmias\SharedMemory\CommandExecutor;
 use Larmias\SharedMemory\Contracts\AuthInterface;
@@ -44,5 +46,16 @@ class SharedMemoryServiceProvider implements ServiceProviderInterface
      */
     public function boot(): void
     {
+        if (!$this->container->has(ApplicationInterface::class) || !$this->container->has(VendorPublishInterface::class)) {
+            return;
+        }
+
+        /** @var ApplicationInterface $app */
+        $app = $this->container->get(ApplicationInterface::class);
+        /** @var VendorPublishInterface $publisher */
+        $publisher = $this->container->get(VendorPublishInterface::class);
+        $publisher->publishes(static::class, [
+            __DIR__ . '/../../publish/shared_memory.php' => $app->getConfigPath() . DIRECTORY_SEPARATOR . 'shared_memory.php',
+        ]);
     }
 }

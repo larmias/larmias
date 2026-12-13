@@ -21,6 +21,7 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Swoole\Coroutine;
+use Swoole\Coroutine\Channel;
 use Throwable;
 use UnexpectedValueException;
 use Workerman\Timer;
@@ -429,16 +430,21 @@ class HttpClientTest extends TestCase
     {
         $client = new HttpClient();
         $expired = null;
-        $task = Runtime::getCoroutine()->create(function () use ($client, &$expired): void {
+        // 用 Channel 等子协程结束，不能依赖 /chunked 的耗时来“顺便”等到超时
+        $finished = new Channel(1);
+        $task = Runtime::getCoroutine()->create(function () use ($client, &$expired, $finished): void {
             try {
                 $client->get(static::$baseUrl . '/slow', ['timeout' => 0.05]);
             } catch (RuntimeException $e) {
                 $expired = $e->getMessage();
+            } finally {
+                $finished->push(true);
             }
         });
         self::assertNull($expired, 'The first request must yield before its timeout');
         $response = $client->get(static::$baseUrl . '/chunked');
         self::assertSame('chunk-1chunk-2', (string) $response->getBody());
+        self::assertNotFalse($finished->pop(2), '慢请求必须在超时后结束');
         self::assertStringContainsString('timed out', (string) $expired);
         self::assertNull($client->getClient());
         self::assertSame('hello', (string) $client->get(static::$baseUrl . '/close-body')->getBody());
@@ -481,7 +487,7 @@ class HttpClientTest extends TestCase
             $client->get(static::$baseUrl . '/slow');
             self::fail('Explicit close must interrupt a close-delimited response');
         } catch (RuntimeException $e) {
-            self::assertSame('HTTP response read failed', $e->getMessage());
+            self::assertStringContainsString('HTTP response read failed', $e->getMessage());
         }
     }
 }

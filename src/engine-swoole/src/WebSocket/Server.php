@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Larmias\Engine\Swoole\WebSocket;
 
 use Larmias\Engine\Swoole\Concerns\HasHttpServer;
-use Larmias\Engine\Swoole\Concerns\HasIdAtomic;
+use Larmias\Engine\Swoole\Concerns\HasIdGenerator;
 use Larmias\Engine\Swoole\Server as BaseServer;
 use Larmias\Engine\Constants\Event;
 use Swoole\Http\Request as SwooleRequest;
@@ -15,7 +15,7 @@ use Throwable;
 
 class Server extends BaseServer
 {
-    use HasHttpServer, HasIdAtomic;
+    use HasHttpServer, HasIdGenerator;
 
     /**
      * @return void

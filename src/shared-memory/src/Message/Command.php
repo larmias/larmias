@@ -4,10 +4,18 @@ declare(strict_types=1);
 
 namespace Larmias\SharedMemory\Message;
 
+use JsonException;
+use Larmias\SharedMemory\Exceptions\CommandException;
 use Stringable;
+use function is_array;
+use function is_scalar;
+use function is_string;
 use function json_decode;
 use function json_encode;
 
+/**
+ * @phpstan-consistent-constructor
+ */
 class Command implements Stringable
 {
     /**
@@ -43,19 +51,21 @@ class Command implements Stringable
     /**
      * @param string $name
      * @param array $args
+     * @param string|null $id
      */
-    public function __construct(public string $name, public array $args = [])
+    public function __construct(public string $name, public array $args = [], public ?string $id = null)
     {
     }
 
     /**
      * @param string $name
      * @param array $args
+     * @param string|null $id
      * @return string
      */
-    public static function build(string $name, array $args = []): string
+    public static function build(string $name, array $args = [], ?string $id = null): string
     {
-        $command = new static($name, $args);
+        $command = new static($name, $args, $id);
 
         return $command->toString();
     }
@@ -63,12 +73,24 @@ class Command implements Stringable
     /**
      * @param string $raw
      * @return Command
+     * @throws CommandException
      */
     public static function parse(string $raw): Command
     {
-        $data = json_decode($raw, true);
+        try {
+            $data = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException $e) {
+            throw new CommandException('Invalid command payload: ' . $e->getMessage(), 0, $e);
+        }
 
-        return new static($data['name'], $data['args']);
+        $name = is_array($data) ? ($data['name'] ?? null) : null;
+        $args = is_array($data) ? ($data['args'] ?? []) : null;
+        $id = is_array($data) && isset($data['id']) && is_scalar($data['id']) ? (string)$data['id'] : null;
+        if (!is_string($name) || $name === '' || !is_array($args)) {
+            throw new CommandException('Invalid command payload: name and args are required');
+        }
+
+        return new static($name, $args, $id);
     }
 
     /**
@@ -76,10 +98,15 @@ class Command implements Stringable
      */
     public function toArray(): array
     {
-        return [
+        $result = [
             'name' => $this->name,
             'args' => $this->args,
         ];
+        if ($this->id !== null) {
+            $result['id'] = $this->id;
+        }
+
+        return $result;
     }
 
     /**
@@ -87,7 +114,10 @@ class Command implements Stringable
      */
     public function toString(): string
     {
-        return json_encode($this->toArray(), JSON_UNESCAPED_UNICODE);
+        return (string)json_encode(
+            $this->toArray(),
+            JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR
+        );
     }
 
     /**

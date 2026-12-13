@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace Larmias\Engine\WorkerMan;
 
+use Larmias\Contracts\ProtocolInterface;
 use Larmias\Engine\Constants;
 use Larmias\Engine\Worker as BaseWorker;
 use Larmias\Engine\Timer;
 use Larmias\Engine\Constants\Event;
+use Larmias\Engine\WorkerMan\Protocol\ProtocolAdapter;
 use Throwable;
 use function Larmias\Support\format_exception;
+use function is_string;
+use function is_subclass_of;
 use function method_exists;
 
 class EngineWorker extends BaseWorker
@@ -55,7 +59,8 @@ class EngineWorker extends BaseWorker
         try {
             $this->stop();
         } catch (Throwable $e) {
-            $this->handleException($e);
+            // 停机阶段不能再走 handleException（其内部 Worker::stopAll 会重新触发 onWorkerStop 造成递归）
+            Worker::log(format_exception($e));
         }
     }
 
@@ -79,6 +84,13 @@ class EngineWorker extends BaseWorker
         }
 
         $worker = new Worker($config['listen'] ?? null, $context);
+
+        $protocol = $config[Constants::OPTION_PROTOCOL] ?? null;
+        if (is_string($protocol) && is_subclass_of($protocol, ProtocolInterface::class)) {
+            ProtocolAdapter::setProtocol($protocol);
+            ProtocolAdapter::bindWorker($worker, $protocol);
+            $config[Constants::OPTION_PROTOCOL] = ProtocolAdapter::class;
+        }
 
         $propertyMap = [
             'count' => Constants::OPTION_WORKER_NUM,

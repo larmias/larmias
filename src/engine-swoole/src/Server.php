@@ -34,8 +34,8 @@ abstract class Server extends Worker
     {
         $this->connectionMap = new WeakMap();
         $this->initWaiter();
-        if (method_exists($this, 'initIdAtomic')) {
-            $this->initIdAtomic();
+        if (method_exists($this, 'initIdGenerator')) {
+            $this->initIdGenerator();
         }
     }
 

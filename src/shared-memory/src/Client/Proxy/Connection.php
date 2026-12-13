@@ -5,29 +5,19 @@ declare(strict_types=1);
 namespace Larmias\SharedMemory\Client\Proxy;
 
 use Larmias\Contracts\ContainerInterface;
-use Larmias\Contracts\ContextInterface;
-use Larmias\Contracts\Coroutine\CoroutineInterface;
+use Larmias\Contracts\Pool\ConnectionInterface;
+use Larmias\Contracts\Pool\PoolInterface;
+use Larmias\Pool\Proxy;
 use Larmias\SharedMemory\Client\Pool\ClientConnection;
 use Larmias\SharedMemory\Client\Pool\ClientPool;
+use Larmias\SharedMemory\ClientIDE;
 use Throwable;
 
-class Connection
+/**
+ * @mixin ClientIDE
+ */
+class Connection extends Proxy
 {
-    /**
-     * @var ClientPool
-     */
-    protected ClientPool $clientPool;
-
-    /**
-     * @var ContextInterface
-     */
-    protected ContextInterface $context;
-
-    /**
-     * @var CoroutineInterface|null
-     */
-    protected ?CoroutineInterface $coroutine = null;
-
     /**
      * @param ContainerInterface $container
      * @param array $config
@@ -35,11 +25,7 @@ class Connection
      */
     public function __construct(protected ContainerInterface $container, protected array $config = [])
     {
-        $this->context = $this->container->get(ContextInterface::class);
-        if ($this->context->inCoroutine() && !$this->context->inFiber()) {
-            $this->coroutine = $this->container->get(CoroutineInterface::class);
-        }
-        $this->clientPool = new ClientPool($this->container, $this->config['pool'] ?? [], $this->config);
+        parent::__construct($container, $config);
     }
 
     /**
@@ -49,51 +35,25 @@ class Connection
     public function getConnection(bool $hasContextConnection = false): ClientConnection
     {
         if ($hasContextConnection) {
-            return $this->context->get($this->getContextKey());
+            $connection = $this->context->get($this->getContextKey());
+            if ($connection instanceof ClientConnection) {
+                return $connection;
+            }
         }
+
         /** @var ClientConnection $connection */
-        $connection = $this->clientPool->get();
+        $connection = $this->acquire();
         return $connection;
     }
 
     /**
-     * @param string $name
-     * @param array $arguments
-     * @return mixed
+     * @param array $poolOptions
+     * @param array $config
+     * @return PoolInterface
      */
-    public function __call(string $name, array $arguments)
+    protected function makePool(array $poolOptions, array $config): PoolInterface
     {
-        $contextKey = $this->getContextKey();
-        $hasContextConnection = $this->context->has($contextKey);
-        $connection = $this->getConnection($hasContextConnection);
-        try {
-            return $connection->{$name}(...$arguments);
-        } finally {
-            if (!$hasContextConnection) {
-                if ($this->shouldUseSameConnection($name)) {
-                    if ($name === 'select' && isset($arguments[0])) {
-                        $connection->setDatabase((string)$arguments[0]);
-                    }
-                    $this->context->set($contextKey, $connection);
-                    $handler = function () use ($contextKey, $connection) {
-                        $this->context->destroy($contextKey);
-                        $connection->release();
-                    };
-                    $this->coroutine ? $this->coroutine->defer($handler) : $handler();
-                } else {
-                    $connection->release();
-                }
-            }
-        }
-    }
-
-    /**
-     * @param string $name
-     * @return bool
-     */
-    protected function shouldUseSameConnection(string $name): bool
-    {
-        return $name == 'select';
+        return new ClientPool($this->container, $poolOptions, $config);
     }
 
     /**
@@ -102,5 +62,40 @@ class Connection
     protected function getContextKey(): string
     {
         return 'shared-memory.client.connection';
+    }
+
+    /**
+     * select 之后整条协程复用同一连接（库名是连接级状态）
+     * @param string $method
+     * @return int
+     */
+    protected function leasePolicy(string $method): int
+    {
+        return $method === 'select' ? self::LEASE_KEEP : self::LEASE_NONE;
+    }
+
+    /**
+     * select 只有返回 true 才值得保留连接
+     * @param string $method
+     * @param mixed $result
+     * @return bool
+     */
+    protected function shouldRetain(string $method, mixed $result): bool
+    {
+        return $result === true;
+    }
+
+    /**
+     * 保留连接时同步库名，避免下一条协程复用错库
+     * @param string $method
+     * @param array $arguments
+     * @param ConnectionInterface $connection
+     * @return void
+     */
+    protected function onRetained(string $method, array $arguments, ConnectionInterface $connection): void
+    {
+        if ($method === 'select' && isset($arguments[0]) && $connection instanceof ClientConnection) {
+            $connection->setDatabase((string)$arguments[0]);
+        }
     }
 }

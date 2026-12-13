@@ -229,7 +229,11 @@ $client = new TcpClient([
 
 ## 连接池代理
 
-`Larmias\Client\Proxy\TcpClient` 通过 `TcpClientPool` 复用连接。协程内同一上下文使用同一连接，普通调用会从池中获取并在结束时归还。
+`Larmias\Client\Proxy\TcpClient` 通过 `TcpClientPool` 复用连接，继承 `Larmias\Pool\Proxy` 的租约语义：
+
+- 普通方法（如 `ping()`）每次调用取还连接；
+- `send()` 成功后连接会保留在**当前协程上下文**，由后续 `recv()` 在同一条连接上取响应，`recv()` 结束即归还；
+- 协程结束时兜底归还，不会漏还；非协程环境不保留连接（池本身也只有一条连接）。
 
 ```php
 use Larmias\Client\Proxy\TcpClient as TcpClientProxy;
@@ -249,10 +253,28 @@ $client = app()->make(TcpClientProxy::class, [
     ],
 ]);
 
+// 推荐：一次调用完成请求-响应
 $client->sendAndRecv('hello');
+
+// 需要分步发送/接收时，用 use() 把整段逻辑绑定在同一条连接上
+$client->use(function ($connection) use ($client) {
+    $client->send('hello');
+    return $client->recv(['timeout' => 3]);
+});
 ```
 
-连接池选项包括 `min_active`、`max_active`、`wait_timeout`、`max_idle_time`、`max_lifetime`、`heartbeat`、`close_on_destruct`。池内连接会强制关闭自动连接、心跳和事件回调，避免与池管理冲突。
+连接池选项包括 `min_active`、`max_active`、`wait_timeout`、`max_idle_time`、`max_lifetime`、`heartbeat`、`close_on_destruct`。
+
+池内连接的约定：
+
+- 强制关闭自动连接与心跳（`auto_connect`、`ping_interval`），由池统一管理生命周期；
+- `async` 默认在「协程 + 事件循环 + 定时器」三者都具备时开启（此时 `sendAndRecv()` 会挂起当前协程而不是阻塞 worker），任一条件缺失就退回同步；
+- 池健康检查只判断连接是否存活，不再向业务协议流注入 `PING` 帧；
+- 归还前会校验连接"干净"（无残留帧、无挂起读取、无待发送数据、无在途请求），不干净的直接销毁重建，避免下一个借用者读到上一个人的数据。
+
+::: tip 不要跨调用手动配对
+`$proxy->send()` / `$proxy->recv()` 的配对依赖协程上下文保留连接；在非协程或跨协程使用时请改用 `sendAndRecv()` 或 `use()`。只 `send()` 不 `recv()` 的连接会被判定为在途请求，归还时销毁而不是复用。
+:::
 
 ## API 速查
 

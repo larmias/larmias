@@ -299,12 +299,35 @@ class PgsqlBuilderTest extends TestCase
         ]);
     }
 
+    public function testUpdateRejectsEmptyCondition(): void
+    {
+        $this->expectException(QueryException::class);
+        $this->expectExceptionMessage('Update condition cannot be empty');
+
+        (new PgsqlBuilder())->update([
+            'table' => 'users',
+            'data' => ['name' => 'Jane'],
+            'where' => [['logic' => 'AND', 'condition' => '']],
+        ]);
+    }
+
     public function testDeleteRequiresWhere(): void
     {
         $this->expectException(QueryException::class);
 
         (new PgsqlBuilder())->delete([
             'table' => 'users',
+        ]);
+    }
+
+    public function testDeleteRejectsEmptyCondition(): void
+    {
+        $this->expectException(QueryException::class);
+        $this->expectExceptionMessage('Delete condition cannot be empty');
+
+        (new PgsqlBuilder())->delete([
+            'table' => 'users',
+            'where' => [['logic' => 'AND', 'condition' => '']],
         ]);
     }
 

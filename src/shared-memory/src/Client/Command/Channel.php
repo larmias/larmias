@@ -23,4 +23,27 @@ trait Channel
         $result = $this->command('channel:publish', [$channels, $message]);
         return $result && $result->success;
     }
+
+    /**
+     * @param string $channel
+     * @param int $ttl
+     * @return bool
+     * @throws Throwable
+     */
+    public function channelExpire(string $channel, int $ttl): bool
+    {
+        $result = $this->command('channel:expire', [$channel, $ttl]);
+        return $result && $result->success && (bool)$this->payload($result);
+    }
+
+    /**
+     * @param string $channel
+     * @return int|null
+     * @throws Throwable
+     */
+    public function channelTtl(string $channel): ?int
+    {
+        $result = $this->command('channel:ttl', [$channel]);
+        return $result && $result->success ? (int)$this->payload($result) : null;
+    }
 }

@@ -9,6 +9,7 @@ use Larmias\Contracts\Tcp\ConnectionInterface;
 use Larmias\SharedMemory\Exceptions\ServerException;
 use Throwable;
 use function Larmias\Support\throw_unless;
+use function is_numeric;
 
 class Context
 {
@@ -69,8 +70,8 @@ class Context
     public static function getConnectId(): int
     {
         $id = static::$context->get('shared_memory.conn.id');
-        throw_unless($id, ServerException::class, sprintf('Connection id does not exist: %d', $id));
-        return $id;
+        throw_unless($id !== null && is_numeric($id), ServerException::class, 'Connection id does not exist');
+        return (int)$id;
     }
 
     /**

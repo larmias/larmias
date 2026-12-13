@@ -53,7 +53,12 @@ class Connection
     protected function onConnect(SmConnection $conn): void
     {
         $conn->on(Constants::EVENT_DATA, function (mixed $data) {
-            $result = Result::parse($data);
+            try {
+                $result = Result::parse($data);
+            } catch (Throwable) {
+                // 非结果帧（例如服务端错误帧）直接忽略，避免中断事件循环
+                return;
+            }
             if (!$result->success || !is_array($result->data) || !isset($result->data['type'])) {
                 return;
             }

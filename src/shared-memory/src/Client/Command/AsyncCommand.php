@@ -7,6 +7,8 @@ namespace Larmias\SharedMemory\Client\Command;
 use Larmias\Client\Constants;
 use Larmias\SharedMemory\Client\Connection;
 use Larmias\SharedMemory\Message\Result;
+use Throwable;
+use function is_array;
 
 abstract class AsyncCommand
 {
@@ -40,7 +42,12 @@ abstract class AsyncCommand
     protected function onConnect(Connection $conn): void
     {
         $conn->on(Constants::EVENT_DATA, function (mixed $data) {
-            $result = Result::parse($data);
+            try {
+                $result = Result::parse($data);
+            } catch (Throwable) {
+                // 非结果帧（例如服务端错误帧）直接忽略，避免中断事件循环
+                return;
+            }
             if (!$result->success || !is_array($result->data) || !isset($result->data['type'])) {
                 return;
             }
@@ -59,6 +66,7 @@ abstract class AsyncCommand
      */
     public function close(): bool
     {
+        $this->callbacks = [];
         $this->conn->destroy();
         return true;
     }

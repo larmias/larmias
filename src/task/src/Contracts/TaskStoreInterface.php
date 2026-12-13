@@ -31,6 +31,25 @@ interface TaskStoreInterface
     public function isEmpty(): bool;
 
     /**
+     * @param string $taskId
+     * @param int $id
+     * @return bool
+     */
+    public function taskPush(string $taskId, int $id): bool;
+
+    /**
+     * @param string $taskId
+     * @return int|null
+     */
+    public function taskFinish(string $taskId): ?int;
+
+    /**
+     * @param int $id
+     * @return bool
+     */
+    public function taskClear(int $id): bool;
+
+    /**
      * @param int $id
      * @param string $name
      * @return bool

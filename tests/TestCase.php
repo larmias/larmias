@@ -17,10 +17,15 @@ use Larmias\Testing\Engine;
 use Larmias\Testing\TestCase as BaseTestCase;
 use RuntimeException;
 use Swoole\Coroutine;
+use Swoole\Coroutine\Channel;
 use Throwable;
 
 abstract class TestCase extends BaseTestCase
 {
+    /**
+     * 协程测试的默认超时（秒），避免用例卡死时把整个套件拖住
+     */
+    protected float $coroutineTimeout = 30.0;
     /**
      * 当前测试容器，由 tests/bootstrap.php 初始化.
      */
@@ -69,6 +74,7 @@ abstract class TestCase extends BaseTestCase
 
     /**
      * 在协程中执行；已在协程中则直接执行.
+     * 带超时兜底：回调卡住时抛出明确异常，而不是让整个套件挂死。
      */
     protected function runInCoroutine(callable $callback): mixed
     {
@@ -81,17 +87,13 @@ abstract class TestCase extends BaseTestCase
         }
 
         if (Coroutine::getCid() > 0) {
-            return $callback();
+            $result = $this->runWithTimeout($callback);
+        } else {
+            $result = null;
+            \Swoole\Coroutine\run(function () use (&$result, $callback): void {
+                $result = $this->runWithTimeout($callback);
+            });
         }
-
-        $result = null;
-        \Swoole\Coroutine\run(function () use (&$result, $callback): void {
-            try {
-                $result = $callback();
-            } catch (Throwable $e) {
-                $result = $e;
-            }
-        });
 
         if ($result instanceof Throwable) {
             throw $result;
@@ -101,7 +103,55 @@ abstract class TestCase extends BaseTestCase
     }
 
     /**
-     * Workerman Fiber 协程：创建协程后驱动事件循环直到结束
+     * 子协程执行并限时等待；结束后清理用例内泄漏的协程，超时则取消并抛出明确异常
+     */
+    private function runWithTimeout(callable $callback): mixed
+    {
+        $before = iterator_to_array(Coroutine::list(), false);
+        $channel = new Channel(1);
+        $result = null;
+        $cid = Coroutine::create(function () use ($callback, $channel, &$result): void {
+            try {
+                $result = $callback();
+            } catch (Throwable $e) {
+                $result = $e;
+            } finally {
+                $channel->push(true);
+            }
+        });
+
+        $finished = $channel->pop($this->coroutineTimeout) !== false;
+        // 用例可能自己 create 了后台协程（例如慢请求、心跳），不清理会把事件循环占死
+        $this->cancelLeakedCoroutines($before, $cid);
+
+        if (! $finished) {
+            return new RuntimeException(sprintf(
+                'Coroutine test timed out after %.1fs. The callback or a coroutine it spawned is blocked.',
+                $this->coroutineTimeout
+            ));
+        }
+
+        return $result;
+    }
+
+    /**
+     * 取消用例期间新建且未结束的协程
+     * @param int[] $before
+     * @param int $self
+     */
+    private function cancelLeakedCoroutines(array $before, int $self): void
+    {
+        $current = iterator_to_array(Coroutine::list(), false);
+        foreach ($current as $cid) {
+            if ($cid === $self || in_array($cid, $before, true) || ! Coroutine::exists($cid)) {
+                continue;
+            }
+            Coroutine::cancel($cid);
+        }
+    }
+
+    /**
+     * Workerman Fiber 协程：创建协程后驱动事件循环直到结束，超时则退出并报错
      */
     private function runInWorkermanCoroutine(callable $callback): mixed
     {
@@ -111,16 +161,28 @@ abstract class TestCase extends BaseTestCase
 
         $eventLoop = $this->container()->get(EventLoopInterface::class);
         $result = null;
-        \Workerman\Coroutine::create(function () use (&$result, $callback, $eventLoop): void {
+        $finished = false;
+        \Workerman\Coroutine::create(function () use (&$result, &$finished, $callback, $eventLoop): void {
             try {
                 $result = $callback();
             } catch (Throwable $e) {
                 $result = $e;
             } finally {
+                $finished = true;
                 $eventLoop->stop();
             }
         });
+        \Workerman\Timer::add($this->coroutineTimeout, static function () use ($eventLoop): void {
+            $eventLoop->stop();
+        }, [], false);
         $eventLoop->run();
+
+        if (! $finished) {
+            return new RuntimeException(sprintf(
+                'Coroutine test timed out after %.1fs. The callback or a coroutine it spawned is blocked.',
+                $this->coroutineTimeout
+            ));
+        }
 
         if ($result instanceof Throwable) {
             throw $result;

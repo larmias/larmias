@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace Larmias\Client\Pool;
 
-use Larmias\Pool\Connection as BaseConnection;
+use Larmias\Client\Runtime;
 use Larmias\Client\TcpClient;
+use Larmias\Pool\Connection as BaseConnection;
 use Throwable;
 
 class TcpClientConnection extends BaseConnection
@@ -21,6 +22,16 @@ class TcpClientConnection extends BaseConnection
     protected array $config = [];
 
     /**
+     * @var bool 已发出请求但还没收到响应
+     */
+    protected bool $awaitingReply = false;
+
+    /**
+     * @var bool 连接已被判定为脏（读取失败等），必须销毁重建
+     */
+    protected bool $broken = false;
+
+    /**
      * @param array $config
      */
     public function __construct(array $config = [])
@@ -29,8 +40,12 @@ class TcpClientConnection extends BaseConnection
         $this->config['auto_connect'] = false;
         $this->config['break_reconnect'] = false;
         $this->config['ping_interval'] = 0;
-        $this->config['async'] = false;
         $this->config['event'] = [];
+        // 只有「事件循环 + 定时器 + 当前在协程里」三个条件都满足时才走异步：
+        // 缺定时器时异步读无法超时；不在协程里时 recv() 不等待，会直接返回 null
+        $this->config['async'] ??= Runtime::getEventLoop() !== null
+            && Runtime::getTimer() !== null
+            && Runtime::isCo();
     }
 
     /**
@@ -39,7 +54,24 @@ class TcpClientConnection extends BaseConnection
     public function connect(): bool
     {
         $this->client = new TcpClient($this->config);
+        $this->awaitingReply = false;
+        $this->broken = false;
+
         return $this->client->connect();
+    }
+
+    /**
+     * 归还前判断连接是否"干净"：已连接、没有在途请求、没有残留帧、挂起读取或待发送数据。
+     * 不干净的连接由池销毁重建，避免下一个借用者读到上一个人的数据。
+     * @return bool
+     */
+    public function reset(): bool
+    {
+        if ($this->broken || $this->awaitingReply) {
+            return false;
+        }
+
+        return $this->client->isConnected() && $this->client->isIdle();
     }
 
     /**
@@ -51,12 +83,12 @@ class TcpClientConnection extends BaseConnection
     }
 
     /**
+     * 池健康检查只判断连接是否存活，不再往业务协议流里注入 PING 帧
      * @return bool
-     * @throws Throwable
      */
     public function ping(): bool
     {
-        return $this->client->ping();
+        return $this->client->isConnected();
     }
 
     /**
@@ -83,6 +115,23 @@ class TcpClientConnection extends BaseConnection
      */
     public function __call(string $name, array $arguments)
     {
-        return $this->client->{$name}(...$arguments);
+        try {
+            $result = $this->client->{$name}(...$arguments);
+        } catch (Throwable $e) {
+            $this->broken = true;
+            throw $e;
+        }
+
+        if ($name === 'send') {
+            $this->awaitingReply = $result !== false;
+        } elseif ($name === 'recv' || $name === 'sendAndRecv') {
+            $this->awaitingReply = false;
+            // 读取失败/超时后连接上可能还有迟到响应，必须销毁而不是归还
+            if ($result === false) {
+                $this->broken = true;
+            }
+        }
+
+        return $result;
     }
 }

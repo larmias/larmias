@@ -69,7 +69,7 @@ class Connection implements ConnectionInterface
     public function startCoRecv(): void
     {
         Coroutine::create(function () {
-            $protocolHandler = new ProtocolHandler($this->protocol);
+            $protocolHandler = new ProtocolHandler($this->protocol, (int)($this->options['max_package_size'] ?? 0));
             while (!$this->closed) {
                 $data = $this->connection->recv();
                 if ($data === '' || $data === false) {

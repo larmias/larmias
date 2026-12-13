@@ -154,7 +154,8 @@ $user = $client->call(App\Service\UserService::class . '@getUserInfo', 1);
 - `$method` 为「类名@方法名」标识，其余参数按顺序作为 `params` 传给服务端方法；
 - 成功时返回 `result`；
 - 响应带 `error` 时抛 `JsonRpcResponseException`，消息为错误 message、code 为错误 code；
-- 连接无响应（返回空）时抛 `JsonRpcResponseException('Service call failed')`。
+- 连接无响应（返回空）时抛 `JsonRpcResponseException('Service call failed')`；
+- 每次调用都会在同一租约连接内完成请求-响应；协程运行时（Swoole 或 Workerman Fiber）池内连接自动使用异步 IO，不会阻塞 worker。
 
 ### 发送原始请求
 

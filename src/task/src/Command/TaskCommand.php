@@ -23,6 +23,12 @@ class TaskCommand extends Command
     public const COMMAND_NAME = 'task';
 
     /**
+     * 允许远程调用的动作
+     * @var string[]
+     */
+    protected array $actions = ['publish', 'subscribe', 'finish', 'getInfo', 'setInfo', 'online', 'leave'];
+
+    /**
      * @var TaskStoreInterface
      */
     protected TaskStoreInterface $taskStore;

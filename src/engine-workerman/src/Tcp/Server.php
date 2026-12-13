@@ -23,6 +23,7 @@ class Server extends BaseServer
     public function onConnect(TcpConnection $tcpConnection): void
     {
         try {
+            $this->applyConnectionOptions($tcpConnection);
             $connection = new Connection($tcpConnection);
             $this->trigger(Event::ON_CONNECT, [$connection]);
         } catch (Throwable $e) {
@@ -38,6 +39,7 @@ class Server extends BaseServer
     public function onMessage(TcpConnection $tcpConnection, mixed $data): void
     {
         try {
+            $this->applyConnectionOptions($tcpConnection);
             $connection = new Connection($tcpConnection);
             $this->trigger(Event::ON_RECEIVE, [$connection, $data]);
         } catch (Throwable $e) {
@@ -56,6 +58,18 @@ class Server extends BaseServer
             $this->trigger(Event::ON_CLOSE, [$connection]);
         } catch (Throwable $e) {
             $this->handleException($e);
+        }
+    }
+
+    /**
+     * @param TcpConnection $tcpConnection
+     * @return void
+     */
+    protected function applyConnectionOptions(TcpConnection $tcpConnection): void
+    {
+        $maxPackageSize = (int)$this->getSettings('max_package_size', 0);
+        if ($maxPackageSize > 0) {
+            $tcpConnection->maxPackageSize = $maxPackageSize;
         }
     }
 }

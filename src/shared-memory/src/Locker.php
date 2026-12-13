@@ -12,6 +12,12 @@ use Closure;
 class Locker implements LockerInterface
 {
     /**
+     * 当前执行上下文的锁重入深度
+     * @var string
+     */
+    public const DEPTH_KEY = 'shared_memory.locker.depth';
+
+    /**
      * @param ContextInterface $context
      * @param CoLockerInterface $coLocker
      */
@@ -25,17 +31,27 @@ class Locker implements LockerInterface
      */
     public function tryLock(Closure $handler): mixed
     {
-        if ($this->context->inCoroutine() && !$this->context->inFiber()) {
-            try {
-                $this->coLocker->lock();
-                $result = $handler();
-            } finally {
-                $this->coLocker->unlock();
-            }
-        } else {
-            $result = $handler();
+        if (!$this->context->inCoroutine() || $this->context->inFiber()) {
+            return $handler();
         }
 
-        return $result;
+        $depth = (int)$this->context->get(self::DEPTH_KEY, 0);
+        if ($depth > 0) {
+            $this->context->set(self::DEPTH_KEY, $depth + 1);
+            try {
+                return $handler();
+            } finally {
+                $this->context->set(self::DEPTH_KEY, $depth);
+            }
+        }
+
+        $this->coLocker->lock();
+        $this->context->set(self::DEPTH_KEY, 1);
+        try {
+            return $handler();
+        } finally {
+            $this->context->set(self::DEPTH_KEY, 0);
+            $this->coLocker->unlock();
+        }
     }
 }

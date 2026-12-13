@@ -26,7 +26,7 @@ return [
     'default' => env('DB_DEFAULT', 'mysql'),
     'connections' => [
         'mysql' => [
-            // 连接类型：mysql / sqlite / pgsql，或完整的连接类名
+            // 连接类型：mysql / sqlite / pgsql（postgres、postgresql 等价），或完整的连接类名
             'type' => env('DB_CONNECTION', 'mysql'),
             'host' => env('DB_HOST', '127.0.0.1'),
             'port' => (int)env('DB_PORT', 3306),
@@ -60,8 +60,8 @@ return [
         'sqlite' => [
             'type' => 'sqlite',
             // 数据库文件路径，或 :memory:
-            'database' => env('DB2_DATABASE', ':memory:'),
-            'prefix' => env('DB_PREFIX', ''),
+            'database' => env('DB_SQLITE_DATABASE', ':memory:'),
+            'prefix' => env('DB_SQLITE_PREFIX', ''),
             'options' => [],
             'pool' => [
                 'min_active' => 1,
@@ -73,17 +73,24 @@ return [
             ],
         ],
         'pgsql' => [
-            'type' => 'pgsql',
+            // 连接类型：pgsql / postgres / postgresql 等价，也可写完整连接类名
+            'type' => env('DB_PGSQL_CONNECTION', 'pgsql'),
             'host' => env('DB_PGSQL_HOST', '127.0.0.1'),
             'port' => (int)env('DB_PGSQL_PORT', 5432),
             'username' => env('DB_PGSQL_USERNAME', 'postgres'),
             'password' => env('DB_PGSQL_PASSWORD', ''),
             'database' => env('DB_PGSQL_DATABASE', 'postgres'),
-            // 默认 schema，表名可用 schema.table 覆盖
+            // 默认 schema，连接后执行 SET search_path；表名可用 schema.table 覆盖
             'schema' => env('DB_PGSQL_SCHEMA', 'public'),
+            // 兼容 MySQL 写法，utf8 / utf8mb4 / utf-8 会归一化为 UTF8
             'charset' => env('DB_PGSQL_CHARSET', 'utf8'),
             'dsn' => '',
+            // PDO 属性数组，不是 libpq 连接参数
             'options' => [],
+            // 其余 libpq 连接参数，原样拼进 DSN
+            'pg_options' => [],
+            // 是否支持事务保存点，默认开启
+            'savepoints' => true,
             'prefix' => env('DB_PGSQL_PREFIX', ''),
             'retry_times' => 1,
             'pool' => [
@@ -100,6 +107,32 @@ return [
 ```
 
 `DbManager` 读取 `database.*` 配置，`default` 决定默认连接名。
+
+### PostgreSQL 连接
+
+`type` 取 `pgsql`、`postgres`、`postgresql` 是等价的，连接类与查询构造器都会分别映射到 `PgsqlConnection` 与 `PgsqlBuilder`；也可以直接写完整的连接类名。
+
+连接串由 `PgsqlConnection::parseDsn()` 生成，值统一用单引号包裹并转义反斜杠、单引号，因此密码、`application_name` 里的空格和引号不会破坏 DSN。补充 libpq 参数有两种写法：
+
+```php
+'pgsql' => [
+    // 1) 常用参数直接写在顶层，会拼进 DSN
+    'sslmode' => 'require',
+    'application_name' => 'larmias-api',
+    'connect_timeout' => 3,
+    // 2) 其余参数放进 pg_options，同样原样拼进 DSN
+    'pg_options' => ['options' => '-c search_path=reporting'],
+],
+```
+
+- `options` 是 PDO 属性数组，不是 libpq 连接参数；写成字符串会抛 `RuntimeException`，并提示改用 `pg_options`。
+- 配置了 `dsn` 时优先级最高，会直接作为连接串（需自带 `pgsql:` 前缀，例如 `pgsql:host=db;dbname=app`），跳过上面的拼装。
+- `charset` 兼容 MySQL 写法：`utf8` / `utf8mb4` / `utf-8` 统一归一化为 `UTF8` 后执行 `SET NAMES`。
+- `schema` 在连接后执行 `SET search_path TO <schema>`，让不带前缀的表名落到该 schema；同名表在不同 schema 下的表结构缓存互不复用。`schema` 置空时不接管 `search_path`，此时 `pg_options` 里的 `options=-c search_path=...` 才会生效。
+
+::: tip 表名可以直接带 schema
+`Db::table('reporting.orders')` 会生成 `"reporting"."orders"`，`getSchemaInfo()` 也会按该 schema 读取列信息。
+:::
 
 ### 连接池参数
 
@@ -323,6 +356,10 @@ Db::table('users')->chunk(100, function ($rows) {
 
 `offset()` / `limit()` 负数会抛 `QueryException`；`page()` 要求页码与每页数量均大于 0。
 
+::: tip 只传 offset 也能正确执行
+`offset(10)` 不配 `limit()` 时，各驱动都会生成合法语句并保持绑定顺序：PostgreSQL 用 `LIMIT ALL OFFSET ?`，SQLite 用 `LIMIT -1 OFFSET ?`，MySQL 用官方推荐的超大行数 `LIMIT ?,18446744073709551615`。
+:::
+
 `paginate()` 签名：
 
 ```php
@@ -330,6 +367,8 @@ paginate(int $perPage = 25, string $pageName = 'page', ?int $page = null, array 
 ```
 
 `$config` 支持 `query`（URL 额外参数）、`fragment`（URL 锚点）、`page_name`、`page`、`per_page`、`total`、`simple`。未显式传入 `page` 时从当前请求的 `$pageName` 查询参数读取。`simple=true` 时跳过 `count()` 总数统计。
+
+`paginate()` 统计总数时会临时移除 `order` / `limit` / `offset` / `field` / `lock` / `with`，只发送聚合语句；行锁不会带到 `count()` 上（PostgreSQL 不允许行锁与聚合同用），统计结束后原查询状态会完整恢复。
 
 分页器的渲染与更多配置见 [分页](/components/pagination)。
 
@@ -417,14 +456,25 @@ Db::table('a')->union(fn ($q) => $q->table('b')->where('status', 1));
 // 闭包子查询不会加括号（SQLite 等方言不支持 UNION ( SELECT ... )）
 Db::table('a')->unionAll('SELECT * FROM b');
 
-Db::table('users')->where('id', 1)->lockForUpdate(); // MySQL: FOR UPDATE；PostgreSQL: FOR UPDATE
-Db::table('users')->where('id', 1)->sharedLock();    // MySQL: LOCK IN SHARE MODE；PostgreSQL: FOR SHARE
+Db::table('users')->where('id', 1)->lockForUpdate(); // 排他行锁
+Db::table('users')->where('id', 1)->sharedLock();    // 共享行锁
 
-Db::table('users')->forceIndex('idx_name');          // MySQL: FORCE INDEX
+Db::table('users')->forceIndex('idx_name');          // 仅 MySQL 生效
 Db::table('users')->comment('user list');            // 输出 /* user list */
 ```
 
-`forceIndex()` 与 `sharedLock()` 是 MySQL 语义；`SqliteBuilder` 会忽略锁，`PgsqlBuilder` 会忽略 `forceIndex()`，`sharedLock()` 生成 `FOR SHARE`。
+各方言行为：
+
+| 能力 | MySQL | SQLite | PostgreSQL |
+| --- | --- | --- | --- |
+| `lockForUpdate()` | `FOR UPDATE` | 忽略 | `FOR UPDATE` |
+| `sharedLock()` | `LOCK IN SHARE MODE` | 忽略 | `FOR SHARE` |
+| `forceIndex()` | `FORCE INDEX ( ... )` | 忽略 | 忽略 |
+| `comment()` | `/* ... */` | `/* ... */` | `/* ... */` |
+
+::: warning PostgreSQL 行锁不能与聚合、分组等一起用
+`PgsqlBuilder` 在生成语句前会校验：`lockForUpdate()` / `sharedLock()` 与 `GROUP BY`、`HAVING`、`UNION`、`DISTINCT`、聚合或窗口函数同时出现时抛 `QueryException`，而不是生成数据库必然拒绝的语句。`paginate()` 的统计语句已自动去锁，无需手动处理。
+:::
 
 ### 增删改
 
@@ -450,10 +500,39 @@ Db::table('users')->whereIn('id', [1, 2])->delete();
 ```
 
 ::: danger update() / delete() 不带条件会抛异常
-Builder 检测到 WHERE 为空会抛 `QueryException('Update condition cannot be empty')` 或 `Delete condition cannot be empty`，避免误伤全表。
+Builder 按解析后的 WHERE 判断，为空时抛 `QueryException('Update condition cannot be empty')` 或 `Delete condition cannot be empty`，避免误伤全表。即使传了 `where` 结构、但其中条件解析后为空（例如闭包内没有任何条件），同样会抛；三种方言行为一致。
 :::
 
-`insertAll()` 以第一行的键作为列集合，后续行必须是相同的列顺序，空数据会抛 `QueryException`；`incr()` / `decr()` 的步长支持浮点数。PostgreSQL 下 `insertGetId()` 使用 `RETURNING` 取回主键；`update()` / `delete()` 带 `join`、`limit` 或 `offset` 时通过 `ctid` 子查询实现（分区表下 `ctid` 可能跨分区重复，需谨慎）。
+`insertAll()` 以第一行的键作为列集合，后续行必须是相同的列顺序，空数据会抛 `QueryException`；`incr()` / `decr()` 的步长支持浮点数。
+
+::: tip PostgreSQL：insertGetId() 走 RETURNING
+`PgsqlConnection` 不使用 `lastInsertId()`，而是给 `INSERT` 追加 `RETURNING <primary_key>`，因此返回值一定是本次写入的主键。`primary_key` 默认是 `id`，主键列名不同时必须显式指定：
+
+```php
+Db::table('users')->insertGetId(['name' => 'John']);                           // RETURNING "id"
+Db::table('users')->setPrimaryKey('user_id')->insertGetId(['name' => 'Jane']); // RETURNING "user_id"
+```
+
+没有 `RETURNING` 的普通 `INSERT`（例如直接调用 `Db::connection()->execute()`）不会返回主键，`getInsertId()` 为 `null`，而不是会话里上一次的序列值。
+:::
+
+::: tip PostgreSQL：显式写入主键会自动同步序列
+`insert()` / `insertAll()` / `insertGetId()` 的数据里带主键时（数据迁移、指定 id 导入等），会执行一次 `setval(pg_get_serial_sequence(...))`，把序列推进到不小于当前最大主键的位置，避免后续自增写入主键冲突：
+
+```php
+Db::table('users')->insertGetId(['id' => 500, 'name' => 'explicit']); // 500
+Db::table('users')->insertGetId(['name' => 'generated']);             // 501
+```
+
+序列只会前进不会回退；`setval` 不受事务回滚影响，事务回滚后可能留下空洞。主键不是序列列（如 UUID、字符串主键）或当前账号没有该序列的 `UPDATE` 权限时会自动跳过同步。
+:::
+
+::: warning PostgreSQL：update() / delete() 的限制
+- 带 `join`、`limit` 或 `offset` 时通过 `ctid` 子查询实现；分区表下 `ctid` 可能在不同分区重复，需谨慎。
+- 不能与 `lock()` 同用，会抛 `QueryException`。
+- 不支持多表 `UPDATE` / `DELETE`，会抛 `QueryException`。
+- `orderBy()` 在走 `ctid` 子查询时生效（排序作用在子查询上）；不带 `join` / `limit` / `offset` 的普通 `UPDATE` / `DELETE` 没有 `ORDER BY` 语法，`orderBy()` 会被忽略且不报错，需要有序处理时请显式加 `limit` 或改用主键列表。
+:::
 
 ### 原生 SQL、表达式与游标
 
@@ -535,11 +614,11 @@ Db::commit();                    // COMMIT，outer 生效、inner 不生效
 
 | 驱动 | 保存点 |
 | --- | --- |
-| MySQL（InnoDB / NDB） | 支持 |
+| MySQL（InnoDB） | 支持 |
 | SQLite | 支持 |
 | PostgreSQL | 支持 |
 
-`ConnectionInterface::supportsSavepoints()` 可查询当前连接是否支持保存点，`Connection` 默认返回 `false`，`PDOConnection` 默认返回 `true`。可通过连接配置关闭：
+`ConnectionInterface::supportsSavepoints()` 可查询当前连接是否支持保存点，`Connection` 默认返回 `false`，`PDOConnection` 默认返回 `true`。自定义连接类若直接实现 `ConnectionInterface`，需要一并实现该方法（返回 `false` 即走下面的关闭保存点语义）。可通过连接配置关闭：
 
 ```php
 'pgsql' => [
@@ -548,12 +627,16 @@ Db::commit();                    // COMMIT，outer 生效、inner 不生效
 ],
 ```
 
-关闭保存点或使用不支持保存点的自定义连接时，嵌套事务退化为旧计数语义：内层 `commit()` / `rollback()` 只减少计数，不会撤销内层写入，只有最外层提交或回滚真正生效。
+关闭保存点或使用不支持保存点的自定义连接时：内层 `commit()` 只减少计数；内层 `rollback()` 无法单独撤销，会把整条事务标记为只能回滚，最外层 `commit()` 改为整体回滚并抛出 `TransactionException`（消息包含 `savepoints are disabled`），最外层 `rollback()` 正常整体回滚。
 
-`commit()` / `rollback()` 在计数为 0 或连接已不在事务中时会抛 `TransactionException`。如果没有开启事务就调用，`DbProxy` 从 Context 取不到事务对象，会触发 PHP 运行时错误，请确保成对调用。
+`commit()` / `rollback()` 在计数为 0 或连接已不在事务中时会抛 `TransactionException`；没有开启事务就调用时，`DbProxy` 从 Context 取不到事务对象，会抛 `TransactionException('Transaction not started')`，请确保成对调用。
 
 ::: warning MySQL 隐式提交
 MySQL 在事务中执行 DDL 会隐式提交，已有保存点全部失效。连接层会重置事务层级，但外层事务计数可能残留，后续提交/回滚会抛事务已结束异常。需要 DDL 时请放在事务外。
+:::
+
+::: tip PostgreSQL 的 DDL 参与事务
+PostgreSQL 没有隐式提交，事务内执行 DDL 会随事务一起提交或回滚，连接层的事务层级不会失效。但 DDL 执行失败会让当前事务进入 aborted 状态，后续语句需先整体回滚或回滚到保存点才能继续。
 :::
 
 ## 模型
@@ -655,6 +738,10 @@ User::destroy(fn ($q) => $q->where('status', 0));
 - `make()` / `new Model($data)` 走 `fill(..., raw: true)`，数据原样进入，不执行 `setXxxAttr`。
 - `create()` / `save()` 走 `setAttributes()`，执行修改器，再在写库前做字段过滤、类型转换、自动时间戳，并派发模型事件。
 - `Model::insert()` / `insertAll()` / `update()` 走查询构造器，会执行字段过滤、类型转换和自动时间戳，但**不执行修改器、不派发模型事件**。需要修改器时用 `create()` / `save()`。
+:::
+
+::: tip PostgreSQL 主键与自增
+模型的 `$primaryKey`（默认 `id`）会透传给查询构造器，PostgreSQL 下 `save()` / `insertGetId()` 的 `RETURNING` 用的就是这个主键，主键列名不同时改 `$primaryKey` 即可。`$incrementing = false` 时走 `generateUniqueId()` + 普通 `insert()`，序列同步会自动跳过（没有序列可同步）。
 :::
 
 实例状态相关方法：
@@ -791,7 +878,7 @@ $user->birthday    = '2024-01-02';                        // 字符串
 **字段判定顺序**：
 
 1. `$cast` 显式声明 —— 声明成非时间类型（如 `int`）会直接阻止时间判定
-2. `$schema` 表结构推导 —— MySQL 的 `date` / `datetime` / `timestamp` 直接命中；SQLite 的 `TEXT` 列只能推导为 `string`
+2. `$schema` 表结构推导 —— MySQL 的 `date` / `datetime` / `timestamp` 直接命中；PostgreSQL 的 `timestamp` / `date` 同样命中（`jsonb` / `text` / `uuid` 推导为 `string`）；SQLite 的 `TEXT` 列只能推导为 `string`
 3. `$timeFields` 显式列表
 4. `$timeFieldPatterns` 名称通配 —— 默认 `['*_at', '*_time', 'deleted']`
 
@@ -1606,7 +1693,7 @@ $provider->on(QueryExecuted::class, function (QueryExecuted $event) {
 | --- | --- |
 | `DBException` | 所有数据库异常基类，提供 `getSql()` / `getConfig()` |
 | `PDOException` | 包装原生 `\PDOException`，额外提供 `getError()`（`errorInfo`） |
-| `QueryException` | 查询构造/参数校验错误，如空 WHERE、非法操作符、非法标识符 |
+| `QueryException` | 查询构造/参数校验错误，如空 WHERE、非法操作符、非法标识符、方言限制（PostgreSQL 行锁与聚合/分组/UNION/DISTINCT 同用） |
 | `StatementOutcomeUnknownException` | 语句已开始执行时连接断开，执行结果未知，不可盲目重试（继承自 `PDOException`） |
 | `ResourceNotFoundException` | `firstOrFail()` / `findOrFail()` 未命中 |
 | `TransactionException` | 事务状态异常 |
@@ -1647,6 +1734,19 @@ $schema = $connection->getSchemaInfo('users');
 
 `getSchemaInfo(string $table, bool $force = false)` 会缓存列信息，`$force = true` 可强制刷新。MySQL 通过 `SHOW FULL COLUMNS`、SQLite 通过 `PRAGMA table_info`、PostgreSQL 通过 `information_schema.columns` 读取。模型 schema 自动注入依赖此方法。
 
+PostgreSQL 的 `autoIncr` 通过 `is_identity` 或 `nextval(...)` 默认值判断，列类型映射如下（模型类型转换会使用）：
+
+| PostgreSQL 列类型 | 映射 |
+| --- | --- |
+| `smallint` / `integer` / `bigint` / `serial` / `bigserial` / `bit` | `int` |
+| `numeric` / `decimal` / `real` / `double precision` | `float` |
+| `boolean` | `bool` |
+| `timestamp ...` | `timestamp` |
+| `date` | `date` |
+| `character varying` / `text` / `jsonb` / `uuid` / `interval` / `time ...` | `string` |
+
+列注释暂不读取，`raw` 里每列的 `comment` 固定为空字符串。类型识别现在按完整词匹配，`interval`、`point` 这类名字里含 `int` 的类型不会再被误判成 `int`。
+
 ## 与其它框架的差异与注意事项
 
 - 选择字段用 `field()`，**没有** `select()`。
@@ -1663,4 +1763,8 @@ $schema = $connection->getSchemaInfo('users');
 - `Model::make()` 原样填充，`create()` / `save()` 才执行修改器和模型事件。
 - 模型默认开启自动时间戳，表无 `create_time` / `update_time` 时需关闭。
 - 连接池参数仅在协程环境生效；非协程环境固定单连接。
+- PostgreSQL 下 `insertGetId()` 依赖 `primary_key`（默认 `id`），与真实自增主键不一致时需 `setPrimaryKey()`；显式写入主键会自动同步序列。
+- PostgreSQL 的行锁不能与 `GROUP BY`、`HAVING`、`UNION`、`DISTINCT`、聚合/窗口函数同用，构造时会抛 `QueryException`。
+- 只传 `offset()` 时三种方言都会生成合法 SQL（`LIMIT ALL` / `LIMIT -1` / 超大行数），无需手动补 `limit()`。
+- 事务保存点默认开启，可用连接配置 `savepoints => false` 关闭；关闭后嵌套回滚会让最外层提交整体回滚并抛 `TransactionException`。
 - `DbManager` 手动实例化后必须 `setEventDispatcher()`。

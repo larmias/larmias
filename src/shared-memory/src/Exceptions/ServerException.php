@@ -14,7 +14,7 @@ class ServerException extends RuntimeException
      * @param int $errCode
      * @param Throwable|null $previous
      */
-    public function __construct(string $message = "", int $errCode = 0, Throwable $previous = null)
+    public function __construct(string $message = '', int $errCode = 0, ?Throwable $previous = null)
     {
         parent::__construct($message, $errCode, $previous);
     }

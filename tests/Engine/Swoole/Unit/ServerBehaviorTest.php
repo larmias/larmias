@@ -7,14 +7,13 @@ namespace LarmiasTest\Engine\Swoole\Unit;
 use Closure;
 use Larmias\Engine\Contracts\WorkerConfigInterface;
 use Larmias\Engine\Swoole\Concerns\HasHttpServer;
-use Larmias\Engine\Swoole\Concerns\HasIdAtomic;
+use Larmias\Engine\Swoole\Concerns\HasIdGenerator;
 use Larmias\Engine\Swoole\Http\Request;
 use Larmias\Engine\Swoole\Http\Response;
 use Larmias\Engine\Swoole\Server;
 use Larmias\Engine\Swoole\Tcp\Connection;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
-use Swoole\Atomic;
 use Swoole\Coroutine\Server\Connection as SwooleTcpConnection;
 use WeakMap;
 
@@ -25,17 +24,14 @@ use WeakMap;
 #[Group('engine')]
 class ServerBehaviorTest extends TestCase
 {
-    public function testHasIdAtomicGeneratesIncreasingIds(): void
+    public function testHasIdGeneratorGeneratesIncreasingIds(): void
     {
-        if (! class_exists(Atomic::class)) {
-            self::markTestSkipped('Swoole\Atomic 不可用（多进程特性，Windows 环境不提供）。');
-        }
         $user = new class {
-            use HasIdAtomic;
+            use HasIdGenerator;
 
             public function init(): void
             {
-                $this->initIdAtomic();
+                $this->initIdGenerator();
             }
         };
         $user->init();
@@ -44,6 +40,26 @@ class ServerBehaviorTest extends TestCase
         $id2 = $user->generateId();
         self::assertIsInt($id1);
         self::assertGreaterThan($id1, $id2);
+    }
+
+    public function testGenerateIdFallsBackToStaticSequence(): void
+    {
+        // 模拟没有 Swoole\Atomic 的环境：仍然要能稳定自增
+        $user = new class {
+            use HasIdGenerator;
+
+            public function init(): void
+            {
+                $this->initIdGenerator();
+                $this->idGenerator = null;
+            }
+        };
+        $user->init();
+
+        $id1 = $user->generateId();
+        $id2 = $user->generateId();
+        self::assertSame(1, $id1);
+        self::assertSame(2, $id2);
     }
 
     public function testMakeRequestAndResponseWrapsSwooleObjects(): void

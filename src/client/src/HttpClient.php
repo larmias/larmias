@@ -255,7 +255,7 @@ class HttpClient
             if ($asyncRead) {
                 $client->setOptions(['async' => true, 'buffered_recv' => true]);
             }
-            $response = $this->readResponse($client, $asyncRead, $isHead, $timeout, $custom, $options['sink'] ?? null);
+            $response = $this->readResponse($client, $asyncRead, $isHead, $timeout, $custom, $options['sink'] ?? null, $method . ' ' . $url);
         } finally {
             unset($this->requests[$id]);
             $client->destroy();
@@ -673,7 +673,7 @@ class HttpClient
         return $body . '--' . $boundary . '--' . "\r\n";
     }
 
-    private function readResponse(TcpClient $client, bool $async, bool $head, float $timeout, ?ProtocolInterface $custom, mixed $sink = null): mixed
+    private function readResponse(TcpClient $client, bool $async, bool $head, float $timeout, ?ProtocolInterface $custom, mixed $sink = null, string $request = ''): mixed
     {
         if ($custom !== null && is_resource($sink)) {
             throw new InvalidArgumentException('sink is not supported with a custom protocol');
@@ -688,15 +688,23 @@ class HttpClient
             if ($deadline !== null) {
                 $remaining = $deadline - hrtime(true) / 1e9;
                 if ($remaining <= 0) {
-                    throw new RuntimeException('HTTP response timed out');
+                    throw new RuntimeException(sprintf('HTTP response timed out after %.3fs (%s)', $timeout, $request));
                 }
                 if (!$async) {
                     $socket->setOptions(['rw_timeout' => $remaining]);
                 }
             }
-            $bytes = $async ? $client->recv(['timeout' => $remaining]) : $socket->recv();
+            try {
+                $bytes = $async ? $client->recv(['timeout' => $remaining]) : $socket->recv();
+            } catch (RuntimeException $e) {
+                // 异步读的超时由底层抛出，这里补上请求上下文，避免上层只看到无主语的 "read timed out"
+                if (!str_contains($e->getMessage(), 'timed out')) {
+                    throw $e;
+                }
+                throw new RuntimeException(sprintf('HTTP response timed out after %.3fs (%s)', $timeout, $request), 0, $e);
+            }
             if ($bytes === false) {
-                throw new RuntimeException('HTTP response read failed');
+                throw new RuntimeException(sprintf('HTTP response read failed (%s)', $request));
             }
             if ($bytes === '') {
                 if (!$async && $socket->isConnected()) {

@@ -52,12 +52,13 @@ class Client
     public function callRequest(RequestInterface $request): ResponseInterface
     {
         $data = $this->parser->encodeRequest($request);
-        $result = $this->client->sendAndRecv($data);
+        // 整个请求-响应在同一租约连接内完成，避免中途被换成另一条连接
+        $result = $this->client->use(static fn($connection) => $connection->sendAndRecv($data));
         if (!$result) {
             throw new JsonRpcResponseException('Service call failed');
         }
 
-        return $this->parser->decodeResponse($result);
+        return $this->parser->decodeResponse((string)$result);
     }
 
     /**

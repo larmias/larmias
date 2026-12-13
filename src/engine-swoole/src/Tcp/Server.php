@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Larmias\Engine\Swoole\Tcp;
 
 use Larmias\Engine\Constants;
-use Larmias\Engine\Swoole\Concerns\HasIdAtomic;
+use Larmias\Engine\Swoole\Concerns\HasIdGenerator;
 use Larmias\Engine\Swoole\Server as BaseServer;
 use Swoole\Coroutine\Server as TcpServer;
 use Swoole\Coroutine\Server\Connection as TcpConnection;
@@ -15,7 +15,7 @@ use Throwable;
 
 class Server extends BaseServer
 {
-    use HasIdAtomic;
+    use HasIdGenerator;
 
     /**
      * @var TcpServer
@@ -45,6 +45,7 @@ class Server extends BaseServer
 
                 $connection->setOptions([
                     'protocol' => $protocol,
+                    'max_package_size' => (int)$this->getSettings('max_package_size', 0),
                 ]);
 
                 $connection->startCoRecv();

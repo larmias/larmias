@@ -7,13 +7,24 @@ namespace Larmias\SharedMemory;
 use Larmias\SharedMemory\Contracts\ChannelInterface;
 use Larmias\SharedMemory\Contracts\QueueInterface;
 use Larmias\SharedMemory\Contracts\StrInterface;
+use Larmias\SharedMemory\Exceptions\ServerException;
 use Larmias\SharedMemory\Store\Channel;
 use Larmias\SharedMemory\Store\Queue;
 use Larmias\SharedMemory\Store\Str;
 use Throwable;
+use function count;
+use function is_array;
+use function is_object;
+use function sprintf;
 
 class StoreManager
 {
+    /**
+     * 最大存储空间（select）数量
+     * @var int
+     */
+    public const MAX_STORE_SPACES = 256;
+
     /**
      * @var array
      */
@@ -81,6 +92,9 @@ class StoreManager
     {
         $select = Context::getStoreSelect();
         if (!isset(static::$stores[$select])) {
+            if (count(static::$stores) >= self::MAX_STORE_SPACES) {
+                throw new ServerException(sprintf('Store space limit exceeded, max: %d', self::MAX_STORE_SPACES));
+            }
             static::$stores[$select] = [];
         }
         if (!isset(static::$stores[$select][$name])) {
@@ -103,5 +117,45 @@ class StoreManager
         }
 
         return $result;
+    }
+
+    /**
+     * 导出内置存储，用于停机持久化
+     * @return array
+     */
+    public static function export(): array
+    {
+        $result = [];
+        foreach (static::$stores as $select => $storeMap) {
+            foreach (['str', 'queue', 'channel'] as $name) {
+                if (isset($storeMap[$name])) {
+                    $result[$select][$name] = $storeMap[$name];
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * 恢复内置存储
+     * @param array $stores
+     * @return void
+     */
+    public static function import(array $stores): void
+    {
+        foreach ($stores as $select => $storeMap) {
+            if (!is_array($storeMap)) {
+                continue;
+            }
+            if (!isset(static::$stores[$select]) && count(static::$stores) >= self::MAX_STORE_SPACES) {
+                continue;
+            }
+            foreach ($storeMap as $name => $store) {
+                if (is_object($store)) {
+                    static::$stores[$select][$name] = $store;
+                }
+            }
+        }
     }
 }

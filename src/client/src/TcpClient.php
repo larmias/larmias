@@ -9,6 +9,7 @@ use Larmias\Client\Traits\Protocol;
 use Larmias\Contracts\Client\SocketInterface;
 use Larmias\Support\Traits\HasEvents;
 use Closure;
+use RuntimeException;
 use SplQueue;
 use Throwable;
 
@@ -147,7 +148,7 @@ class TcpClient
     }
 
     /**
-     * @param array $options
+     * @param array $options 支持 timeout / length / success / match
      * @return mixed
      * @throws Throwable
      */
@@ -162,10 +163,38 @@ class TcpClient
             return false;
         }
 
-        $length = $options['length'] ?? 65535;
+        $length = (int)($options['length'] ?? 65535);
         $timeout = (float)($options['timeout'] ?? $this->options['recv_timeout']);
         $deadline = $timeout > 0 ? hrtime(true) / 1e9 + $timeout : null;
+        $match = $options['match'] ?? null;
+        if ($match !== null && !is_callable($match)) {
+            throw new RuntimeException('The "match" option of recv() must be callable');
+        }
 
+        while ($this->waitForFrame($length, $deadline)) {
+            $result = $this->dataDequeue();
+            if ($match === null || $this->isMatched($match, $result)) {
+                if (isset($options['success'])) {
+                    return $options['success']($result);
+                }
+                return $result;
+            }
+            // 不属于当前读取者的帧交给事件订阅方；拉取模式下无人订阅时按丢弃处理
+            $this->fireEvent(Constants::EVENT_DATA, $result);
+        }
+
+        return false;
+    }
+
+    /**
+     * 等待至少一帧进入接收队列
+     * @param int $length
+     * @param float|null $deadline
+     * @return bool false 表示超时或连接已断开
+     * @throws Throwable
+     */
+    protected function waitForFrame(int $length, ?float $deadline): bool
+    {
         while ($this->dataQueue->isEmpty()) {
             if (!$this->isConnected()) {
                 $this->destroy(false);
@@ -198,12 +227,23 @@ class TcpClient
             });
         }
 
-        $result = $this->dataDequeue();
-        if (isset($options['success'])) {
-            return $options['success']($result);
-        }
+        return true;
+    }
 
-        return $result;
+    /**
+     * 用匹配器判断帧是否属于当前读取者
+     * @param callable $match
+     * @param mixed $frame
+     * @return bool
+     */
+    protected function isMatched(callable $match, mixed $frame): bool
+    {
+        try {
+            return (bool)$match($frame);
+        } catch (Throwable) {
+            // 匹配器异常按“不匹配”处理，避免打断读取循环
+            return false;
+        }
     }
 
     /**
@@ -383,6 +423,22 @@ class TcpClient
     public function dataDequeue(): mixed
     {
         return $this->dataQueue->isEmpty() ? null : $this->dataQueue->dequeue();
+    }
+
+    /**
+     * 连接是否空闲：没有残留帧、挂起读取和待发送数据，可安全归还连接池
+     * @return bool
+     */
+    public function isIdle(): bool
+    {
+        if (!isset($this->asyncConn)) {
+            return $this->dataQueue->isEmpty();
+        }
+
+        return $this->eventQueue === []
+            && ($this->received === null || $this->received->isEmpty())
+            && $this->sendQueue->isEmpty()
+            && !$this->asyncConn->hasPendingInput();
     }
 
     /**

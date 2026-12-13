@@ -39,4 +39,31 @@ class DbPoolTypeTest extends TestCase
         $this->assertSame(SqliteConnection::class, $pool->classOf('sqlite'));
         $this->assertSame('', $pool->classOf('unknown'));
     }
+
+    public function testSupportsSequenceOnlyForPgsqlDriver(): void
+    {
+        $pool = new class extends DbPool {
+            public function __construct()
+            {
+            }
+
+            public function supports(string $type): bool
+            {
+                $this->config = ['type' => $type];
+
+                return $this->supportsSequence();
+            }
+        };
+
+        $this->assertTrue($pool->supports('pgsql'));
+        $this->assertTrue($pool->supports('postgres'));
+        $this->assertTrue($pool->supports('postgresql'));
+        // 自定义连接类无法按别名判断，交给连接自身的 SequenceInterface 实现
+        $this->assertTrue($pool->supports(PgsqlConnection::class));
+
+        $this->assertFalse($pool->supports('mysql'));
+        $this->assertFalse($pool->supports('sqlite'));
+        $this->assertFalse($pool->supports('unknown'));
+        $this->assertFalse($pool->supports(MysqlConnection::class));
+    }
 }

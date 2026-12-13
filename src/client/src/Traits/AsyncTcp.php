@@ -22,7 +22,7 @@ trait AsyncTcp
 
     protected SplQueue $sendQueue;
 
-    /** @var array<int, callable> Pending reads in registration order. */
+    /** @var array<int, array{match: callable|null, complete: callable}> Pending reads in registration order. */
     protected array $eventQueue = [];
     private int $nextReadId = 0;
 
@@ -51,13 +51,20 @@ trait AsyncTcp
 
     protected function asyncRecv(array $options = []): mixed
     {
+        $match = $options['match'] ?? null;
+        if ($match !== null && !is_callable($match)) {
+            throw new RuntimeException('The "match" option of recv() must be callable');
+        }
+
         if ($this->received !== null && !$this->received->isEmpty()) {
-            $data = $this->received->dequeue();
-            if (isset($options['success'])) {
-                $options['success']($data);
-                return null;
+            [$found, $data] = $this->shiftReceived($match);
+            if ($found) {
+                if (isset($options['success'])) {
+                    $options['success']($data);
+                    return null;
+                }
+                return $data;
             }
-            return $data;
         }
         if (!isset($this->asyncConn) || ($this->received === null && !$this->isConnected())) {
             return $this->readEof ? '' : false;
@@ -90,7 +97,7 @@ trait AsyncTcp
             }
             $cb($data);
         };
-        $this->eventQueue[$id] = $complete;
+        $this->eventQueue[$id] = ['match' => $match, 'complete' => $complete];
         $timeout = (float)($options['timeout'] ?? $this->options['recv_timeout']);
         if ($timeout > 0 && $timer !== null) {
             $timerId = $timer->after(max(1, (int)ceil($timeout * 1000)), static function () use ($complete, &$timerId, &$timedOut): void {
@@ -146,9 +153,12 @@ trait AsyncTcp
         ]);
 
         $this->asyncConn->on(AsyncConnectionInterface::ON_DATA, function (mixed $data): void {
-            $id = array_key_first($this->eventQueue);
-            if ($id !== null) {
-                ($this->eventQueue[$id])($data);
+            // 按注册顺序找第一个匹配的等待者；没有匹配器时等价于“最早的等待者拿下一帧”
+            foreach ($this->eventQueue as $waiter) {
+                if ($waiter['match'] !== null && !$this->isMatched($waiter['match'], $data)) {
+                    continue;
+                }
+                ($waiter['complete'])($data);
                 return;
             }
 
@@ -182,7 +192,8 @@ trait AsyncTcp
         });
 
         $timer = Runtime::getTimer();
-        if ($timer && $this->received === null) {
+        // 只有开启发送门控时才需要重试定时器；否则 asyncSend() 已经同步冲刷，空转的 1ms tick 纯属浪费
+        if ($timer && $this->received === null && (bool)$this->options['sync_notify']) {
             $this->sendTimerId = $timer->tick(1, fn() => $this->flushSendQueue());
         }
     }
@@ -225,9 +236,9 @@ trait AsyncTcp
      */
     protected function notifyPendingRecv(mixed $data = false): void
     {
-        foreach ($this->eventQueue as $complete) {
+        foreach ($this->eventQueue as $waiter) {
             try {
-                $complete($data);
+                ($waiter['complete'])($data);
             } catch (Throwable) {
                 // 清理阶段不能因为单个回调异常而中断
             }
@@ -310,14 +321,49 @@ trait AsyncTcp
 
     /**
      * 按配置与运行时判断是否应该建立异步连接。
-     * async 为 null 表示自动：仅当存在事件循环且当前在协程里才启用。
+     * async 为 null 表示自动：仅当存在事件循环、定时器并处于协程中才启用。
+     * 没有定时器时异步读无法超时，会永久挂起，因此一律退回同步模式。
      */
     protected function shouldUseAsync(): bool
     {
-        if (Runtime::getEventLoop() === null) {
+        if (Runtime::getEventLoop() === null || Runtime::getTimer() === null) {
             return false;
         }
 
         return $this->options['async'] ?? $this->isCo();
+    }
+
+    /**
+     * 从缓冲队列取出第一帧匹配的数据，其余帧保持原有顺序
+     * @param callable|null $match
+     * @return array{0: bool, 1: mixed}
+     */
+    private function shiftReceived(?callable $match): array
+    {
+        if ($this->received === null || $this->received->isEmpty()) {
+            return [false, null];
+        }
+
+        if ($match === null) {
+            return [true, $this->received->dequeue()];
+        }
+
+        $pending = [];
+        $matched = null;
+        $found = false;
+        while (!$this->received->isEmpty()) {
+            $item = $this->received->dequeue();
+            if (!$found && $this->isMatched($match, $item)) {
+                $matched = $item;
+                $found = true;
+                continue;
+            }
+            $pending[] = $item;
+        }
+        foreach ($pending as $item) {
+            $this->received->enqueue($item);
+        }
+
+        return [$found, $matched];
     }
 }

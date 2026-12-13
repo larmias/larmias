@@ -1,5 +1,9 @@
 parameters:
   level: 6
+  # ide/ 目录只放 @method 声明用的虚拟类，不参与 PSR-4，需显式扫描才能解析 @mixin
+  scanDirectories:
+    - src/database/ide
+    - src/shared-memory/ide
   parallel:
     jobSize: 20
     maximumNumberOfProcesses: 32
