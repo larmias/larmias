@@ -195,6 +195,7 @@ class Worker extends BaseWorkerManWorker
         if (static::$globalEvent !== null) {
             static::$eventLoopClass = get_class(static::$globalEvent);
             static::$globalEvent = null;
+            return static::$eventLoopClass;
         }
 
         static::$eventLoopClass = match (true) {

@@ -6,169 +6,265 @@ namespace Larmias\Crontab;
 
 use DateTime;
 use DateTimeZone;
+use Exception;
 use InvalidArgumentException;
 use Larmias\Crontab\Contracts\ParserInterface;
 
-use function preg_match;
-use function trim;
-use function str_contains;
+use function array_map;
+use function array_unique;
+use function array_unshift;
+use function array_values;
+use function count;
+use function ctype_digit;
 use function explode;
-use function max;
-use function array_merge;
-use function time;
-use function preg_split;
-use function is_numeric;
 use function in_array;
+use function is_numeric;
+use function is_string;
+use function ksort;
+use function preg_split;
+use function range;
+use function sort;
+use function str_contains;
+use function str_ireplace;
+use function time;
+use function trim;
 
 class Parser implements ParserInterface
 {
     /**
-     *
-     *                              0    1    2    3    4    5
+     * 月份英文名（大小写不敏感）.
+     * @var array<string, int>
+     */
+    protected const MONTH_NAMES = [
+        'JAN' => 1, 'FEB' => 2, 'MAR' => 3, 'APR' => 4, 'MAY' => 5, 'JUN' => 6,
+        'JUL' => 7, 'AUG' => 8, 'SEP' => 9, 'OCT' => 10, 'NOV' => 11, 'DEC' => 12,
+    ];
+
+    /**
+     * 星期英文名（大小写不敏感，Sunday=0）.
+     * @var array<string, int>
+     */
+    protected const WEEK_NAMES = [
+        'SUN' => 0, 'MON' => 1, 'TUE' => 2, 'WED' => 3, 'THU' => 4, 'FRI' => 5, 'SAT' => 6,
+    ];
+
+    /**
+     *                              0    1    2    3    4    5.
      *                              *    *    *    *    *    *
      *                              -    -    -    -    -    -
      *                              |    |    |    |    |    |
-     *                              |    |    |    |    |    +----- day of week (0 - 6) (Sunday=0)
+     *                              |    |    |    |    |    +----- day of week (0 - 7) (Sunday=0 or 7)
      *                              |    |    |    |    +----- month (1 - 12)
      *                              |    |    |    +------- day of month (1 - 31)
      *                              |    |    +--------- hour (0 - 23)
      *                              |    +----------- min (0 - 59)
      *                              +------------- sec (0-59)
-     * @param string $rule
-     * @param mixed|null $startTime
-     * @param string|DateTimeZone|null $timezone
      * @return int[]
-     * @throws \Exception
+     * @throws Exception
      */
     public function parse(string $rule, mixed $startTime = null, DateTimeZone|string|null $timezone = null): array
     {
-        if (!$this->isValid($rule)) {
-            throw new InvalidArgumentException('Invalid cron rule: ' . $rule);
+        try {
+            $date = $this->parseDate($rule);
+        } catch (InvalidArgumentException $e) {
+            throw new InvalidArgumentException('Invalid cron rule: ' . $rule, 0, $e);
         }
+
         $startTime = $this->parseStartTime($startTime);
-        $date = $this->parseDate($rule);
-        $result = [];
         $currentDateTime = new DateTime();
         $currentDateTime->setTimestamp($startTime);
 
-        if (isset($timezone)) {
-            $timezone = is_string($timezone) ? new DateTimeZone($timezone) : $timezone;
-            $currentDateTime->setTimezone($timezone);
+        if ($timezone !== null) {
+            $currentDateTime->setTimezone(is_string($timezone) ? new DateTimeZone($timezone) : $timezone);
         }
 
-        if (in_array((int)$currentDateTime->format('i'), $date['minutes'])
-            && in_array((int)$currentDateTime->format('G'), $date['hours'])
-            && in_array((int)$currentDateTime->format('j'), $date['day'])
-            && in_array((int)$currentDateTime->format('w'), $date['week'])
-            && in_array((int)$currentDateTime->format('n'), $date['month'])
+        if (! in_array((int) $currentDateTime->format('i'), $date['minutes'], true)
+            || ! in_array((int) $currentDateTime->format('G'), $date['hours'], true)
+            || ! in_array((int) $currentDateTime->format('n'), $date['month'], true)
         ) {
-            foreach ($date['second'] as $second) {
-                $result[] = $startTime + $second;
-            }
+            return [];
         }
+
+        $dayMatch = in_array((int) $currentDateTime->format('j'), $date['day'], true);
+        $weekMatch = in_array((int) $currentDateTime->format('w'), $date['week'], true);
+        // 标准 cron：日与周都被限定时任一命中即执行，否则两组都需命中
+        $dateMatch = ($date['day_all'] || $date['week_all'])
+            ? ($dayMatch && $weekMatch)
+            : ($dayMatch || $weekMatch);
+        if (! $dateMatch) {
+            return [];
+        }
+
+        // 以当前分钟起点为基准，保证 `*/n` 秒位始终落在分钟内的固定偏移上
+        $minuteStart = $startTime - (int) $currentDateTime->format('s');
+        $result = [];
+        foreach ($date['second'] as $second) {
+            $result[] = $minuteStart + $second;
+        }
+
         return $result;
     }
 
-    /**
-     * @param string $rule
-     * @return bool
-     */
     public function isValid(string $rule): bool
     {
-        if (!preg_match('#^((\*(/[0-9]+)?)|[0-9\-,/]+)\s+((\*(/[0-9]+)?)|[0-9\-,/]+)\s+((\*(/[0-9]+)?)|[0-9\-,/]+)\s+((\*(/[0-9]+)?)|[0-9\-,/]+)\s+((\*(/[0-9]+)?)|[0-9\-,/]+)\s+((\*(/[0-9]+)?)|[0-9\-,/]+)$#i', trim($rule))) {
-            if (!preg_match('#^((\*(/[0-9]+)?)|[0-9\-,/]+)\s+((\*(/[0-9]+)?)|[0-9\-,/]+)\s+((\*(/[0-9]+)?)|[0-9\-,/]+)\s+((\*(/[0-9]+)?)|[0-9\-,/]+)\s+((\*(/[0-9]+)?)|[0-9\-,/]+)$#i', trim($rule))) {
-                return false;
-            }
+        try {
+            $this->parseDate($rule);
+            return true;
+        } catch (InvalidArgumentException) {
+            return false;
         }
-        return true;
     }
 
-    /**
-     * @param mixed $startTime
-     * @return int
-     */
     protected function parseStartTime(mixed $startTime): int
     {
         if ($startTime === null) {
             $startTime = time();
         }
 
-        if (!is_numeric($startTime)) {
-            throw new InvalidArgumentException("\$startTime have to be a valid unix timestamp ($startTime given)");
+        if (! is_numeric($startTime)) {
+            throw new InvalidArgumentException("\$startTime have to be a valid unix timestamp ({$startTime} given)");
         }
-        return (int)$startTime;
+        return (int) $startTime;
     }
 
     /**
-     * Parse each segment of crontab string.
      * @return int[]
      */
-    protected function parseSegment(string $string, int $min, int $max, ?int $start = null): array
+    protected function parseSegment(string $string, int $min, int $max): array
     {
-        if ($start === null || $start < $min) {
-            $start = $min;
-        }
         $result = [];
-        if ($string === '*') {
-            for ($i = $start; $i <= $max; ++$i) {
-                $result[] = $i;
+        foreach (explode(',', $string) as $token) {
+            $token = trim($token);
+            if ($token === '') {
+                throw new InvalidArgumentException('Invalid cron segment: empty value');
             }
-        } elseif (str_contains($string, ',')) {
-            $exploded = explode(',', $string);
-            foreach ($exploded as $value) {
-                if (str_contains($value, '/') || str_contains($string, '-')) {
-                    $result = array_merge($result, $this->parseSegment($value, $min, $max, $start));
-                    continue;
-                }
 
-                if (trim($value) === '' || !$this->between((int)$value, max($min, $start), $max)) {
-                    continue;
-                }
-                $result[] = (int)$value;
+            foreach ($this->parseToken($token, $min, $max) as $value) {
+                $result[$value] = $value;
             }
-        } elseif (str_contains($string, '/')) {
-            $exploded = explode('/', $string);
-            if (str_contains($exploded[0], '-')) {
-                [$nMin, $nMax] = explode('-', $exploded[0]);
-                $nMin > $min && $min = (int)$nMin;
-                $nMax < $max && $max = (int)$nMax;
-            }
-            // If the value of start is larger than the value of min, the value of start should equal with the value of min.
-            $start < $min && $start = $min;
-            for ($i = $start; $i <= $max;) {
-                $result[] = $i;
-                $i += (int)$exploded[1];
-            }
-        } elseif (str_contains($string, '-')) {
-            $result = array_merge($result, $this->parseSegment($string . '/1', $min, $max, $start));
-        } elseif ($this->between((int)$string, max($min, $start), $max)) {
-            $result[] = (int)$string;
         }
-        return $result;
+
+        ksort($result);
+
+        return array_values($result);
     }
 
     /**
-     * Determine if the $value is between in $min and $max
+     * @return int[]
      */
-    protected function between(int $value, int $min, int $max): bool
+    protected function parseToken(string $token, int $min, int $max): array
     {
-        return $value >= $min && $value <= $max;
+        if ($token === '*') {
+            return range($min, $max);
+        }
+
+        if (str_contains($token, '/')) {
+            $parts = explode('/', $token, 2);
+            if (count($parts) !== 2 || ! ctype_digit($parts[1])) {
+                throw new InvalidArgumentException('Invalid cron step: ' . $token);
+            }
+
+            $step = (int) $parts[1];
+            if ($step < 1) {
+                throw new InvalidArgumentException('Cron step must be greater than 0: ' . $token);
+            }
+
+            if ($parts[0] === '*') {
+                $start = $min;
+                $end = $max;
+            } elseif (str_contains($parts[0], '-')) {
+                [$start, $end] = $this->parseRange($parts[0], $min, $max);
+            } else {
+                $start = $this->parseValue($parts[0], $min, $max);
+                $end = $max;
+            }
+
+            $result = [];
+            for ($i = $start; $i <= $end; $i += $step) {
+                $result[] = $i;
+            }
+
+            return $result;
+        }
+
+        if (str_contains($token, '-')) {
+            [$start, $end] = $this->parseRange($token, $min, $max);
+            return range($start, $end);
+        }
+
+        return [$this->parseValue($token, $min, $max)];
     }
 
     /**
-     * @param string $rule
-     * @return array
+     * @return array{0: int, 1: int}
+     */
+    protected function parseRange(string $range, int $min, int $max): array
+    {
+        $parts = explode('-', $range, 2);
+        if (count($parts) !== 2) {
+            throw new InvalidArgumentException('Invalid cron range: ' . $range);
+        }
+
+        $start = $this->parseValue($parts[0], $min, $max);
+        $end = $this->parseValue($parts[1], $min, $max);
+        if ($start > $end) {
+            throw new InvalidArgumentException('Invalid cron range: ' . $range);
+        }
+
+        return [$start, $end];
+    }
+
+    protected function parseValue(string $value, int $min, int $max): int
+    {
+        if (! ctype_digit($value)) {
+            throw new InvalidArgumentException('Invalid cron value: ' . $value);
+        }
+
+        $number = (int) $value;
+        if ($number < $min || $number > $max) {
+            throw new InvalidArgumentException('Cron value out of range: ' . $value);
+        }
+
+        return $number;
+    }
+
+    /**
+     * @return array<string, mixed>
      */
     protected function parseDate(string $rule): array
     {
-        $cron = preg_split('/\s+/i', trim($rule));
+        $cron = preg_split('/\s+/', trim($rule)) ?: [];
+        if (count($cron) === 5) {
+            array_unshift($cron, '0');
+        }
+
+        if (count($cron) !== 6) {
+            throw new InvalidArgumentException('Invalid cron rule, expected 5 or 6 segments');
+        }
+
+        $week = $this->parseSegment($this->replaceNames($cron[5], self::WEEK_NAMES), 0, 7);
+        // 标准 cron 中 0 和 7 都表示周日
+        $week = array_values(array_unique(array_map(static fn (int $value): int => $value === 7 ? 0 : $value, $week)));
+        sort($week);
+
         return [
-            'week' => $this->parseSegment(array_pop($cron), 0, 6),
-            'month' => $this->parseSegment(array_pop($cron), 1, 12),
-            'day' => $this->parseSegment(array_pop($cron), 1, 31),
-            'hours' => $this->parseSegment(array_pop($cron), 0, 23),
-            'minutes' => $this->parseSegment(array_pop($cron), 0, 59),
-            'second' => $this->parseSegment(array_pop($cron) ?? '0', 0, 59),
+            'second' => $this->parseSegment($cron[0], 0, 59),
+            'minutes' => $this->parseSegment($cron[1], 0, 59),
+            'hours' => $this->parseSegment($cron[2], 0, 23),
+            'day' => $this->parseSegment($cron[3], 1, 31),
+            'month' => $this->parseSegment($this->replaceNames($cron[4], self::MONTH_NAMES), 1, 12),
+            'week' => $week,
+            'day_all' => trim($cron[3]) === '*',
+            'week_all' => trim($cron[5]) === '*',
         ];
+    }
+
+    /**
+     * 把月份/星期英文名替换为数字，支持范围、列表与步长组合.
+     * @param array<string, int> $map
+     */
+    protected function replaceNames(string $segment, array $map): string
+    {
+        return str_ireplace(array_keys($map), array_values($map), $segment);
     }
 }

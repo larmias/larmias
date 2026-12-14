@@ -6,9 +6,11 @@ namespace Larmias\Engine\Swoole\Http;
 
 use Larmias\Contracts\Http\RequestInterface;
 use Larmias\Codec\Json;
+use InvalidArgumentException;
 use RuntimeException;
 use Swoole\Http\Request as SwooleRequest;
 use function Larmias\Collection\data_get;
+use function str_ends_with;
 use function strstr;
 use function strtolower;
 use function explode;
@@ -20,8 +22,9 @@ class Request implements RequestInterface
 {
     /**
      * @param SwooleRequest $request
+     * @param bool $ssl
      */
-    public function __construct(protected SwooleRequest $request)
+    public function __construct(protected SwooleRequest $request, protected bool $ssl = false)
     {
     }
 
@@ -56,10 +59,10 @@ class Request implements RequestInterface
             }
         }
 
-        if ($contentType === 'application/json') {
+        if ($contentType === 'application/json' || str_ends_with($contentType, '+json')) {
             try {
                 $data = Json::decode($this->rawBody() ?: '[]');
-            } catch (\InvalidArgumentException) {
+            } catch (InvalidArgumentException) {
                 $data = [];
             }
         } else {
@@ -147,9 +150,12 @@ class Request implements RequestInterface
      */
     public function schema(): string
     {
-        $serverProtocol = $this->server('server_protocol');
-        if (!$serverProtocol) return '';
-        return strtolower(explode('/', $serverProtocol)[0]);
+        $forwardedProto = $this->header('x-forwarded-proto');
+        if (is_string($forwardedProto) && $forwardedProto !== '') {
+            return strtolower(trim(explode(',', $forwardedProto)[0]));
+        }
+
+        return $this->ssl ? 'https' : 'http';
     }
 
     /**

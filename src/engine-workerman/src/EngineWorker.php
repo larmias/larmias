@@ -38,6 +38,7 @@ class EngineWorker extends BaseWorker
     public function onWorkerStart(Worker $worker): void
     {
         try {
+            ProtocolAdapter::activateWorker($worker);
             $this->run($worker->id);
             if ($this->hasListen(Event::ON_WORKER_HANDLE)) {
                 $processTickInterval = max(1, (int)$this->getSettings(Constants::OPTION_PROCESS_TICK_INTERVAL, 1));
@@ -86,7 +87,7 @@ class EngineWorker extends BaseWorker
         $worker = new Worker($config['listen'] ?? null, $context);
 
         $protocol = $config[Constants::OPTION_PROTOCOL] ?? null;
-        if (is_string($protocol) && is_subclass_of($protocol, ProtocolInterface::class)) {
+        if ($protocol instanceof ProtocolInterface || (is_string($protocol) && is_subclass_of($protocol, ProtocolInterface::class))) {
             ProtocolAdapter::setProtocol($protocol);
             ProtocolAdapter::bindWorker($worker, $protocol);
             $config[Constants::OPTION_PROTOCOL] = ProtocolAdapter::class;
@@ -109,6 +110,11 @@ class EngineWorker extends BaseWorker
                 }
                 $worker->{$property} = $config[$key];
             }
+        }
+
+        $workerName = $this->getWorkerConfig()->getName();
+        if ($workerName !== '') {
+            $worker->name = $workerName;
         }
 
         return $this->workerBind($worker, $this);
@@ -152,11 +158,22 @@ class EngineWorker extends BaseWorker
     }
 
     /**
+     * 进程级异常，停止当前 worker 并以非 0 退出码记录日志
      * @param Throwable $e
      * @return void
      */
     public function handleException(Throwable $e): void
     {
-        Worker::stopAll(0, format_exception($e));
+        Worker::stopAll(250, format_exception($e));
+    }
+
+    /**
+     * 连接/消息级异常，仅记录日志，不停止 worker
+     * @param Throwable $e
+     * @return void
+     */
+    public function logException(Throwable $e): void
+    {
+        Worker::log(format_exception($e));
     }
 }

@@ -9,76 +9,88 @@ use Larmias\Task\Task;
 interface TaskStoreInterface
 {
     /**
-     * @param Task $task
-     * @param int|null $id
-     * @return bool
+     * @param array<string, mixed> $options
      */
+    public function configure(array $options): void;
+
+    public function setTimeout(int $seconds): void;
+
     public function publish(Task $task, ?int $id = null): bool;
 
     /**
-     * @return array|null
+     * 直接投递原始任务载荷，避免调度端反序列化闭包.
+     * @param array<string, mixed> $payload
+     */
+    public function publishRaw(array $payload, ?int $id = null): bool;
+
+    /**
+     * 任务重新入队（保留尝试次数，不计入发布指标）.
+     * @param array<string, mixed>|Task $task
+     */
+    public function requeue(array|Task $task, ?int $id = null, int $attempts = 1): bool;
+
+    /**
+     * @return null|array{task: array<string, mixed>|Task, id: null|int, attempts: int}
      */
     public function pop(): ?array;
 
-    /**
-     * @return int
-     */
     public function count(): int;
 
-    /**
-     * @return bool
-     */
     public function isEmpty(): bool;
 
     /**
-     * @param string $taskId
-     * @param int $id
-     * @return bool
+     * @param array<string, mixed>|Task $task
      */
-    public function taskPush(string $taskId, int $id): bool;
+    public function taskAssign(string $taskId, int $workerId, array|Task $task, ?int $publisherId, int $attempts = 1): bool;
 
     /**
-     * @param string $taskId
-     * @return int|null
+     * @return null|array{task: array<string, mixed>|Task, publisher: null|int, worker: null|int, deadline: null|float, attempts: int}
      */
-    public function taskFinish(string $taskId): ?int;
+    public function taskFinish(string $taskId, ?int $workerId = null): ?array;
 
     /**
-     * @param int $id
-     * @return bool
+     * @return array<string, array{task: array<string, mixed>|Task, publisher: null|int, worker: null|int, deadline: null|float, attempts: int}>
      */
-    public function taskClear(int $id): bool;
+    public function taskExpire(float $now): array;
 
     /**
-     * @param int $id
-     * @param string $name
-     * @return bool
+     * @return array<string, array{task: array<string, mixed>|Task, publisher: null|int, worker: null|int, deadline: null|float, attempts: int}>
      */
-    public function subscribe(int $id, string $name): bool;
+    public function taskClear(int $id): array;
 
     /**
-     * @param int $id
-     * @param string|null $key
-     * @return mixed
+     * 任务失败后按重试策略重新入队，达到上限时进入死信.
+     * @param array{task: array<string, mixed>|Task, publisher: null|int, worker: null|int, deadline: null|float, attempts: int} $record
+     * @return bool 是否已重新入队
      */
+    public function taskRetry(array $record, string $error): bool;
+
+    public function promoteRetries(float $now): void;
+
+    public function markCompleted(bool $success): void;
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    public function failed(): array;
+
+    public function clearFailed(): void;
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function stats(): array;
+
+    public function subscribe(int $id, string $name, int $slots = 1): bool;
+
     public function getInfo(int $id, ?string $key = null): mixed;
 
-    /**
-     * @param int $id
-     * @param string $key
-     * @param mixed $value
-     * @return bool
-     */
     public function setInfo(int $id, string $key, mixed $value): bool;
 
     /**
-     * @return array
+     * @return array<int, array<string, mixed>>
      */
     public function online(): array;
 
-    /**
-     * @param int $id
-     * @return int
-     */
     public function leave(int $id): int;
 }

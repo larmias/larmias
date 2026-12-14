@@ -10,6 +10,8 @@ use Larmias\Engine\Swoole\Contracts\SchedulerInterface;
 use Larmias\Engine\Swoole\Contracts\WorkerInterface;
 use Larmias\Engine\Swoole\Process\Worker;
 use Larmias\Engine\Swoole\Process\WorkerPool;
+use RuntimeException;
+use Throwable;
 use function count;
 
 class WorkerPoolScheduler extends AbstractScheduler
@@ -39,14 +41,22 @@ class WorkerPoolScheduler extends AbstractScheduler
      */
     public function start(): void
     {
+        if (empty($this->workers)) {
+            throw new RuntimeException('No enabled workers to start.');
+        }
         $pool = $this->makeWorkerPool();
         $pool->on(Event::ON_WORKER_START, function (Worker $process) {
             $workerId = $process->getId();
             $worker = $this->workers[$workerId] ?? null;
             if ($worker) {
                 $worker->workerStart($workerId);
-                $worker->process();
-                $worker->workerStop();
+                try {
+                    $worker->process();
+                    $worker->workerStop();
+                } catch (Throwable $e) {
+                    $worker->printException($e);
+                    throw $e;
+                }
             }
         });
 

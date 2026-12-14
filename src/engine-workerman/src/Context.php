@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Larmias\Engine\WorkerMan;
 
 use Closure;
+use Fiber as BaseFiber;
 use Larmias\Contracts\ContextInterface;
 use RuntimeException;
 use Workerman\Coroutine\Context as WorkermanContext;
-use Workerman\Events\Fiber;
 
 class Context implements ContextInterface
 {
@@ -101,7 +101,7 @@ class Context implements ContextInterface
      */
     public function inFiber(): bool
     {
-        return get_class(Worker::getEventLoop()) === Fiber::class;
+        return BaseFiber::getCurrent() !== null;
     }
 
     protected function checkCid(?int $cid = null): void

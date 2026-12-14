@@ -38,7 +38,7 @@ class PgsqlQueryTest extends TestCase
     {
         $database = getenv('DB_PGSQL_DATABASE');
 
-        if (! extension_loaded('pdo_pgsql') || $database === false || $database === '') {
+        if (!extension_loaded('pdo_pgsql') || $database === false || $database === '') {
             $this->markTestSkipped('pdo_pgsql 未加载或未配置 DB_PGSQL_DATABASE');
         }
 
@@ -122,8 +122,8 @@ class PgsqlQueryTest extends TestCase
 
             // 行锁不能与聚合、分组同用，直接拒绝而不是生成无法执行的语句
             $attempts = [
-                fn () => $this->newQuery()->table(self::TABLE)->lockForUpdate()->count(),
-                fn () => $this->rows()->groupBy('flag')->lockForUpdate()->get(),
+                fn() => $this->newQuery()->table(self::TABLE)->lockForUpdate()->count(),
+                fn() => $this->rows()->groupBy('flag')->lockForUpdate()->get(),
             ];
 
             foreach ($attempts as $attempt) {
@@ -140,22 +140,22 @@ class PgsqlQueryTest extends TestCase
     public function testGeneratedIdsContinueAfterExplicitIds(): void
     {
         $this->runInCoroutine(function () {
-            $this->assertSame(500, (int) $this->table()->insertGetId(['id' => 500, 'name' => 'explicit']));
-            $this->assertSame(501, (int) $this->table()->insertGetId(['name' => 'generated']));
+            $this->assertSame(500, (int)$this->table()->insertGetId(['id' => 500, 'name' => 'explicit']));
+            $this->assertSame(501, (int)$this->table()->insertGetId(['name' => 'generated']));
 
             $this->table()->insert(['id' => 600, 'name' => 'explicit']);
-            $this->assertSame(601, (int) $this->table()->insertGetId(['name' => 'generated']));
+            $this->assertSame(601, (int)$this->table()->insertGetId(['name' => 'generated']));
 
             $this->table()->insertAll([
                 ['id' => 700, 'name' => 'explicit'],
                 ['id' => 701, 'name' => 'explicit'],
             ]);
-            $this->assertSame(702, (int) $this->table()->insertGetId(['name' => 'generated']));
+            $this->assertSame(702, (int)$this->table()->insertGetId(['name' => 'generated']));
 
             // 显式写入较小的 id 不会把序列回退
             $this->table()->where('id', 1)->delete();
             $this->table()->insert(['id' => 1, 'name' => 'explicit']);
-            $this->assertSame(703, (int) $this->table()->insertGetId(['name' => 'generated']));
+            $this->assertSame(703, (int)$this->table()->insertGetId(['name' => 'generated']));
         });
     }
 
@@ -164,7 +164,7 @@ class PgsqlQueryTest extends TestCase
         $this->runInCoroutine(function () {
             $id = $this->table()->insertGetId(['name' => 'generated']);
 
-            $this->assertSame((string) $id, (string) $this->table()->where('name', 'generated')->value('id'));
+            $this->assertSame((string)$id, (string)$this->table()->where('name', 'generated')->value('id'));
             $this->assertSame('500', $this->table()->insertGetId(['id' => 500, 'name' => 'explicit']));
 
             // 没有 RETURNING 的写入拿不到本次主键，而不是会话里旧的序列值
@@ -215,8 +215,8 @@ class PgsqlQueryTest extends TestCase
                 {
                     return $this->testManager->connection($this->connection);
                 }
-            }::class;
-
+            };
+            $class = $class::class;
             // 构造函数里带主键的模型会被视为已存在的记录，显式指定主键新增要走 save($data)
             $explicit = new $class($manager);
             $explicit->save(['id' => 800, 'name' => 'explicit']);
@@ -227,7 +227,7 @@ class PgsqlQueryTest extends TestCase
             $generated->save();
 
             $this->assertSame(801, $generated->id);
-            $this->assertSame(802, (int) $this->table()->insertGetId(['name' => 'after model']));
+            $this->assertSame(802, (int)$this->table()->insertGetId(['name' => 'after model']));
         });
     }
 
@@ -264,7 +264,9 @@ class PgsqlQueryTest extends TestCase
                 {
                     return 'code-' . bin2hex(random_bytes(4));
                 }
-            }::class;
+            };
+
+            $class = $class::class;
 
             $first = new $class($manager, ['name' => 'first']);
             $first->save();

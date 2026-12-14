@@ -53,6 +53,26 @@ class ProtocolAdapter
     }
 
     /**
+     * 在子进程启动时把当前 worker 的协议设为默认协议。
+     * UDP 连接没有 worker 属性，无法按连接解析，需要在每个 worker 进程内切换默认协议。
+     * @param object $worker
+     * @return void
+     */
+    public static function activateWorker(object $worker): void
+    {
+        $protocol = static::$workerProtocols[spl_object_id($worker)] ?? null;
+
+        if ($protocol instanceof ProtocolInterface) {
+            static::$protocol = $protocol;
+            return;
+        }
+
+        if (is_string($protocol) && class_exists($protocol)) {
+            static::$protocol = static::$instances[$protocol] ??= new $protocol();
+        }
+    }
+
+    /**
      * @return ProtocolInterface|null
      */
     public static function getDefaultProtocol(): ?ProtocolInterface

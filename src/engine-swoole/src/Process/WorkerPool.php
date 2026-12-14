@@ -7,11 +7,13 @@ namespace Larmias\Engine\Swoole\Process;
 use Larmias\Engine\Swoole\Process\Signal\PcntlSignalHandler;
 use Larmias\Engine\Swoole\Process\Worker\WorkerKeeper;
 use Larmias\Engine\Swoole\Constants;
+use Larmias\Support\Helper;
 use Swoole\Process as SwooleProcess;
 use ErrorException;
 use Closure;
 use function array_merge;
 use function max;
+use function preg_replace;
 
 class WorkerPool
 {
@@ -44,6 +46,18 @@ class WorkerPool
      * @var int
      */
     protected int $status = Constants::STATUS_NORMAL;
+
+    /**
+     * reload 期间尚未完成重建的 worker 数量
+     * @var int
+     */
+    protected int $reloadRemaining = 0;
+
+    /**
+     * 启动阶段失败的 worker 数量
+     * @var int
+     */
+    protected int $startupFailures = 0;
 
     /**
      * @param int $workerNum
@@ -158,13 +172,20 @@ class WorkerPool
         while (true) {
             $waitResult = SwooleProcess::wait();
             if ($waitResult) {
-                $worker = $this->workers[$waitResult['pid']];
+                $worker = $this->workers[$waitResult['pid']] ?? null;
+                if ($worker === null) {
+                    continue;
+                }
                 unset($this->workers[$waitResult['pid']]);
                 $worker->setFromWaitResult($waitResult);
                 $this->workerExitHandler($worker);
             }
             if (empty($this->workers)) {
                 $this->exit();
+                // 全部 worker 都启动失败时以非零码退出，便于外部感知启动失败
+                if ($this->startupFailures >= $this->workerNum && $this->status !== Constants::STATUS_STOP) {
+                    exit(Constants::EXIT_CODE_STARTUP_FAIL);
+                }
                 return;
             }
         }
@@ -190,12 +211,39 @@ class WorkerPool
     {
         $exitCode = $worker->getExitCode();
         $this->log('Worker exit,code = %d,signal = %d', $exitCode, $worker->getSignal());
-        $workerRecover = $this->config['worker_auto_recover'];
-        if (($this->status == Constants::STATUS_NORMAL && $workerRecover) || $this->status == Constants::STATUS_RELOAD) {
+
+        if ($exitCode === Constants::EXIT_CODE_STARTUP_FAIL) {
+            $this->log('Worker#%d startup failed, do not recover.', $worker->getId());
+            ++$this->startupFailures;
+            $this->finishReload();
+            return;
+        }
+
+        if ($this->status == Constants::STATUS_STOP) {
+            return;
+        }
+
+        $needFork = $this->status == Constants::STATUS_RELOAD || $this->config['worker_auto_recover'];
+        if ($needFork) {
             $this->forkOneWorker($worker->getId());
         }
 
-        if ($this->status == Constants::STATUS_RELOAD && count($this->workers) == $this->workerNum) {
+        $this->finishReload();
+    }
+
+    /**
+     * reload 期间每退出/重建一个 worker 计数，全部处理完后复位状态
+     * @return void
+     */
+    protected function finishReload(): void
+    {
+        if ($this->status != Constants::STATUS_RELOAD) {
+            return;
+        }
+
+        --$this->reloadRemaining;
+        if ($this->reloadRemaining <= 0) {
+            $this->reloadRemaining = 0;
             $this->status = Constants::STATUS_NORMAL;
         }
     }
@@ -208,17 +256,25 @@ class WorkerPool
     protected function handleSignal(int $signalNo): void
     {
         $this->log('Master receiving signal,signal = %d', $signalNo);
-        if ($this->status != Constants::STATUS_NORMAL) {
-            $this->log('Master signal processing..., receive signal = %d', $signalNo);
+
+        if ($signalNo == SIGUSR1) {
+            if ($this->status != Constants::STATUS_NORMAL) {
+                $this->log('Master signal processing..., receive signal = %d', $signalNo);
+                return;
+            }
+            $this->status = Constants::STATUS_RELOAD;
+            $this->reloadRemaining = count($this->workers);
+            $this->stopAllWorker();
             return;
         }
 
-        if ($signalNo == SIGUSR1) {
-            $this->status = Constants::STATUS_RELOAD;
-        } else {
-            $this->status = Constants::STATUS_STOP;
+        if ($this->status == Constants::STATUS_STOP) {
+            // 已请求停止时再次收到停止信号，升级为强制终止
+            $this->forceStopAllWorker();
+            return;
         }
 
+        $this->status = Constants::STATUS_STOP;
         $this->stopAllWorker();
     }
 
@@ -233,14 +289,14 @@ class WorkerPool
             return false;
         }
         $stopTime = time();
-        $stopWaitTime = $this->config['stop_wait_time'] + $this->config['max_wait_time'];
+        $stopWaitTime = (int)$this->config['stop_wait_time'] + (int)$this->config['max_wait_time'];
         SwooleProcess::kill($masterPid, SIGTERM);
         while (true) {
             if (SwooleProcess::kill($masterPid, 0)) {
                 if (time() - $stopTime > $stopWaitTime) {
                     return false;
                 }
-                sleep(1);
+                usleep(100000);
             } else {
                 return true;
             }
@@ -272,6 +328,17 @@ class WorkerPool
         }
 
         return true;
+    }
+
+    /**
+     * 强制终止全部 worker
+     * @return void
+     */
+    protected function forceStopAllWorker(): void
+    {
+        foreach ($this->workers as $worker) {
+            SwooleProcess::kill($worker->getPid(), SIGKILL);
+        }
     }
 
     /**
@@ -350,7 +417,23 @@ class WorkerPool
     public function getFileMasterPid(): int
     {
         $path = $this->getMasterPidPath();
-        return file_exists($path) ? intval(file_get_contents($path)) : 0;
+        if (!is_file($path)) {
+            return 0;
+        }
+
+        $pid = intval(file_get_contents($path));
+        if ($pid <= 0) {
+            return 0;
+        }
+
+        // Windows 下 kill(pid, 0) 不可靠，直接信任 pid 文件
+        if (PHP_OS_FAMILY === 'Windows' || SwooleProcess::kill($pid, 0)) {
+            return $pid;
+        }
+
+        // 进程已不存在，清理陈旧 pid 文件，避免误杀复用该 pid 的进程
+        @unlink($path);
+        return 0;
     }
 
     /**
@@ -359,8 +442,7 @@ class WorkerPool
     public function getMasterPidPath(): string
     {
         if (empty($this->config['pid_file'])) {
-            $backtrace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS);
-            $file = str_replace('/', '_', end($backtrace)['file']) . '.pid';
+            $file = preg_replace('/[\\\\\/:]+/', '_', Helper::getStartFile()) . '.pid';
             $this->config['pid_file'] = sys_get_temp_dir() . DIRECTORY_SEPARATOR . $file;
         }
 

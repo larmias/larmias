@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 use Larmias\Context\ApplicationContext;
 use Larmias\Contracts\ApplicationInterface;
+use Larmias\Contracts\ContainerInterface;
+use Larmias\Coroutine\Providers\CoroutineServiceProvider;
 use Larmias\Di\Container;
+use Larmias\Facade\Providers\FacadeServiceProvider;
 use Larmias\Framework\Application;
 use Larmias\Support\FileSystem;
 use Larmias\Support\ScanHandler\ProcScanHandler;
@@ -66,6 +69,11 @@ if (getenv('LARMIAS_TEST_DISCOVER') === 'true') {
 
 if (getenv('LARMIAS_TEST_ENGINE') === 'none') {
     $app->initialize();
+} else {
+    // 引擎 worker 内不做完整 boot（会干扰引擎生命周期），只补齐协程测试所需的
+    // 门面容器与协程契约绑定
+    (new FacadeServiceProvider($container))->register();
+    (new CoroutineServiceProvider($container))->register();
 }
 
 return $app;

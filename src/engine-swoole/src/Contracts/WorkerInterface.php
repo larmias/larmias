@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Larmias\Engine\Swoole\Contracts;
 
+use Throwable;
+
 interface WorkerInterface
 {
     /**
@@ -26,4 +28,10 @@ interface WorkerInterface
      * @return int
      */
     public function getWorkerNum(): int;
+
+    /**
+     * @param Throwable $e
+     * @return void
+     */
+    public function printException(Throwable $e): void;
 }

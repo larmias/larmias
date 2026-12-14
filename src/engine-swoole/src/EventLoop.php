@@ -6,13 +6,27 @@ namespace Larmias\Engine\Swoole;
 
 use Larmias\Contracts\EventLoopInterface;
 use Swoole\Coroutine;
+use Swoole\Coroutine\CanceledException;
 use Swoole\Event;
 use Throwable;
+use function array_key_first;
+use function Larmias\Support\format_exception;
+use function Larmias\Support\println;
 use const SWOOLE_EVENT_READ;
 use const SWOOLE_EVENT_WRITE;
 
 class EventLoop implements EventLoopInterface
 {
+    /**
+     * 读事件类型
+     */
+    protected const TYPE_READ = 1;
+
+    /**
+     * 写事件类型
+     */
+    protected const TYPE_WRITE = 2;
+
     /**
      * 读事件表 fd => [callable, array]
      * @var array<int, array{0: callable, 1: array}>
@@ -36,6 +50,18 @@ class EventLoop implements EventLoopInterface
      * @var bool
      */
     protected bool $stopping = false;
+
+    /**
+     * 正在执行回调的 fd
+     * @var array<int, bool>
+     */
+    protected array $running = [];
+
+    /**
+     * 回调执行期间又收到事件的 fd（按事件类型分别记录）
+     * @var array<int, array<int, bool>>
+     */
+    protected array $pending = [];
 
     /**
      * {@inheritdoc}
@@ -114,6 +140,7 @@ class EventLoop implements EventLoopInterface
      */
     public function run(): void
     {
+        $this->stopping = false;
         Event::wait();
     }
 
@@ -127,11 +154,13 @@ class EventLoop implements EventLoopInterface
         }
         $this->stopping = true;
 
-        // 先取消所有协程，再等待其退出，避免 Event::exit() 后协程仍持有资源
+        $currentId = Coroutine::getCid();
         foreach (Coroutine::listCoroutines() as $coroutine) {
+            if ($coroutine === $currentId) {
+                continue;
+            }
             Coroutine::cancel($coroutine);
         }
-        usleep(200000);
         Event::exit();
     }
 
@@ -161,7 +190,7 @@ class EventLoop implements EventLoopInterface
     {
         if (isset($this->readEvents[$fd])) {
             [$func, $args] = $this->readEvents[$fd];
-            $this->safeCall($func, $args);
+            $this->safeCall($fd, self::TYPE_READ, $func, $args);
         }
     }
 
@@ -172,25 +201,69 @@ class EventLoop implements EventLoopInterface
     {
         if (isset($this->writeEvents[$fd])) {
             [$func, $args] = $this->writeEvents[$fd];
-            $this->safeCall($func, $args);
+            $this->safeCall($fd, self::TYPE_WRITE, $func, $args);
         }
     }
 
     /**
-     * 在独立协程中安全地调用用户回调，异常交给错误处理器。
+     * 在独立协程中安全地调用用户回调，同一 fd 的回调串行执行，异常交给错误处理器。
+     * 读写事件分开记录，唤醒时复用当前注册的回调，避免读事件吞掉写事件。
      */
-    protected function safeCall(callable $func, array $args = []): void
+    protected function safeCall(int $fd, int $type, callable $func, array $args = []): void
     {
-        Coroutine::create(function () use ($func, $args): void {
+        if (isset($this->running[$fd])) {
+            // 上一次回调尚未结束，按事件类型标记待处理
+            $this->pending[$fd][$type] = true;
+            return;
+        }
+
+        $this->running[$fd] = true;
+        Coroutine::create(function () use ($fd, $func, $args): void {
+            $currentFunc = $func;
+            $currentArgs = $args;
             try {
-                $func(...$args);
-            } catch (Throwable $e) {
-                if ($this->errorHandler === null) {
-                    echo $e;
-                } else {
-                    ($this->errorHandler)($e);
+                while (true) {
+                    try {
+                        $currentFunc(...$currentArgs);
+                    } catch (CanceledException $e) {
+                        throw $e;
+                    } catch (Throwable $e) {
+                        $this->handleError($e);
+                    }
+
+                    if ($this->stopping || empty($this->pending[$fd])) {
+                        break;
+                    }
+
+                    $nextType = (int) array_key_first($this->pending[$fd]);
+                    unset($this->pending[$fd][$nextType]);
+
+                    // 事件类型对应的回调可能已被移除，跳过即可
+                    $next = $nextType === self::TYPE_READ
+                        ? ($this->readEvents[$fd] ?? null)
+                        : ($this->writeEvents[$fd] ?? null);
+                    if ($next === null) {
+                        continue;
+                    }
+                    [$currentFunc, $currentArgs] = $next;
                 }
+            } finally {
+                unset($this->running[$fd], $this->pending[$fd]);
             }
         });
+    }
+
+    /**
+     * @param Throwable $e
+     * @return void
+     */
+    protected function handleError(Throwable $e): void
+    {
+        if ($this->errorHandler === null) {
+            println(format_exception($e));
+            return;
+        }
+
+        ($this->errorHandler)($e);
     }
 }

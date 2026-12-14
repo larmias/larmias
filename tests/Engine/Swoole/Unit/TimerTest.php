@@ -98,4 +98,50 @@ class TimerTest extends TestCase
         });
         self::assertGreaterThanOrEqual(0.008, $elapsed);
     }
+
+    public function testActiveCountTracksTickUntilDeleted(): void
+    {
+        $before = Timer::getActiveCount();
+        $counts = [];
+
+        \Swoole\Coroutine\run(function () use (&$counts) {
+            $timer = new Timer();
+            $timerId = $timer->tick(60000, fn () => null);
+            $counts['created'] = Timer::getActiveCount();
+            $timer->del($timerId);
+            $counts['deleted'] = Timer::getActiveCount();
+        });
+
+        self::assertSame($before + 1, $counts['created']);
+        self::assertSame($before, $counts['deleted']);
+    }
+
+    public function testActiveCountReleasesAfterOneShotFires(): void
+    {
+        $before = Timer::getActiveCount();
+        $fired = false;
+        $counts = [];
+
+        \Swoole\Coroutine\run(function () use (&$fired, &$counts) {
+            $timer = new Timer();
+            $timer->after(10, function () use (&$fired) {
+                $fired = true;
+            });
+            $counts['created'] = Timer::getActiveCount();
+            \Swoole\Coroutine::sleep(0.03);
+            $counts['fired'] = Timer::getActiveCount();
+        });
+
+        self::assertTrue($fired);
+        self::assertSame($before + 1, $counts['created']);
+        self::assertSame($before, $counts['fired']);
+    }
+
+    public function testSleepFallsBackOutsideCoroutine(): void
+    {
+        $timer = new Timer();
+        $start = microtime(true);
+        $timer->sleep(0.01);
+        self::assertGreaterThanOrEqual(0.005, microtime(true) - $start);
+    }
 }

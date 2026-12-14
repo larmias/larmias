@@ -1,6 +1,11 @@
 <?php
 
+declare(strict_types=1);
+
 use Larmias\Coroutine\Coroutine;
+use Larmias\Engine\Timer;
+use Larmias\Engine\WorkerMan\Driver;
+use Workerman\Events\Fiber;
 
 $app = require __DIR__ . '/../app.php';
 
@@ -9,15 +14,15 @@ $app = require __DIR__ . '/../app.php';
     $value = '';
     $coId = Coroutine::id();
     Coroutine::create(function () use (&$value, $coId) {
-        \Larmias\Engine\Timer::sleep(1);
+        Timer::sleep(1);
         $value = date('Y-m-d H:i:s') . PHP_EOL;
         Coroutine::resume($coId);
     });
     Coroutine::yield();
     echo $value . PHP_EOL;
 }, [
-    'driver' => Larmias\Engine\WorkerMan\Driver::class,
+    'driver' => Driver::class,
     'settings' => [
-        'event_loop_class' => \Workerman\Events\Fiber::class,
-    ]
+        'event_loop_class' => Fiber::class,
+    ],
 ]);

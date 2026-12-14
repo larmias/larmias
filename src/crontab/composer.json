@@ -17,7 +17,13 @@
     "require": {
         "php": ">=8.1",
         "larmias/contracts": "^1.0",
+        "larmias/lock": "^1.0",
+        "larmias/support": "^1.0",
         "opis/closure": "^4.5"
+    },
+    "suggest": {
+        "larmias/engine": "Required to run crontab tasks in a worker process.",
+        "larmias/task": "Required by TaskWorkerExecutor to run crontab tasks asynchronously."
     },
     "autoload": {
         "psr-4": {

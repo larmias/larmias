@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larmias\Engine\WorkerMan\Http;
 
 use Larmias\Contracts\Http\RequestInterface;
+use Workerman\Connection\TcpConnection;
 use Workerman\Protocols\Http\Request as WorkerRequest;
 use RuntimeException;
 use function strtolower;
@@ -61,15 +62,28 @@ class Request implements RequestInterface
      */
     public function server(?string $key = null, mixed $default = null): mixed
     {
-        $server = [];
-        foreach ($_SERVER as $name => $value) {
-            $server[strtolower($name)] = $value;
+        $server = [
+            'request_method' => $this->method(),
+            'request_uri' => $this->uri(),
+            'query_string' => $this->queryString(),
+            'server_protocol' => 'HTTP/' . $this->protocolVersion(),
+            'https' => $this->schema() === 'https' ? 'on' : 'off',
+            'http_host' => (string)$this->header('host', ''),
+        ];
+
+        $connection = $this->request->connection ?? null;
+        if ($connection instanceof TcpConnection) {
+            $server['remote_addr'] = $connection->getRemoteIp();
+            $server['remote_port'] = $connection->getRemotePort();
+            $server['server_addr'] = $connection->getLocalIp();
+            $server['server_port'] = $connection->getLocalPort();
         }
 
         if ($key === null) {
             return $server;
         }
-        return $server[$key] ?? $default;
+
+        return $server[strtolower($key)] ?? $default;
     }
 
     /**
@@ -130,7 +144,12 @@ class Request implements RequestInterface
      */
     public function schema(): string
     {
-        return $this->request->connection->transport === 'ssl' ? 'https' : 'http';
+        $connection = $this->request->connection ?? null;
+        if ($connection instanceof TcpConnection) {
+            return $connection->transport === 'ssl' ? 'https' : 'http';
+        }
+
+        return strtolower((string)$this->header('x-forwarded-proto', 'http')) === 'https' ? 'https' : 'http';
     }
 
     /**

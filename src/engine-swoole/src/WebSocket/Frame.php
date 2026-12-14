@@ -13,9 +13,9 @@ class Frame implements FrameInterface
     {
     }
 
-    public static function from(SwooleFrame $frame): static
+    public static function from(SwooleFrame $frame): self
     {
-        return new static($frame->fd, $frame->data, $frame->opcode, $frame->finish);
+        return new self($frame->fd, $frame->data, $frame->opcode, $frame->finish);
     }
 
     public function getFd(): int

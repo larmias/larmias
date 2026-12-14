@@ -5,14 +5,11 @@ declare(strict_types=1);
 namespace Larmias\Engine\Swoole\Http;
 
 use Larmias\Contracts\Tcp\ConnectionInterface;
-use Larmias\Engine\Swoole\Concerns\HasTcpConnection;
 use Swoole\Coroutine\Socket;
 use Closure;
 
 class Connection implements ConnectionInterface
 {
-    use HasTcpConnection;
-
     public ?Closure $onClose = null;
 
     public function __construct(protected Socket $socket)

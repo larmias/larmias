@@ -26,6 +26,5 @@ class WorkerManServiceProvider implements ServiceProviderInterface
 
     public function boot(): void
     {
-        // TODO: Implement boot() method.
     }
 }

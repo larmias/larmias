@@ -111,7 +111,7 @@ class PgsqlBuilder extends Builder
      */
     public function parseLimit(?int $limit, ?int $offset = null): string
     {
-        if (! $limit && ! $offset) {
+        if ($limit === null && ($offset === null || $offset === 0)) {
             return '';
         }
 
@@ -119,13 +119,13 @@ class PgsqlBuilder extends Builder
             throw new QueryException('Limit and offset cannot be negative');
         }
 
-        if (! $offset) {
+        if ($offset === null || $offset === 0) {
             $this->bind($limit);
 
             return $this->buildLimit('?');
         }
 
-        if (! $limit) {
+        if ($limit === null) {
             // 只限制偏移时用 LIMIT ALL 占位，保证 OFFSET 的绑定位置
             $this->bind($offset);
 

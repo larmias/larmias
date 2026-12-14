@@ -24,7 +24,7 @@ composer require larmias/json-rpc
 php bin/larmias vendor:publish
 ```
 
-配置模板 `config/jsonRpc.php`：
+配置模板 `config/jsonRpc.php`（Provider 的 `boot()` 已登记发布路径）：
 
 ```php
 <?php
@@ -34,7 +34,9 @@ use Larmias\JsonRpc\Protocol\FrameProtocol;
 return [
     'host' => '127.0.0.1',
     'port' => 2000,
-    'timeout' => 3,          // 连接超时（秒）
+    'timeout' => 3,                 // 连接/发送超时（秒）
+    'recv_timeout' => 3,            // 接收响应超时（秒）
+    'max_package_size' => 2 * 1024 * 1024, // 单帧上限，防止异常长度耗尽内存
     'protocol' => FrameProtocol::class,
 ];
 ```
@@ -45,10 +47,13 @@ return [
 | --- | --- | --- |
 | `host` | `127.0.0.1` | 服务端地址 |
 | `port` | `2000` | 服务端端口 |
-| `timeout` | `3` | 连接超时（秒） |
-| `recv_timeout` | `0` | 接收响应超时（秒），建议显式设置，避免永久等待 |
-| `protocol` | `FrameProtocol::class` | 帧协议，客户端构造时默认设为该类，配置可覆盖 |
+| `timeout` | `3` | 连接/发送超时（秒） |
+| `recv_timeout` | `3` | 接收响应超时（秒） |
+| `max_package_size` | `2097152` | 单帧最大字节数 |
+| `protocol` | `ProtocolInterface` 绑定实现 | 默认取容器中 `ProtocolInterface` 绑定类的类名，未绑定时回退 `FrameProtocol` |
 | `pool` | `[]` | 底层 TCP 客户端连接池配置 |
+
+> 本组件依赖框架的服务提供者与容器能力，请在 `larmias` 框架应用内使用。
 
 ## 服务端
 
@@ -68,7 +73,7 @@ class UserService
 }
 ```
 
-`params` 数组按顺序作为方法参数传入，参数由调度器解析（支持容器注入）。
+`params` 数组按顺序作为方法参数传入，参数由调度器解析（支持容器注入）。也支持 JSON-RPC 命名参数（`params` 为对象），调度器会按参数名（含下划线命名）绑定；缺失必填参数返回 `-32602`。
 
 ### 注册服务
 
@@ -89,6 +94,11 @@ $collector->register([[UserService::class, 'getUserInfo']]);
 ```
 
 注册后的方法标识为 `类名@方法名`（如 `App\Service\UserService@getUserInfo`），客户端调用时必须使用这个完整标识。
+
+::: tip
+- 未携带 `id` 的请求视为 notification，服务端会执行方法但不回包；
+- 当前不支持 batch（顶层 JSON 数组）请求：非空数组返回数组形态的 `[{"jsonrpc":"2.0","id":null,"error":{"code":-32600,...}}]`，空数组返回单个 `-32600` 错误对象。
+:::
 
 ### 启动 TCP Server
 
@@ -154,8 +164,9 @@ $user = $client->call(App\Service\UserService::class . '@getUserInfo', 1);
 - `$method` 为「类名@方法名」标识，其余参数按顺序作为 `params` 传给服务端方法；
 - 成功时返回 `result`；
 - 响应带 `error` 时抛 `JsonRpcResponseException`，消息为错误 message、code 为错误 code；
-- 连接无响应（返回空）时抛 `JsonRpcResponseException('Service call failed')`；
-- 每次调用都会在同一租约连接内完成请求-响应；协程运行时（Swoole 或 Workerman Fiber）池内连接自动使用异步 IO，不会阻塞 worker。
+- 连接失败、无响应或超时抛 `JsonRpcResponseException('Service call failed')`；
+- 每次调用都会在同一租约连接内完成请求-响应，并按请求 `id` 过滤迟到响应，避免复用连接时把上一次的响应错配给本次调用；
+- 协程运行时（Swoole 或 Workerman Fiber）池内连接自动使用异步 IO，不会阻塞 worker。
 
 ### 发送原始请求
 
@@ -178,15 +189,17 @@ if ($response->getError()) {
 }
 ```
 
+`callRequest()` 会在 `id` 为 `null` 时自动生成一个自增整数 id 用于响应匹配（不会修改传入对象），因此返回的 `Response` 中 `id` 为自动生成的值；需要固定 id 时在构造 `Request` 时显式设置。
+
 ## 消息对象
 
 | 对象 | 构造参数 |
 | --- | --- |
-| `Request` | `string $method`、`array $params = []`、`string $jsonrpc = '2.0'`、`?string $id = null` |
-| `Response` | `mixed $result = []`、`?ErrorInterface $error = null`、`string $jsonrpc = '2.0'`、`?string $id = null` |
-| `Error` | `int $code`、`$message = ''`、`mixed $data = null` |
+| `Request` | `string $method`、`array $params = []`、`string $jsonrpc = '2.0'`、`int\|string\|null $id = null` |
+| `Response` | `mixed $result = null`、`?ErrorInterface $error = null`、`string $jsonrpc = '2.0'`、`int\|string\|null $id = null` |
+| `Error` | `int $code`、`string $message = ''`、`mixed $data = null` |
 
-- `Request` 提供 `getMethod()` / `setMethod()`、`getParams()` / `setParams()`、`getJsonRpc()` / `setJsonRpc()`、`getId()` / `setId()`；
+- `Request` 提供 `getMethod()` / `setMethod()`、`getParams()` / `setParams()`、`getJsonRpc()` / `setJsonRpc()`、`getId()` / `setId()`、`isNotification()`（未携带 `id` 时为 true）；
 - `Response` 提供 `getResult()` / `setResult()`、`getError()` / `setError()`、`getJsonrpc()` / `setJsonrpc()`、`getId()` / `setId()`（注意方法名中 `rpc` 为小写）；
 - `Error` 提供 `getCode()` / `setCode()`、`getMessage()` / `setMessage()`、`getData()` / `setData()`。
 
@@ -212,10 +225,12 @@ interface ParserInterface
 $container->bind(ParserInterface::class, MyParser::class);
 ```
 
-`ProtocolInterface` 默认实现 `FrameProtocol` 继承 `Larmias\Codec\Protocol\FrameProtocol`，以 4 字节大端序长度前缀封装报文，长度包含头部自身。客户端构造时默认使用 `FrameProtocol`，配置中的 `protocol` 可覆盖。
+`ProtocolInterface` 默认实现 `FrameProtocol` 继承 `Larmias\Codec\Protocol\FrameProtocol`，以 4 字节大端序长度前缀封装报文，长度包含头部自身。客户端构造时从容器解析 `ProtocolInterface` 绑定取默认协议类，未绑定时回退 `FrameProtocol`；配置中的 `protocol` 优先级最高。`FrameProtocol` 会拒绝小于 4 字节的非法帧长，并配合 `max_package_size` 限制单帧大小。
 
 ## 异常处理
 
-- `JsonRpcException extends RuntimeException`；`JsonRpcResponseException extends JsonRpcException`，客户端收到错误响应或无响应时抛出。
-- 服务端调度失败（如服务不存在）会生成错误响应：`Service does not exist:xxx`（code 为 `0`）；服务方法抛出的异常，其 `getCode()` / `getMessage()` 会写入响应 `error`（`data` 为 `null`），因此错误码取决于异常对象，而非标准 JSON-RPC 保留码段。
-- 单个请求的解析或调度异常不会导致工作进程退出，服务端会返回错误响应。若构造错误响应本身失败，客户端可能收不到响应，此时 `recv_timeout` 会生效。
+- `JsonRpcException extends RuntimeException`；`JsonRpcResponseException extends JsonRpcException`，客户端收到错误响应、无响应或超时时抛出。
+- 保留错误码定义在 `Larmias\JsonRpc\ErrorCode`：`-32700` 解析错误、`-32600` 无效请求、`-32601` 方法不存在、`-32602` 无效参数、`-32603` 内部错误。
+- 服务端调度失败会生成错误响应：方法不存在为 `-32601`，参数缺失（容器绑定失败）为 `-32602`；服务方法抛出的异常保留其 `getCode()`（非 int code 会转换为 int）与 `getMessage()`，`data` 为 `null`。
+- 单个请求的解析或调度异常不会导致工作进程退出：解析错误返回 `-32700`，未知异常返回 `-32603`；batch 请求返回 `-32600`；notification（无 `id`）不回包。
+- 响应编码失败（如结果包含 resource 或非法 UTF-8）时，服务端会降级为 `-32603 Internal error` 响应，避免客户端只能等待 `recv_timeout`。

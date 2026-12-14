@@ -6,6 +6,8 @@ namespace Larmias\Engine\Swoole\Client;
 
 use Larmias\Contracts\Client\ClientFactoryInterface;
 use Larmias\Contracts\Client\ClientInterface;
+use RuntimeException;
+use function sprintf;
 
 class ClientFactory implements ClientFactoryInterface
 {
@@ -13,7 +15,9 @@ class ClientFactory implements ClientFactoryInterface
     {
         $client = new TcpClient();
 
-        $client->connect($host, $port, $timeout);
+        if (!$client->connect($host, $port, $timeout)) {
+            throw new RuntimeException(sprintf('connect %s:%d failed', $host, $port));
+        }
 
         return $client;
     }

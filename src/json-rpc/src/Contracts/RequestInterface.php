@@ -8,43 +8,30 @@ use JsonSerializable;
 
 interface RequestInterface extends JsonSerializable
 {
-    /**
-     * @return string
-     */
     public function getMethod(): string;
 
-    /**
-     * @param string $method
-     */
     public function setMethod(string $method): void;
 
     /**
-     * @return array
+     * @return array<array-key, mixed>
      */
     public function getParams(): array;
 
     /**
-     * @param array $params
+     * @param array<array-key, mixed> $params
      */
     public function setParams(array $params): void;
 
-    /**
-     * @return string
-     */
     public function getJsonRpc(): string;
 
-    /**
-     * @param string $jsonrpc
-     */
     public function setJsonRpc(string $jsonrpc): void;
 
-    /**
-     * @return string|null
-     */
-    public function getId(): ?string;
+    public function getId(): int|string|null;
+
+    public function setId(int|string|null $id): void;
 
     /**
-     * @param string|null $id
+     * 报文是否携带 id。未携带 id 的请求为 notification，服务端不应回包。
      */
-    public function setId(?string $id): void;
+    public function isNotification(): bool;
 }

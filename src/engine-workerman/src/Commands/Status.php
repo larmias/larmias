@@ -51,9 +51,13 @@ class Status extends Command
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $globalArgv = $GLOBALS['argv'];
-        $GLOBALS['argv'][] = 'status';
-        $this->getApplication()->find('start')->run(new ArrayInput([]), $output);
-        $GLOBALS['argv'] = $globalArgv;
+        // Worker::parseCommand 只保证 argv[1] 被识别为命令，必须覆盖而不是追加
+        $GLOBALS['argv'][1] = 'status';
+        try {
+            $this->getApplication()->find('start')->run(new ArrayInput([]), $output);
+        } finally {
+            $GLOBALS['argv'] = $globalArgv;
+        }
         return self::SUCCESS;
     }
 }

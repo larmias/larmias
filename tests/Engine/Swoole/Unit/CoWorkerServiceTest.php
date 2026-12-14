@@ -19,6 +19,7 @@ use Swoole\Coroutine\Socket;
 use Swoole\Http\Request as SwooleRequest;
 use Swoole\Http\Response as SwooleResponse;
 use Swoole\Timer;
+use Throwable;
 
 #[Group('engine')]
 /**
@@ -198,5 +199,10 @@ class ServiceWorker implements WorkerInterface
     public function getWorkerNum(): int
     {
         return $this->workerNum;
+    }
+
+    public function printException(Throwable $e): void
+    {
+        $this->lifecycle[] = 'exception:' . $e->getMessage();
     }
 }

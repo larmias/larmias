@@ -94,4 +94,20 @@ class ContextTest extends TestCase
         self::assertFalse($result['has']);
         self::assertSame('default', $result['get']);
     }
+
+    public function testNonCoroutineFallbackKeepsValues(): void
+    {
+        $context = new Context(new Coroutine());
+
+        self::assertFalse($context->inCoroutine());
+        self::assertFalse($context->has('key'));
+        self::assertSame('value', $context->set('key', 'value'));
+        self::assertTrue($context->has('key'));
+        self::assertSame('value', $context->get('key'));
+        self::assertSame('value', $context->remember('key', fn () => 'other'));
+
+        $context->destroy('key');
+        self::assertFalse($context->has('key'));
+        self::assertSame('default', $context->get('key', 'default'));
+    }
 }

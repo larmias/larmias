@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larmias\Engine\WorkerMan\Tcp;
 
+use Larmias\Engine\Constants;
 use Larmias\Engine\Constants\Event;
 use Larmias\Engine\WorkerMan\Server as BaseServer;
 use Workerman\Connection\TcpConnection;
@@ -27,7 +28,10 @@ class Server extends BaseServer
             $connection = new Connection($tcpConnection);
             $this->trigger(Event::ON_CONNECT, [$connection]);
         } catch (Throwable $e) {
-            $this->handleException($e);
+            $this->logException($e);
+            $tcpConnection->close();
+        } finally {
+            $this->clearContext();
         }
     }
 
@@ -43,7 +47,9 @@ class Server extends BaseServer
             $connection = new Connection($tcpConnection);
             $this->trigger(Event::ON_RECEIVE, [$connection, $data]);
         } catch (Throwable $e) {
-            $this->handleException($e);
+            $this->logException($e);
+        } finally {
+            $this->clearContext();
         }
     }
 
@@ -57,7 +63,9 @@ class Server extends BaseServer
             $connection = new Connection($tcpConnection);
             $this->trigger(Event::ON_CLOSE, [$connection]);
         } catch (Throwable $e) {
-            $this->handleException($e);
+            $this->logException($e);
+        } finally {
+            $this->clearContext();
         }
     }
 
@@ -67,7 +75,10 @@ class Server extends BaseServer
      */
     protected function applyConnectionOptions(TcpConnection $tcpConnection): void
     {
-        $maxPackageSize = (int)$this->getSettings('max_package_size', 0);
+        $maxPackageSize = (int)$this->getSettings(Constants::OPTION_PACKAGE_MAX_LENGTH, 0);
+        if ($maxPackageSize <= 0) {
+            $maxPackageSize = (int)$this->getSettings('max_package_size', 0);
+        }
         if ($maxPackageSize > 0) {
             $tcpConnection->maxPackageSize = $maxPackageSize;
         }

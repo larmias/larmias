@@ -5,15 +5,20 @@ declare(strict_types=1);
 namespace Larmias\Engine\Swoole;
 
 use Larmias\Contracts\ContextInterface;
-use Larmias\Contracts\Coroutine\CoroutineInterface;
 use Closure;
 
 class Context implements ContextInterface
 {
     /**
-     * @param CoroutineInterface $coroutine
+     * 非协程环境下使用的进程内上下文
+     * @var array
      */
-    public function __construct(protected CoroutineInterface $coroutine)
+    protected array $local = [];
+
+    /**
+     * @param Coroutine $coroutine
+     */
+    public function __construct(protected Coroutine $coroutine)
     {
     }
 
@@ -25,7 +30,8 @@ class Context implements ContextInterface
      */
     public function get(string $id, mixed $default = null, ?int $cid = null): mixed
     {
-        return $this->coroutine->getContextFor($cid)[$id] ?? $default;
+        $context = $this->coroutine->getContextFor($cid);
+        return $context === null ? ($this->local[$id] ?? $default) : ($context[$id] ?? $default);
     }
 
     /**
@@ -36,7 +42,12 @@ class Context implements ContextInterface
      */
     public function set(string $id, mixed $value, ?int $cid = null): mixed
     {
-        $this->coroutine->getContextFor($cid)[$id] = $value;
+        $context = $this->coroutine->getContextFor($cid);
+        if ($context === null) {
+            $this->local[$id] = $value;
+        } else {
+            $context[$id] = $value;
+        }
         return $value;
     }
 
@@ -62,7 +73,8 @@ class Context implements ContextInterface
      */
     public function has(string $id, ?int $cid = null): bool
     {
-        return isset($this->coroutine->getContextFor($cid)[$id]);
+        $context = $this->coroutine->getContextFor($cid);
+        return $context === null ? isset($this->local[$id]) : isset($context[$id]);
     }
 
     /**

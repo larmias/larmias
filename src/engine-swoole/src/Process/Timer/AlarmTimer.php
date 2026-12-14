@@ -7,7 +7,10 @@ namespace Larmias\Engine\Swoole\Process\Timer;
 use Larmias\Contracts\SignalHandlerInterface;
 use Larmias\Contracts\TimerInterface;
 use InvalidArgumentException;
+use RuntimeException;
 use Throwable;
+use function ceil;
+use function max;
 
 class AlarmTimer implements TimerInterface
 {
@@ -31,12 +34,15 @@ class AlarmTimer implements TimerInterface
      */
     public function __construct(protected SignalHandlerInterface $signalHandler)
     {
+        if (!$this->signalHandler->isSupportSignal()) {
+            throw new RuntimeException('AlarmTimer requires pcntl signal support.');
+        }
         $this->signalHandler->onSignal(SIGALRM, [$this, 'signalHandle']);
     }
 
     /**
      * 定时器间隔触发
-     * @param int $duration
+     * @param int $duration 毫秒，pcntl_alarm 只有秒级精度，向上取整
      * @param callable $func
      * @param array $args
      * @return integer
@@ -48,7 +54,7 @@ class AlarmTimer implements TimerInterface
 
     /**
      * 定时器延时触发 只触发一次
-     * @param int $duration
+     * @param int $duration 毫秒，pcntl_alarm 只有秒级精度，向上取整
      * @param callable $func
      * @param array $args
      * @return integer
@@ -108,19 +114,19 @@ class AlarmTimer implements TimerInterface
      */
     protected function add(int $time, callable $func, array $args, bool $persistent = true): int
     {
-        $time = intval($time / 1000);
         if ($time <= 0) {
-            throw new InvalidArgumentException("timer interval time must be greater than 0");
+            throw new InvalidArgumentException('timer interval time must be greater than 0');
         }
+        $seconds = max(1, (int)ceil($time / 1000));
         if (empty($this->tasks)) {
             pcntl_alarm(1);
         }
         $this->timerId = $this->timerId === PHP_INT_MAX ? 1 : ++$this->timerId;
-        $runTime = time() + $time;
+        $runTime = time() + $seconds;
         if (!isset($this->tasks[$runTime])) {
             $this->tasks[$runTime] = [];
         }
-        $this->tasks[$runTime][$this->timerId] = [$func, $args, $persistent, $time];
+        $this->tasks[$runTime][$this->timerId] = [$func, $args, $persistent, $seconds];
         $this->taskStatus[$this->timerId] = true;
         return $this->timerId;
     }
@@ -142,10 +148,10 @@ class AlarmTimer implements TimerInterface
                 continue;
             }
             foreach ($tasks as $timerId => $task) {
-                [$func, $args, $persistent, $time] = $task;
-                $func($args, $timerId);
+                [$func, $args, $persistent, $seconds] = $task;
+                $func($timerId, ...$args);
                 if ($persistent && isset($this->taskStatus[$timerId])) {
-                    $newRuntime = time() + $time;
+                    $newRuntime = time() + $seconds;
                     if (!isset($this->tasks[$newRuntime])) {
                         $this->tasks[$newRuntime] = [];
                     }

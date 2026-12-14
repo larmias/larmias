@@ -14,6 +14,7 @@ use Larmias\Engine\Swoole\Server;
 use Larmias\Engine\Swoole\Tcp\Connection;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use Swoole\Coroutine\Server\Connection as SwooleTcpConnection;
 use WeakMap;
 
@@ -129,17 +130,57 @@ class ServerBehaviorTest extends TestCase
             $raw = $this->createMock(SwooleTcpConnection::class);
             $connection = new Connection(42, $raw);
 
-            $result['processingBefore'] = $connection->processing;
+            $result['before'] = $server->heartbeatOf($connection);
             $server->connHeartbeatCheck($connection);
-            $result['processingAfter'] = $connection->processing;
-            $result['heartbeatTime'] = $connection->lastHeartbeatTime;
+            $result['after'] = $server->heartbeatOf($connection);
             $result['joined'] = $server->isJoined($connection);
         });
 
-        self::assertFalse($result['processingBefore']);
-        self::assertTrue($result['processingAfter']);
-        self::assertGreaterThan(0, $result['heartbeatTime']);
+        self::assertNull($result['before']);
+        self::assertIsArray($result['after']);
+        self::assertTrue($result['after']['processing']);
+        self::assertGreaterThan(0, $result['after']['last']);
         self::assertTrue($result['joined']);
+    }
+
+    public function testConnHeartbeatCheckSkipsWhenDisabled(): void
+    {
+        $result = [];
+        \Swoole\Coroutine\run(function () use (&$result) {
+            $server = $this->makeServerWithMap([]);
+            $raw = $this->createMock(SwooleTcpConnection::class);
+            $connection = new Connection(42, $raw);
+
+            $server->connHeartbeatCheck($connection);
+            $result['meta'] = $server->heartbeatOf($connection);
+            $result['joined'] = $server->isJoined($connection);
+        });
+
+        self::assertNull($result['meta']);
+        self::assertFalse($result['joined']);
+    }
+
+    public function testTrackIdleAndMarkProcessed(): void
+    {
+        $result = [];
+        \Swoole\Coroutine\run(function () use (&$result) {
+            $server = $this->makeServerWithMap(['open_heartbeat_check' => true]);
+            $connection = new Connection(7, $this->createMock(SwooleTcpConnection::class));
+
+            $server->trackIdleConnection($connection);
+            $result['idle'] = $server->heartbeatOf($connection);
+
+            $server->connHeartbeatCheck($connection);
+            $result['processing'] = $server->heartbeatOf($connection);
+
+            $server->markConnectionProcessed($connection);
+            $result['processed'] = $server->heartbeatOf($connection);
+        });
+
+        self::assertIsArray($result['idle']);
+        self::assertFalse($result['idle']['processing']);
+        self::assertTrue($result['processing']['processing']);
+        self::assertFalse($result['processed']['processing']);
     }
 
     public function testStartAndShutdownCallbacks(): void
@@ -161,6 +202,28 @@ class ServerBehaviorTest extends TestCase
         self::assertTrue($shutdown);
     }
 
+    public function testInitServerRequiresCoroutineContext(): void
+    {
+        $server = $this->makeServer([]);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('enable_coroutine');
+        $server->initServer();
+    }
+
+    public function testInitServerSetsWaiterErrorHandler(): void
+    {
+        $server = $this->makeServer([]);
+
+        \Swoole\Coroutine\run(function () use ($server) {
+            $server->initServer();
+            $ref = new \ReflectionProperty($server, 'waiter');
+            $waiter = $ref->getValue($server);
+            self::assertInstanceOf(\Larmias\Engine\Swoole\Coroutine\Waiter::class, $waiter);
+            $waiter->done();
+        });
+    }
+
     /**
      * 构造一个使用 HasHttpServer trait 的 Server 子类，便于验证包装逻辑.
      */
@@ -180,6 +243,11 @@ class ServerBehaviorTest extends TestCase
             {
                 $settings = $this->config->getSettings();
                 return $name === null ? $settings : ($settings[$name] ?? $default);
+            }
+
+            public function getWorkerConfig(): WorkerConfigInterface
+            {
+                return $this->config;
             }
 
             public function process(): void
@@ -206,6 +274,7 @@ class ServerBehaviorTest extends TestCase
             public function __construct(private WorkerConfigInterface $config)
             {
                 $this->connectionMap = new WeakMap();
+                $this->heartbeatMap = new WeakMap();
                 $this->exposedMap = $this->connectionMap;
             }
 
@@ -222,6 +291,11 @@ class ServerBehaviorTest extends TestCase
             public function isJoined($connection): bool
             {
                 return isset($this->connectionMap[$connection]);
+            }
+
+            public function heartbeatOf($connection): ?array
+            {
+                return $this->heartbeatMap[$connection] ?? null;
             }
 
             public function onServerStart(): void

@@ -4,62 +4,59 @@ declare(strict_types=1);
 
 namespace Larmias\Task;
 
+use Closure;
 use Larmias\Contracts\ConfigInterface;
 use Larmias\Contracts\ContainerInterface;
 use Larmias\Task\Client\Connection;
 use Larmias\Task\Contracts\TaskExecutorInterface;
-use Closure;
+use Larmias\Task\Exceptions\TaskException;
 use Throwable;
+
+use function is_array;
 
 class TaskExecutor implements TaskExecutorInterface
 {
-    /**
-     * @var Connection
-     */
     protected Connection $client;
 
     /**
-     * @param ContainerInterface $container
-     * @param ConfigInterface $config
      * @throws Throwable
      */
     public function __construct(protected ContainerInterface $container, protected ConfigInterface $config)
     {
-        $this->client = new Connection($this->container, $this->config->get('task', []));
+        $options = $this->config->get('task', []);
+        $this->client = new Connection($this->container, is_array($options) ? $options : []);
     }
 
     /**
-     * @param string|array|Closure $handler
-     * @param array $args
-     * @return bool
+     * @param array<array-key, mixed>|Closure|string $handler
+     * @param array<array-key, mixed> $args
+     * @throws TaskException
      */
-    public function execute(string|array|Closure $handler, array $args = []): bool
+    public function execute(array|Closure|string $handler, array $args = []): bool
     {
         return $this->task(new Task($handler, $args));
     }
 
     /**
-     * @param string|array|Closure $handler
-     * @param array $args
-     * @return mixed
+     * @param array<array-key, mixed>|Closure|string $handler
+     * @param array<array-key, mixed> $args
+     * @throws Throwable
      */
-    public function syncExecute(string|array|Closure $handler, array $args = []): mixed
+    public function syncExecute(array|Closure|string $handler, array $args = []): mixed
     {
         return $this->syncTask(new Task($handler, $args));
     }
 
     /**
-     * @param Task $task
-     * @return bool
+     * @throws TaskException
      */
     public function task(Task $task): bool
     {
-        return $this->publishTask($task);
+        return $this->publishTask($task, true);
     }
 
     /**
-     * @param Task $task
-     * @return mixed
+     * @throws Throwable
      */
     public function syncTask(Task $task): mixed
     {
@@ -67,17 +64,34 @@ class TaskExecutor implements TaskExecutorInterface
     }
 
     /**
-     * @param Task $task
-     * @param bool $async
-     * @return mixed
+     * @throws Throwable
      */
     public function publishTask(Task $task, bool $async = true): mixed
     {
-        $this->client->publish($task, function () use ($async, $task) {
-            if ($async) {
-                $this->client->syncWait->done($task->getId(), true);
+        if ($async) {
+            return $this->client->publish($task);
+        }
+
+        if (! $this->client->canWait()) {
+            throw new TaskException('syncTask() requires a coroutine context');
+        }
+
+        $taskId = $task->getId();
+        $this->client->prepareWait($taskId);
+        try {
+            if (! $this->client->publish($task)) {
+                throw new TaskException('Failed to publish task: ' . $taskId);
             }
-        });
-        return $this->client->syncWait->wait($task->getId());
+        } catch (Throwable $e) {
+            $this->client->cancelWait($taskId);
+            throw $e instanceof TaskException ? $e : new TaskException('Failed to publish task: ' . $taskId, 0, $e);
+        }
+
+        return $this->client->waitFor($taskId);
+    }
+
+    public function close(): void
+    {
+        $this->client->close();
     }
 }

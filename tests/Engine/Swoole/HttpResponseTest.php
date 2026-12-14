@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Engine\Swoole;
 
-use BadMethodCallException;
 use Larmias\Engine\Swoole\Http\Response;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -64,40 +63,30 @@ class HttpResponseTest extends TestCase
         self::assertSame($swooleResponse, $response->getSwooleResponse());
     }
 
-    /**
-     * @dataProvider unsupportedMethodProvider
-     */
-    public function testUnsupportedReadMethodsThrow(string $method): void
+    public function testTracksStatusAndHeaders(): void
     {
         $response = new Response(new TestSwooleResponse());
 
-        $this->expectException(BadMethodCallException::class);
-        $this->expectExceptionMessage($method . ' not implement.');
+        $response->header('X-Test', 'yes')
+            ->withHeaders(['X-Multi' => ['a', 'b'], 'X-One' => '1'])
+            ->status(201, 'Created');
 
-        $response->{$method}('X-Test');
-    }
+        self::assertSame(201, $response->getStatusCode());
+        self::assertSame('Created', $response->getReason());
+        self::assertTrue($response->hasHeader('x-test'));
+        self::assertTrue($response->hasHeader('X-Multi'));
+        self::assertSame('yes', $response->getHeader('X-Test'));
+        self::assertSame(['a', 'b'], $response->getHeader('x-multi'));
+        self::assertSame([
+            'x-test' => ['yes'],
+            'x-multi' => ['a', 'b'],
+            'x-one' => ['1'],
+        ], $response->getHeaders());
 
-    public static function unsupportedMethodProvider(): array
-    {
-        return [
-            ['withoutHeader'],
-            ['hasHeader'],
-            ['getHeader'],
-        ];
-    }
-
-    public function testOtherUnsupportedMethodsThrow(): void
-    {
-        $response = new Response(new TestSwooleResponse());
-
-        foreach (['getHeaders', 'getStatusCode', 'getReason'] as $method) {
-            try {
-                $response->{$method}();
-                self::fail($method . ' should throw.');
-            } catch (BadMethodCallException $e) {
-                self::assertSame($method . ' not implement.', $e->getMessage());
-            }
-        }
+        $response->withoutHeader('X-Test');
+        self::assertFalse($response->hasHeader('X-Test'));
+        self::assertSame('', $response->getHeader('X-Test'));
+        self::assertSame('fallback', $response->getHeader('X-Test', 'fallback'));
     }
 }
 

@@ -27,7 +27,9 @@ class Server extends BaseServer
             $connection = new Connection($udpConnection);
             $this->trigger(Event::ON_PACKET, [$connection, $data]);
         } catch (Throwable $e) {
-            $this->handleException($e);
+            $this->logException($e);
+        } finally {
+            $this->clearContext();
         }
     }
 }

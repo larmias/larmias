@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larmias\Engine\WorkerMan;
 
 use Larmias\Contracts\SignalHandlerInterface;
+use function extension_loaded;
 
 class SignalHandler implements SignalHandlerInterface
 {
@@ -40,6 +41,10 @@ class SignalHandler implements SignalHandlerInterface
 
     public function alarm(int $seconds): bool
     {
+        if (!extension_loaded('pcntl')) {
+            return false;
+        }
+
         pcntl_alarm($seconds);
         return true;
     }

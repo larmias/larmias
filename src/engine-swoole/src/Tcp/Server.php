@@ -30,26 +30,33 @@ class Server extends BaseServer
     {
         $this->initServer();
 
+        $reusePort = (bool) $this->getSettings(Constants::OPTION_REUSE_PORT, $this->getWorkerNum() > 1);
         $this->server = new TcpServer($this->getWorkerConfig()->getHost(), $this->getWorkerConfig()->getPort(),
-            $this->getSettings(Constants::OPTION_SSL, false),
-            $this->getSettings(Constants::OPTION_REUSE_PORT, true)
+            (bool)$this->getSettings(Constants::OPTION_SSL, false),
+            $reusePort
         );
 
         $this->server->set($this->getServerSettings());
 
         $protocol = $this->getSettings('protocol');
+        $maxPackageSize = (int)$this->getSettings('max_package_size',
+            (int)$this->getSettings(Constants::OPTION_PACKAGE_MAX_LENGTH, 0));
 
-        $this->server->handle(function (TcpConnection $tcpConnection) use ($protocol) {
+        $this->server->handle(function (TcpConnection $tcpConnection) use ($protocol, $maxPackageSize) {
             try {
                 $connection = new Connection($this->generateId(), $tcpConnection);
+                $connection->onError = function (Throwable $e): void {
+                    $this->printException($e);
+                };
 
                 $connection->setOptions([
                     'protocol' => $protocol,
-                    'max_package_size' => (int)$this->getSettings('max_package_size', 0),
+                    'max_package_size' => $maxPackageSize,
                 ]);
 
                 $connection->startCoRecv();
                 $this->join($connection);
+                $this->trackIdleConnection($connection);
 
                 $this->waiter->add(fn() => $this->trigger(Event::ON_CONNECT, [$connection]));
 
@@ -60,14 +67,17 @@ class Server extends BaseServer
                     }
                     $this->waiter->add(function () use ($connection, $data) {
                         $this->connHeartbeatCheck($connection);
-                        $this->trigger(Event::ON_RECEIVE, [$connection, $data]);
-                        $connection->processing = false;
+                        try {
+                            $this->trigger(Event::ON_RECEIVE, [$connection, $data]);
+                        } finally {
+                            $this->markConnectionProcessed($connection);
+                        }
                     });
                 }
                 $connection->close();
                 $this->waiter->add(fn() => $this->trigger(Event::ON_CLOSE, [$connection]));
             } catch (Throwable $e) {
-                $this->handleException($e);
+                $this->printException($e);
             }
         });
 

@@ -11,6 +11,7 @@ use Larmias\Engine\Constants\Event;
 use Swoole\Http\Request as SwooleRequest;
 use Swoole\Http\Response as SwooleResponse;
 use Swoole\WebSocket\CloseFrame;
+use Swoole\WebSocket\Frame as SwooleFrame;
 use Throwable;
 
 class Server extends BaseServer
@@ -33,6 +34,7 @@ class Server extends BaseServer
 
                 $connection = new Connection($this->generateId(), $request, $response);
                 $this->join($connection);
+                $this->trackIdleConnection($connection);
                 $this->waiter->add(function () use ($connection) {
                     $this->trigger(Event::ON_OPEN, [$connection]);
                 });
@@ -42,12 +44,18 @@ class Server extends BaseServer
                     if ($data === '' || $data === false || $data instanceof CloseFrame) {
                         break;
                     }
+                    if (!$data instanceof SwooleFrame) {
+                        continue;
+                    }
 
                     $this->waiter->add(function () use ($connection, $data) {
                         $frame = Frame::from($data);
                         $this->connHeartbeatCheck($connection);
-                        $this->trigger(Event::ON_MESSAGE, [$connection, $frame]);
-                        $connection->processing = false;
+                        try {
+                            $this->trigger(Event::ON_MESSAGE, [$connection, $frame]);
+                        } finally {
+                            $this->markConnectionProcessed($connection);
+                        }
                     });
                 }
 
@@ -56,7 +64,7 @@ class Server extends BaseServer
                     $this->trigger(Event::ON_CLOSE, [$connection]);
                 });
             } catch (Throwable $e) {
-                $this->handleException($e);
+                $this->printException($e);
             }
         });
 

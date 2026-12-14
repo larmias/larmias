@@ -13,7 +13,7 @@ use Larmias\Facade\AbstractFacade;
  */
 class Locker extends AbstractFacade
 {
-    public static function getFacadeAccessor(): string|object
+    public static function getFacadeAccessor(): object|string
     {
         return LockerInterface::class;
     }

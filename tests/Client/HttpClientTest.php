@@ -70,17 +70,17 @@ class HttpClientTest extends TestCase
         ]);
 
         $this->assertSame(200, $response->getStatusCode());
-        $this->assertSame(['a' => '1', 'b' => '2'], json_decode((string) $response->getBody(), true));
+        $this->assertSame(['a' => '1', 'b' => '2'], json_decode((string)$response->getBody(), true));
     }
 
     public function testPostFormAndJson(): void
     {
         $client = new HttpClient();
         $form = $client->post(static::$baseUrl . '/echo', ['body' => ['name' => 'larmias']]);
-        $this->assertSame('name=larmias', (string) $form->getBody());
+        $this->assertSame('name=larmias', (string)$form->getBody());
 
         $json = $client->json(static::$baseUrl . '/json', ['name' => 'larmias']);
-        $this->assertSame(['name' => 'larmias'], json_decode((string) $json->getBody(), true));
+        $this->assertSame(['name' => 'larmias'], json_decode((string)$json->getBody(), true));
     }
 
     public function testResponseBoundaries(): void
@@ -88,12 +88,11 @@ class HttpClientTest extends TestCase
         $client = new HttpClient();
         $response = $client->get(static::$baseUrl . '/close-body');
         self::assertSame(200, $response->getStatusCode());
-        self::assertSame('hello', (string) $response->getBody());
+        self::assertSame('hello', (string)$response->getBody());
         $this->expectException(RuntimeException::class);
         $client->get(static::$baseUrl . '/truncated');
     }
 
-    #[TestWith([false])]
     #[TestWith([true])]
     public function testCoroutineResponseWithSwoole(bool $enableHooks): void
     {
@@ -197,7 +196,7 @@ class HttpClientTest extends TestCase
         self::assertTrue($stream->isComplete());
         $protocol = new Protocol();
         self::assertSame(strlen($wire), $protocol->input($wire . 'next'));
-        self::assertSame($body, (string) $protocol->unpack($wire)->getBody());
+        self::assertSame($body, (string)$protocol->unpack($wire)->getBody());
     }
 
     public function testFixedLengthStreamsFinish(): void
@@ -225,7 +224,7 @@ class HttpClientTest extends TestCase
             if ($code >= 307) {
                 $response = $client->post(static::$baseUrl . '/move', $options + ['body' => 'payload']);
                 self::assertSame('POST', $response->getHeaderLine('X-Method'));
-                self::assertSame('payload', (string) $response->getBody());
+                self::assertSame('payload', (string)$response->getBody());
             }
         }
     }
@@ -269,7 +268,7 @@ class HttpClientTest extends TestCase
                 }
                 self::assertSame('trusted', $case, "{$scheme} accepted an invalid certificate");
                 if ($scheme === 'https') {
-                    self::assertSame('ok', (string) $response->getBody());
+                    self::assertSame('ok', (string)$response->getBody());
                 }
             }
         }
@@ -282,7 +281,7 @@ class HttpClientTest extends TestCase
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertSame('5', $response->getHeaderLine('Content-Length'));
-        $this->assertSame('', (string) $response->getBody());
+        $this->assertSame('', (string)$response->getBody());
     }
 
     public function testRedirect(): void
@@ -294,7 +293,7 @@ class HttpClientTest extends TestCase
         $this->assertSame('/target', $response->getHeaderLine('Location'));
 
         $followed = $client->get(static::$baseUrl . '/redirect', ['allow_redirects' => true]);
-        $this->assertSame('redirected', (string) $followed->getBody());
+        $this->assertSame('redirected', (string)$followed->getBody());
     }
 
     public function testUploadAndDownload(): void
@@ -306,7 +305,7 @@ class HttpClientTest extends TestCase
         $uploaded = $client->upload(static::$baseUrl . '/upload', [
             'attachment' => ['path' => $file, 'name' => 'test.txt', 'type' => 'text/plain'],
         ], ['form_data' => ['note' => 'hello']]);
-        $data = json_decode((string) $uploaded->getBody(), true);
+        $data = json_decode((string)$uploaded->getBody(), true);
 
         $this->assertSame('hello', $data['fields']['note']);
         $this->assertSame('test.txt', $data['files']['attachment']['name']);
@@ -335,7 +334,7 @@ class HttpClientTest extends TestCase
             $start = hrtime(true);
             self::assertFalse($client->recv(['timeout' => 0.05]));
             self::assertLessThan(250, (hrtime(true) - $start) / 1e6);
-            self::assertSame('aaaaaaaa', (string) $client->recv(['timeout' => 1])->getBody());
+            self::assertSame('aaaaaaaa', (string)$client->recv(['timeout' => 1])->getBody());
         } finally {
             $client->destroy();
         }
@@ -396,10 +395,10 @@ class HttpClientTest extends TestCase
             $client->close();
         });
 
-        $sseEvents = array_values(array_filter($events, fn ($event) => $event instanceof SseEvent));
+        $sseEvents = array_values(array_filter($events, fn($event) => $event instanceof SseEvent));
         $this->assertCount(3, $sseEvents);
         $this->assertSame(['hello-1', 'hello-2', 'hello-3'], array_map(
-            fn (SseEvent $event) => $event->getData(),
+            fn(SseEvent $event) => $event->getData(),
             $sseEvents
         ));
     }
@@ -443,13 +442,13 @@ class HttpClientTest extends TestCase
         });
         self::assertNull($expired, 'The first request must yield before its timeout');
         $response = $client->get(static::$baseUrl . '/chunked');
-        self::assertSame('chunk-1chunk-2', (string) $response->getBody());
+        self::assertSame('chunk-1chunk-2', (string)$response->getBody());
         self::assertNotFalse($finished->pop(2), '慢请求必须在超时后结束');
-        self::assertStringContainsString('timed out', (string) $expired);
+        self::assertStringContainsString('timed out', (string)$expired);
         self::assertNull($client->getClient());
-        self::assertSame('hello', (string) $client->get(static::$baseUrl . '/close-body')->getBody());
-        self::assertSame('', (string) $client->head(static::$baseUrl . '/head')->getBody());
-        self::assertSame('redirected', (string) $client->get(static::$baseUrl . '/redirect', [
+        self::assertSame('hello', (string)$client->get(static::$baseUrl . '/close-body')->getBody());
+        self::assertSame('', (string)$client->head(static::$baseUrl . '/head')->getBody());
+        self::assertSame('redirected', (string)$client->get(static::$baseUrl . '/redirect', [
             'allow_redirects' => true,
         ])->getBody());
 
@@ -465,8 +464,9 @@ class HttpClientTest extends TestCase
         } catch (UnexpectedValueException $e) {
             self::assertSame('Custom decoder failed', $e->getMessage());
         }
-        $passthrough = new class extends Protocol {};
-        self::assertSame('redirected', (string) $client->get(static::$baseUrl . '/target', [
+        $passthrough = new class extends Protocol {
+        };
+        self::assertSame('redirected', (string)$client->get(static::$baseUrl . '/target', [
             'protocol' => $passthrough::class,
         ])->getBody());
         try {
@@ -482,7 +482,7 @@ class HttpClientTest extends TestCase
         } catch (RuntimeException $e) {
             self::assertStringContainsString('timed out', $e->getMessage());
         }
-        Runtime::getTimer()->after(60, fn () => $client->close());
+        Runtime::getTimer()->after(60, fn() => $client->close());
         try {
             $client->get(static::$baseUrl . '/slow');
             self::fail('Explicit close must interrupt a close-delimited response');

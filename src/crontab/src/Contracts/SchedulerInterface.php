@@ -9,25 +9,17 @@ use SplQueue;
 
 interface SchedulerInterface
 {
-    /**
-     * @param Crontab $crontab
-     * @return SchedulerInterface
-     */
     public function add(Crontab $crontab): SchedulerInterface;
 
     /**
-     * @param array $list
-     * @return SchedulerInterface
+     * @param Crontab[] $list
      */
     public function batch(array $list): SchedulerInterface;
 
-    /**
-     * @return void
-     */
     public function run(): void;
 
     /**
-     * @return SplQueue
+     * @return SplQueue<Crontab>
      */
     public function schedule(): SplQueue;
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Engine\Swoole\Unit;
 
+use Larmias\Contracts\Protocol\ProtocolException;
 use Larmias\Contracts\ProtocolInterface;
 use Larmias\Engine\Swoole\Http\Connection as HttpConnection;
 use Larmias\Engine\Swoole\Tcp\Connection as TcpConnection;
@@ -111,5 +112,45 @@ class ConnectionTest extends TestCase
 
         $connection = new HttpConnection($socket);
         self::assertTrue($connection->close());
+    }
+
+    public function testTcpConnectionProtocolErrorClosesChannelAndReports(): void
+    {
+        $result = [];
+        \Swoole\Coroutine\run(function () use (&$result) {
+            $raw = $this->createMock(SwooleTcpConnection::class);
+            $raw->method('recv')->willReturn('abcdef');
+            $raw->method('close')->willReturn(true);
+
+            $protocol = new class implements ProtocolInterface {
+                public function pack(mixed $data): string
+                {
+                    return (string)$data;
+                }
+
+                public function unpack(string $data): mixed
+                {
+                    return $data;
+                }
+
+                public function input(mixed $data): int
+                {
+                    return 8;
+                }
+            };
+
+            $connection = new TcpConnection(1, $raw);
+            $connection->setOptions(['protocol' => $protocol, 'max_package_size' => 4]);
+            $connection->onError = function ($e) use (&$result) {
+                $result['error'] = $e;
+            };
+
+            $connection->startCoRecv();
+            \Swoole\Coroutine::sleep(0.01);
+            $result['data'] = $connection->recv();
+        });
+
+        self::assertInstanceOf(ProtocolException::class, $result['error'] ?? null);
+        self::assertFalse($result['data']);
     }
 }

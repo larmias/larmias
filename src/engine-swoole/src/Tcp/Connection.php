@@ -6,16 +6,21 @@ namespace Larmias\Engine\Swoole\Tcp;
 
 use Larmias\Contracts\Tcp\ConnectionInterface;
 use Larmias\Contracts\ProtocolInterface;
-use Larmias\Engine\Swoole\Concerns\HasTcpConnection;
 use Larmias\Support\ProtocolHandler;
 use Swoole\Coroutine;
+use Swoole\Coroutine\CanceledException;
 use Swoole\Coroutine\Channel;
 use Swoole\Coroutine\Server\Connection as TcpConnection;
+use Throwable;
 use Closure;
 
 class Connection implements ConnectionInterface
 {
-    use HasTcpConnection;
+    /**
+     * 协议解析/接收异常处理器
+     * @var Closure|null
+     */
+    public ?Closure $onError = null;
 
     /**
      * @var ProtocolInterface|null
@@ -70,15 +75,25 @@ class Connection implements ConnectionInterface
     {
         Coroutine::create(function () {
             $protocolHandler = new ProtocolHandler($this->protocol, (int)($this->options['max_package_size'] ?? 0));
-            while (!$this->closed) {
-                $data = $this->connection->recv();
-                if ($data === '' || $data === false) {
-                    $this->channel->push($data);
-                    break;
+            try {
+                while (!$this->closed) {
+                    $data = $this->connection->recv();
+                    if ($data === '' || $data === false) {
+                        $this->channel->push($data);
+                        break;
+                    }
+                    $protocolHandler->handle($data, function (mixed $packageData) {
+                        $this->channel->push($packageData);
+                    });
                 }
-                $protocolHandler->handle($data, function (mixed $packageData) {
-                    $this->channel->push($packageData);
-                });
+            } catch (CanceledException $e) {
+                throw $e;
+            } catch (Throwable $e) {
+                $this->channel->push(false);
+                $this->close();
+                if ($this->onError !== null) {
+                    ($this->onError)($e);
+                }
             }
         });
     }

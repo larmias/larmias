@@ -6,6 +6,7 @@ namespace Larmias\Engine\Swoole\Concerns;
 
 use Larmias\Engine\Constants;
 use Larmias\Engine\Swoole\Coroutine\Waiter;
+use function max;
 
 trait HasWaiter
 {
@@ -14,10 +15,7 @@ trait HasWaiter
     public function initWaiter(?int $timeout = null): void
     {
         if ($timeout === null) {
-            $timeout = intval($this->getWorkerConfig()->getSettings()[Constants::OPTION_MAX_WAIT_TIME] ?? 3);
-            if ($timeout > 0) {
-            	$timeout -= 1;
-            }
+            $timeout = max(0, (int)$this->getSettings(Constants::OPTION_MAX_WAIT_TIME, 3));
         }
         $this->waiter = new Waiter($timeout);
     }

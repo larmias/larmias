@@ -16,6 +16,7 @@ use Larmias\Engine\Swoole\Constants;
 use Larmias\Engine\Swoole\Timer;
 use Swoole\Coroutine;
 use Swoole\Runtime;
+use Throwable;
 
 class Worker extends BaseWorker
 {
@@ -52,9 +53,17 @@ class Worker extends BaseWorker
             Runtime::enableCoroutine();
         }
         $signalHandler = $this->enableCoroutine ? new SignalHandler() : new PcntlSignalHandler();
-        $this->timer = $this->enableCoroutine ? new Timer() : new AlarmTimer($signalHandler);
-        $this->registerSignalHandler($signalHandler);
-        $this->workerPool->trigger(Event::ON_WORKER_START, $this);
+        try {
+            // 定时器/信号初始化失败也按启动失败处理，避免被 master 无限拉起
+            $this->timer = $this->enableCoroutine ? new Timer() : new AlarmTimer($signalHandler);
+            $this->registerSignalHandler($signalHandler);
+            $this->workerPool->trigger(Event::ON_WORKER_START, $this);
+        } catch (Throwable $e) {
+            // 启动失败（端口占用、绑定失败等）交由 master 判定，不自动拉起
+            $this->workerPool->log('Worker#%d startup failed, exit with code %d', $this->id, Constants::EXIT_CODE_STARTUP_FAIL);
+            $this->exit(Constants::EXIT_CODE_STARTUP_FAIL);
+            return;
+        }
         $this->timer->clear();
     }
 
@@ -88,7 +97,11 @@ class Worker extends BaseWorker
 
         $callback = function () {
             $this->workerPool->log('Worker#%d exit timeout, forced exit', $this->id);
+            $currentId = Coroutine::getCid();
             foreach (Coroutine::listCoroutines() as $coroutine) {
+                if ($coroutine === $currentId) {
+                    continue;
+                }
                 Coroutine::cancel($coroutine);
             }
             $this->exit(Constants::EXIT_CODE_FAIL);

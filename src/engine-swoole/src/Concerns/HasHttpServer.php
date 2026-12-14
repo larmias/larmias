@@ -27,9 +27,11 @@ trait HasHttpServer
      */
     public function initHttpServer(): void
     {
+        // 多 worker 同端口监听依赖 SO_REUSEPORT，单 worker 无需开启
+        $reusePort = (bool) $this->getSettings(Constants::OPTION_REUSE_PORT, $this->getWorkerNum() > 1);
         $this->httpServer = new HttpServer($this->getWorkerConfig()->getHost(), $this->getWorkerConfig()->getPort(),
-            $this->getSettings(Constants::OPTION_SSL, false),
-            $this->getSettings(Constants::OPTION_REUSE_PORT, true)
+            (bool)$this->getSettings(Constants::OPTION_SSL, false),
+            $reusePort
         );
 
         $this->httpServer->set($this->getServerSettings());
@@ -42,7 +44,7 @@ trait HasHttpServer
      */
     public function makeRequestAndResponse(SwooleRequest $req, SwooleResponse $resp): array
     {
-        return [new Request($req), new Response($resp)];
+        return [new Request($req, (bool)$this->getSettings(Constants::OPTION_SSL, false)), new Response($resp)];
     }
 
     /**

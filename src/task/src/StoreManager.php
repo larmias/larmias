@@ -4,24 +4,30 @@ declare(strict_types=1);
 
 namespace Larmias\Task;
 
-use Larmias\SharedMemory\StoreManager as BaeStoreManager;
+use Larmias\SharedMemory\StoreManager as BaseStoreManager;
 use Larmias\Task\Contracts\TaskStoreInterface;
 use Larmias\Task\Store\TaskStore;
 use Throwable;
 
-class StoreManager extends BaeStoreManager
+use function array_filter;
+use function array_values;
+
+class StoreManager extends BaseStoreManager
 {
     /**
-     * @return TaskStoreInterface
      * @throws Throwable
      */
     public static function task(): TaskStoreInterface
     {
-        return StoreManager::getStore(__FUNCTION__, function () {
-            if (!isset(static::$container[TaskStoreInterface::class])) {
+        return static::getStore(__FUNCTION__, function () {
+            if (! isset(static::$container[TaskStoreInterface::class])) {
                 static::$container[TaskStoreInterface::class] = TaskStore::class;
             }
-            return new static::$container[TaskStoreInterface::class];
+
+            /** @var class-string<TaskStoreInterface> $class */
+            $class = static::$container[TaskStoreInterface::class];
+
+            return new $class();
         });
     }
 
@@ -30,6 +36,9 @@ class StoreManager extends BaeStoreManager
      */
     public static function tasks(): array
     {
-        return StoreManager::getStores('task');
+        return array_values(array_filter(
+            static::getStores('task'),
+            static fn ($store): bool => $store instanceof TaskStoreInterface
+        ));
     }
 }

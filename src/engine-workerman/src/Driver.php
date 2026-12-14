@@ -16,6 +16,11 @@ use Larmias\Engine\WorkerMan\Udp\Server as UdpServer;
 use Larmias\Engine\WorkerMan\Http\Server as HttpServer;
 use Larmias\Engine\WorkerMan\WebSocket\Server as WebSocketServer;
 use Larmias\Engine\WorkerMan\Scheduler\Factory as SchedulerFactory;
+use RuntimeException;
+use function count;
+use function current;
+use function get_debug_type;
+use function sprintf;
 
 class Driver extends AbstractDriver
 {
@@ -27,8 +32,17 @@ class Driver extends AbstractDriver
         $scheduler = $this->makeScheduler();
 
         if ($scheduler instanceof WorkerScheduler) {
-            $mainWorker = $this->getMainWorker($kernel->getWorkers());
-            $scheduler->addWorker($mainWorker);
+            $workers = $kernel->getWorkers();
+            if ($workers === []) {
+                throw new RuntimeException('No worker configured for MODE_WORKER.');
+            }
+            if (count($workers) > 1) {
+                throw new RuntimeException(sprintf(
+                    'MODE_WORKER only supports a single worker, got %d.',
+                    count($workers)
+                ));
+            }
+            $scheduler->addWorker($this->getMainWorker($workers));
         }
 
         $scheduler->start();
@@ -40,7 +54,17 @@ class Driver extends AbstractDriver
      */
     protected function getMainWorker(array $workers): WorkerInterface
     {
-        return current($workers);
+        $worker = current($workers);
+        if (!$worker instanceof WorkerInterface) {
+            // WorkerScheduler 顺序执行 worker->process()，只有 WORKER_PROCESS 类型能驱动事件循环
+            throw new RuntimeException(sprintf(
+                'MODE_WORKER only supports %s workers, got %s.',
+                Process::class,
+                get_debug_type($worker)
+            ));
+        }
+
+        return $worker;
     }
 
     /**

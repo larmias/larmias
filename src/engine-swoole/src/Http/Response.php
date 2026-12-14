@@ -6,11 +6,27 @@ namespace Larmias\Engine\Swoole\Http;
 
 use Larmias\Contracts\Http\ResponseInterface;
 use Swoole\Http\Response as SwooleResponse;
-use BadMethodCallException;
+use function count;
 use function is_array;
+use function strtolower;
 
 class Response implements ResponseInterface
 {
+    /**
+     * @var int
+     */
+    protected int $statusCode = 200;
+
+    /**
+     * @var string|null
+     */
+    protected ?string $reason = null;
+
+    /**
+     * @var array<string, string[]>
+     */
+    protected array $headers = [];
+
     /**
      * @param SwooleResponse $response
      */
@@ -24,6 +40,9 @@ class Response implements ResponseInterface
     public function header(string $name, mixed $value): ResponseInterface
     {
         $this->response->header($name, $value);
+        foreach ((array)$value as $item) {
+            $this->headers[strtolower($name)][] = (string)$item;
+        }
         return $this;
     }
 
@@ -46,10 +65,13 @@ class Response implements ResponseInterface
 
     /**
      * {@inheritdoc}
+     * 注意：只能移除本地镜像，已经写入 Swoole 响应对象的头仍会发送；
+     * 需要在设置响应头前规划好最终头集合。
      */
     public function withoutHeader(string $name): ResponseInterface
     {
-        throw new BadMethodCallException(__FUNCTION__ . ' not implement.');
+        unset($this->headers[strtolower($name)]);
+        return $this;
     }
 
     /**
@@ -57,15 +79,19 @@ class Response implements ResponseInterface
      */
     public function hasHeader(string $name): bool
     {
-        throw new BadMethodCallException(__FUNCTION__ . ' not implement.');
+        return isset($this->headers[strtolower($name)]);
     }
 
     /**
      * {@inheritdoc}
      */
-    public function getHeader(string $name, $default = null): string|array
+    public function getHeader(string $name, mixed $default = null): string|array
     {
-        throw new BadMethodCallException(__FUNCTION__ . ' not implement.');
+        $values = $this->headers[strtolower($name)] ?? null;
+        if ($values === null) {
+            return (string)$default;
+        }
+        return count($values) === 1 ? $values[0] : $values;
     }
 
     /**
@@ -73,7 +99,7 @@ class Response implements ResponseInterface
      */
     public function getHeaders(): array
     {
-        throw new BadMethodCallException(__FUNCTION__ . ' not implement.');
+        return $this->headers;
     }
 
     /**
@@ -81,6 +107,8 @@ class Response implements ResponseInterface
      */
     public function status(int $statusCode, ?string $reason = null): ResponseInterface
     {
+        $this->statusCode = $statusCode;
+        $this->reason = $reason;
         $this->response->status($statusCode, (string)$reason);
         return $this;
     }
@@ -90,7 +118,7 @@ class Response implements ResponseInterface
      */
     public function getStatusCode(): int
     {
-        throw new BadMethodCallException(__FUNCTION__ . ' not implement.');
+        return $this->statusCode;
     }
 
     /**
@@ -98,7 +126,7 @@ class Response implements ResponseInterface
      */
     public function getReason(): ?string
     {
-        throw new BadMethodCallException(__FUNCTION__ . ' not implement.');
+        return $this->reason;
     }
 
     /**

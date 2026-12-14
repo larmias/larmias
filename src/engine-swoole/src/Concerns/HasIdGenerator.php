@@ -9,9 +9,6 @@ use function class_exists;
 
 /**
  * 连接 ID 生成器。
- *
- * 优先使用 Swoole\Atomic（多 worker 间共享计数）；当前 Swoole 构建不提供该特性时，
- * 退回进程内静态自增。后者只能保证单进程内递增且唯一，不做跨 worker 保证。
  */
 trait HasIdGenerator
 {

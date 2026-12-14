@@ -31,6 +31,7 @@ class Client extends HttpClient implements ClientInterface
      */
     public function request(string $method, string $path = '/', string $contents = '', array $headers = [], string $version = '1.1'): ResponseInterface
     {
+        $this->set_cookie_headers = [];
         $this->setMethod($method);
         $this->setData($contents);
         $this->setHeaders($this->encodeHeaders($headers));
@@ -65,7 +66,7 @@ class Client extends HttpClient implements ClientInterface
 
     /**
      * Swoole engine not support two-dimensional array.
-     * @param string[][] $headers
+     * @param array<string, string|string[]> $headers
      * @return string[]
      */
     private function encodeHeaders(array $headers): array

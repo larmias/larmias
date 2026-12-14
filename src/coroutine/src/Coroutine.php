@@ -21,7 +21,7 @@ use Larmias\Facade\AbstractFacade;
  */
 class Coroutine extends AbstractFacade
 {
-    public static function getFacadeAccessor(): string|object
+    public static function getFacadeAccessor(): object|string
     {
         return CoroutineInterface::class;
     }

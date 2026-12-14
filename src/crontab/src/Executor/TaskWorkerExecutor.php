@@ -4,30 +4,19 @@ declare(strict_types=1);
 
 namespace Larmias\Crontab\Executor;
 
+use Larmias\Contracts\TaskExecutorInterface;
 use Larmias\Crontab\Crontab;
 use Larmias\Crontab\Executor;
-use Larmias\Contracts\TaskExecutorInterface;
 
 class TaskWorkerExecutor extends Executor
 {
-    /**
-     * @var TaskExecutorInterface
-     */
     protected TaskExecutorInterface $taskExecutor;
 
-    /**
-     * @param TaskExecutorInterface $taskExecutor
-     * @return void
-     */
     public function initialize(TaskExecutorInterface $taskExecutor): void
     {
         $this->taskExecutor = $taskExecutor;
     }
 
-    /**
-     * @param Crontab $crontab
-     * @return void
-     */
     public function execute(Crontab $crontab): void
     {
         $this->taskExecutor->execute([static::class, 'runTask'], [
@@ -36,8 +25,7 @@ class TaskWorkerExecutor extends Executor
     }
 
     /**
-     * @param array $data
-     * @return void
+     * @param array<string, mixed> $data
      */
     public function runTask(array $data): void
     {

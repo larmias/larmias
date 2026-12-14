@@ -30,4 +30,10 @@ class Constants
      * @var int
      */
     public const EXIT_CODE_FAIL = 103;
+
+    /**
+     * 启动失败退出码，master 收到后不再自动拉起
+     * @var int
+     */
+    public const EXIT_CODE_STARTUP_FAIL = 104;
 }

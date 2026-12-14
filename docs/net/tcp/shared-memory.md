@@ -69,7 +69,8 @@ Swoole 驱动使用 `Larmias\Codec\Protocol\FrameProtocol`；WorkerMan 驱动同
 | `worker_num` | 必须为 1 |
 | `console_output` | 是否输出控制台日志 |
 | `max_package_size` | 单包最大字节数，0 表示不限制；建议按业务设置 |
-| `persist_file` | 可选，停机快照文件路径；设置后在 `onWorkerStop` 中落盘、启动时恢复 |
+| `persist_file` | 可选，快照文件路径；设置后在 `onWorkerStop` 中落盘、启动时恢复 |
+| `persist_interval` | 可选，周期快照间隔（秒），0 表示只在停机时落盘 |
 | `OPTION_PROTOCOL` | 报文协议，Swoole 用 `FrameProtocol`，WorkerMan 可用 `FrameProtocol` 或 `\Workerman\Protocols\Frame` |
 
 ### 持久化与停机
@@ -78,7 +79,7 @@ Swoole 驱动使用 `Larmias\Codec\Protocol\FrameProtocol`；WorkerMan 驱动同
 
 - 启动时自动加载快照（`unserialize` 本地文件，只应指向可信路径）；
 - 停机前把所有“已投递未确认”的队列消息重新入队，再写快照，避免消息丢失；
-- 快照包含 `str`、`queue`、`channel` 三类内置存储，不包含 task 等其他组件的存储。
+- 快照包含所有已创建且可序列化的存储（`str`、`queue`、`channel` 以及 task 等组件存储）；单个存储不可序列化时会被跳过并记录警告。
 
 ## 认证
 

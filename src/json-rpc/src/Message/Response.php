@@ -10,80 +10,68 @@ use Larmias\JsonRpc\Contracts\ResponseInterface;
 class Response implements ResponseInterface
 {
     public function __construct(
-        protected mixed           $result = [],
+        protected mixed $result = null,
         protected ?ErrorInterface $error = null,
-        protected string          $jsonrpc = '2.0',
-        protected ?string         $id = null,
-    )
-    {
+        protected string $jsonrpc = '2.0',
+        protected int|string|null $id = null,
+    ) {
     }
 
-    /**
-     * @return mixed
-     */
     public function getResult(): mixed
     {
         return $this->result;
     }
 
-    /**
-     * @param mixed $result
-     */
     public function setResult(mixed $result): void
     {
         $this->result = $result;
     }
 
-    /**
-     * @return ErrorInterface|null
-     */
     public function getError(): ?ErrorInterface
     {
         return $this->error;
     }
 
-    /**
-     * @param ErrorInterface|null $error
-     */
     public function setError(?ErrorInterface $error): void
     {
         $this->error = $error;
     }
 
-    /**
-     * @return string
-     */
     public function getJsonrpc(): string
     {
         return $this->jsonrpc;
     }
 
-    /**
-     * @param string $jsonrpc
-     */
     public function setJsonrpc(string $jsonrpc): void
     {
         $this->jsonrpc = $jsonrpc;
     }
 
-    /**
-     * @return string|null
-     */
-    public function getId(): ?string
+    public function getId(): int|string|null
     {
         return $this->id;
     }
 
-    /**
-     * @param string|null $id
-     */
-    public function setId(?string $id): void
+    public function setId(int|string|null $id): void
     {
         $this->id = $id;
     }
 
+    /**
+     * @return array<string, mixed>
+     */
     public function jsonSerialize(): array
     {
-        return get_object_vars($this);
+        $data = [
+            'jsonrpc' => $this->jsonrpc,
+            'id' => $this->id,
+        ];
+        if ($this->error !== null) {
+            $data['error'] = $this->error;
+        } else {
+            $data['result'] = $this->result;
+        }
+
+        return $data;
     }
 }

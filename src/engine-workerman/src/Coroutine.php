@@ -9,7 +9,7 @@ use Larmias\Contracts\Coroutine\CoroutineInterface;
 use Workerman\Coroutine as WorkermanCoroutine;
 use WeakReference;
 use Closure;
-use Workerman\Events\Fiber;
+use Fiber as BaseFiber;
 
 class Coroutine implements CoroutineInterface
 {
@@ -44,6 +44,10 @@ class Coroutine implements CoroutineInterface
 
             public function resume(...$params): void
             {
+                if ($this->co === null) {
+                    return;
+                }
+
                 $this->co->resume(...$params);
             }
 
@@ -85,9 +89,14 @@ class Coroutine implements CoroutineInterface
 
     public function id(): int
     {
-        $id = WorkermanCoroutine::getCurrent()->id();
+        if (!WorkermanCoroutine::isCoroutine()) {
+            return -1;
+        }
+
+        $co = WorkermanCoroutine::getCurrent();
+        $id = $co->id();
         if (!isset($this->map[$id])) {
-            $this->map[$id] = WeakReference::create(WorkermanCoroutine::getCurrent());
+            $this->map[$id] = WeakReference::create($co);
         }
         return $id;
     }
@@ -123,11 +132,11 @@ class Coroutine implements CoroutineInterface
 
     public function isCoroutine(): bool
     {
-        return \Workerman\Coroutine::isCoroutine();
+        return WorkermanCoroutine::isCoroutine();
     }
 
     public function isFiber(): bool
     {
-        return get_class(Worker::getEventLoop()) === Fiber::class;
+        return BaseFiber::getCurrent() !== null;
     }
 }

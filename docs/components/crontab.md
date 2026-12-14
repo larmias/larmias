@@ -44,18 +44,20 @@ return [
 ];
 ```
 
-`enable` 为总开关，关闭后工作进程不会执行调度。`CrontabProcess` 构造时读取配置并批量加入调度器，因此配置变更需重启 worker。
+`enable` 为总开关。发布 `config/crontab.php` 且 `enable` 为 `true`（缺省视为 `true`）时，`CrontabServiceProvider` 会自动注册名为 `crontab` 的工作进程（`timespan=1000`）；未发布配置或 `enable=false` 时不注册进程。`CrontabProcess` 构造时读取配置并加入调度器，因此配置变更需重启 worker（新增进程配置需重新执行服务发现）。
 
 ## Cron 表达式
 
-`Parser::isValid()` 接受 **5 段或 6 段**表达式（仅做格式校验，如 `99 * * * *` 也返回 `true`）：
+`Parser::isValid()` 接受 **5 段或 6 段**表达式，并做严格校验（格式、数值范围、步长均合法才返回 `true`）：
 
 | 段数 | 字段顺序 |
 | --- | --- |
 | 6 段 | 秒 分 时 日 月 周 |
 | 5 段 | 分 时 日 月 周（秒固定为 `0`） |
 
-取值范围：秒/分 `0-59`、时 `0-23`、日 `1-31`、月 `1-12`、周 `0-6`（周日=0）。支持 `*`、`*/n`、`,` 列表、`-` 范围及组合（如 `1-10/2`）。
+取值范围：秒/分 `0-59`、时 `0-23`、日 `1-31`、月 `1-12`、周 `0-7`（周日=0 或 7）。月份与星期支持英文缩写（`JAN`-`DEC`、`SUN`-`SAT`，大小写不敏感）。支持 `*`、`*/n`、`a/n`、`,` 列表、`-` 范围及组合（如 `1-10/2`）。步长 `n` 必须大于 0，越界值（如 `60`、`99`）和 `*/0`、`1//2` 等非法写法返回 `false`。
+
+日与周同时被限定时采用标准 cron 语义：**任一命中即执行**（例如 `0 9 1 * 1` 在每月 1 号或每周一执行）；其余情况按字段全部命中判断。
 
 ```php
 '* * * * *'        // 每分钟
@@ -65,8 +67,8 @@ return [
 '*/10 * * * * *'   // 每 10 秒（6 段）
 ```
 
-- `Parser::parse(string $rule, mixed $startTime = null, DateTimeZone|string|null $timezone = null): array` 返回匹配的时间戳数组；`$startTime` 需为 Unix 时间戳，非数字抛 `InvalidArgumentException`。
-- 表达式格式非法时 `parse()` 抛 `InvalidArgumentException: Invalid cron rule: ...`；格式合法但数值超出范围时返回空数组。
+- `Parser::parse(string $rule, mixed $startTime = null, DateTimeZone|string|null $timezone = null): array` 返回当前分钟内的匹配时间戳数组，秒位以当前分钟起点为基准对齐（如 `*/10 * * * * *` 在 `10:00:37` 返回 `10:00:00/10:00:10/.../10:00:50`）。
+- `$startTime` 需为 Unix 时间戳，非数字抛 `InvalidArgumentException`；表达式非法（格式、越界值或非法步长）时 `parse()` 抛 `InvalidArgumentException: Invalid cron rule: ...`。
 
 ## 创建任务
 
@@ -132,9 +134,9 @@ class TaskHandler
 }
 ```
 
-- 类方法处理器抛出的异常会被捕获并交给 `onException()`，**不会**向外抛出；闭包抛出的异常被直接忽略。
+- 类方法处理器抛出的异常会被捕获并交给 `onException()`；没有可用的 `onException()` 时写入 `LoggerInterface`（容器未绑定日志时为静默忽略），**不会**向外抛出。
 - `onFinish()` / `onException()` 仅对「由容器创建的实例」（类字符串、类数组形式）生效；闭包和现成对象不会触发。
-- 虽然可写 `[TaskHandler::class, 'handle', ['arg1']]`，但第三个元素**不会**传给方法，参数始终为空数组。需要传参请在闭包中捕获，或把参数作为实例属性。
+- `[TaskHandler::class, 'handle', ['arg1']]` 的第三个元素会作为调用参数传入方法；`Class@method` 形式同样支持。
 
 ## 调度器
 
@@ -154,7 +156,10 @@ $queue = $scheduler->schedule(); // 只返回待执行的 SplQueue
 ```
 
 - `add()` 静默忽略任务名为空、表达式为空、处理器为空或表达式非法的任务；同名任务后加入的会覆盖先加入的。
-- `schedule()` 复用的内部队列不会自动清空，连续多次调用且不 `run()` 会导致任务累积。
+- `schedule()` 每次返回新队列，并按「任务名 + 时间戳」去重，同一 occurrence 只入队一次；超过 2 秒的历史时间点不会再回补，避免进程恢复后集中执行。
+- `run()` 同一秒内重复调用只调度一次，即使工作进程的 `process_tick_interval` 很小也不会空转。
+- 单个任务的规则解析或执行异常会被隔离，写入 `LoggerInterface`（容器未绑定时静默忽略），不会中断其他任务或导致 worker 退出；同一非法规则在规则变更前只记录一次。
+- `batch()` 的每一项必须是 `Crontab` 对象，否则抛出 `InvalidArgumentException`。
 
 ## 执行器
 
@@ -174,7 +179,8 @@ $executor->execute($crontab);
 - 仅当任务的 `executeTime` 非空时才执行；按与当前时间的差值延时触发（已过点则立即触发）。
 - `singleton=true`：以 `mutexName` 为锁键，抢到锁才执行。
 - `onOneServer=true`：以 `'mutex:crontab' . sha1(name . rule)` 为锁键，保证多机只有一个节点执行。
-- 两者同时开启时先加 singleton 锁、再加 onOneServer 锁。
+- `mutexExpires` 以秒为单位，传给锁组件时会转换为毫秒（锁组件的 ttl 为毫秒）。
+- 两者同时开启时先加 onOneServer 锁、再加 singleton 锁。
 
 耗时任务可改用 `TaskWorkerExecutor`，把到点任务序列化后投递给[任务组件](./task.md)异步执行。需在容器中覆盖绑定，并确保任务组件与共享内存服务已就绪：
 
@@ -189,17 +195,13 @@ $container->bind(ExecutorInterface::class, TaskWorkerExecutor::class);
 
 ## 工作进程集成
 
-`CrontabProcess` 实现 `OnWorkerHandleInterface`，在 worker 每次 handle 时触发一轮调度：
+`CrontabProcess` 实现 `OnWorkerHandleInterface`，在 worker 每次 handle 时触发一轮调度。`config/crontab.php` 的 `enable` 为 `true` 时，`CrontabServiceProvider::boot()` 会自动注册该进程：
 
 ```php
-use Larmias\Crontab\Process\CrontabProcess;
-
-/** @var CrontabProcess $process */
-$process = $container->get(CrontabProcess::class);
-$process->onWorkerHandle($worker);
+$this->addProcess(CrontabProcess::class, 'crontab', 1, ['timespan' => 1000]);
 ```
 
-构造依赖 `SchedulerInterface` 与 `ConfigInterface`，从 `config('crontab')` 读取 `enable` 与任务列表。将其注册为运行容器的工作进程处理器即可周期调度。
+构造依赖 `SchedulerInterface`、`ParserInterface` 与 `ConfigInterface`，从 `config('crontab')` 读取 `enable` 与任务列表；配置项不是 `Crontab` 对象时抛出 `UnexpectedValueException`，cron 表达式非法时抛出 `InvalidArgumentException`。如需自定义进程名或轮询间隔，可自行调用 `addProcess()` 覆盖。
 
 ## API 速查
 

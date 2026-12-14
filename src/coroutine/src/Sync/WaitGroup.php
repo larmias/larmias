@@ -4,23 +4,23 @@ declare(strict_types=1);
 
 namespace Larmias\Coroutine\Sync;
 
-use Larmias\Contracts\Coroutine\ChannelInterface;
-use Larmias\Contracts\Sync\WaitGroupInterface;
 use BadMethodCallException;
 use InvalidArgumentException;
+use Larmias\Contracts\Coroutine\ChannelFactoryInterface;
+use Larmias\Contracts\Coroutine\ChannelInterface;
+use Larmias\Contracts\Sync\WaitGroupInterface;
 use Larmias\Coroutine\ChannelFactory;
 
 class WaitGroup implements WaitGroupInterface
 {
     protected int $count = 0;
 
-    protected ChannelInterface $channel;
-
     protected bool $waiting = false;
 
-    public function __construct()
+    protected ?ChannelInterface $channel = null;
+
+    public function __construct(protected ?ChannelFactoryInterface $factory = null)
     {
-        $this->channel = ChannelFactory::make();
     }
 
     public function add(int $delta = 1): void
@@ -43,7 +43,7 @@ class WaitGroup implements WaitGroupInterface
         }
         $this->count = $count;
         if ($count === 0 && $this->waiting) {
-            $this->channel->push(true);
+            $this->channel()->push(true);
         }
     }
 
@@ -53,17 +53,25 @@ class WaitGroup implements WaitGroupInterface
             throw new BadMethodCallException('WaitGroup misuse: reused before previous wait has returned');
         }
 
-        if ($this->count > 0) {
-            $this->waiting = true;
-            $done = $this->channel->pop($timeout);
-            $this->waiting = false;
-            return $done;
+        if ($this->count === 0) {
+            return true;
         }
-        return true;
+
+        $this->waiting = true;
+        try {
+            return $this->channel()->pop($timeout) === true;
+        } finally {
+            $this->waiting = false;
+        }
     }
 
     public function count(): int
     {
         return $this->count;
+    }
+
+    private function channel(): ChannelInterface
+    {
+        return $this->channel ??= ($this->factory !== null ? $this->factory->make(1) : ChannelFactory::make(1));
     }
 }

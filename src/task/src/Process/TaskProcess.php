@@ -7,36 +7,37 @@ namespace Larmias\Task\Process;
 use Larmias\Contracts\ConfigInterface;
 use Larmias\Contracts\ContainerInterface;
 use Larmias\Contracts\Worker\OnWorkerStartInterface;
+use Larmias\Contracts\Worker\OnWorkerStopInterface;
 use Larmias\Contracts\Worker\WorkerInterface;
 use Larmias\Task\TaskWorker;
 use Throwable;
 
-class TaskProcess implements OnWorkerStartInterface
+use function is_array;
+
+class TaskProcess implements OnWorkerStartInterface, OnWorkerStopInterface
 {
-    /**
-     * @var TaskWorker
-     */
     protected TaskWorker $taskWorker;
 
     /**
-     * @param ContainerInterface $container
-     * @param WorkerInterface $worker
-     * @param ConfigInterface $config
      * @throws Throwable
      */
     public function __construct(protected ContainerInterface $container, protected WorkerInterface $worker, protected ConfigInterface $config)
     {
-        $this->taskWorker = new TaskWorker($this->container, $this->config->get('task', []));
+        $options = $this->config->get('task', []);
+        $this->taskWorker = new TaskWorker($this->container, is_array($options) ? $options : []);
         $this->taskWorker->setName('task_worker.' . $this->worker->getWorkerId());
     }
 
-
     /**
-     * @param WorkerInterface $worker
-     * @return void
+     * @throws Throwable
      */
     public function onWorkerStart(WorkerInterface $worker): void
     {
         $this->taskWorker->run();
+    }
+
+    public function onWorkerStop(WorkerInterface $worker): void
+    {
+        $this->taskWorker->stop();
     }
 }

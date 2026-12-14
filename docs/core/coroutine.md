@@ -56,7 +56,7 @@ composer require larmias/coroutine
 
 | 函数 | 说明 |
 | --- | --- |
-| `go(callable $callable): int` | 创建协程并返回其 ID，等价于 `Coroutine::create($callable)->getId()` |
+| `go(callable $callable, mixed ...$params): int` | 创建协程并返回其 ID，可透传参数，等价于 `Coroutine::create($callable, ...$params)->getId()` |
 | `defer(callable $callable): void` | 注册协程结束回调 |
 | `channel(int $size = 0): ChannelInterface` | 创建通道 |
 | `parallel(array $callables, int $concurrent = 0): array` | 并发执行一组任务并收集结果 |
@@ -102,7 +102,7 @@ $ch2 = channel();                 // 默认容量 0（驱动内部会至少按 1
 | `isTimeout()` | Swoole 可判断最近一次超时；Workerman 驱动抛 `RuntimeException: Not supported.` |
 
 ::: warning `pop()` 超时的坑
-`pop($timeout)` 超时后返回 `false`，因此不要把 `false` 当作正常的业务数据写入通道后再直接判断。`Waiter` 通过额外的 `isTimeout()` 来区分「超时」与「读到了 false」，但该能力**仅在 Swoole 驱动下可用**；Workerman 驱动调用 `isTimeout()` 会抛异常。
+`pop($timeout)` 超时后返回 `false`，因此不要把 `false` 当作正常的业务数据写入通道后再直接判断。`Waiter` 内部会把结果包装成数组再写入通道，仅用 `false` 判断超时，不再依赖 `isTimeout()`，因此在两个驱动下都能正确区分「超时」与「业务返回 `false`」。
 :::
 
 ::: warning 容量下限
@@ -164,7 +164,8 @@ foreach ($items as $item) {
 
 - `create()` 在通道满时会阻塞，直到有协程结束释放槽位；
 - 协程内抛出的异常会记录到可选的 `LoggerInterface`（构造第二个参数），不会中断其他任务；
-- `limit()` 返回并发上限，`length()` 返回当前运行中数量，`getChannel()` 返回内部通道。
+- `limit()` 返回并发上限，`length()` 返回当前运行中数量，`getChannel()` 返回内部通道；
+- `limit` 为 `0`（默认值）表示不限并发，此时 `length()` 返回当前运行中的协程数，`getChannel()` 返回一个未被内部使用的占位通道。
 
 ## 同步工具
 
@@ -200,7 +201,7 @@ $wg->wait(); // 阻塞直到计数归零
 
 API：`add(int $delta = 1)`、`done()`、`wait(float $timeout = -1): bool`、`count()`。
 
-- `wait($timeout)` 超时返回 `false`（`pop` 超时）；
+- `wait($timeout)` 超时返回 `false`（`pop` 超时），超时后计数会保留，可在 `done()` 后继续复用；
 - misuse 会抛异常：`wait()` 期间调用 `add()`、计数为负、重复 `wait()` 都会抛 `BadMethodCallException` / `InvalidArgumentException`；
 - `Parallel` 内部正是用 `WaitGroup` 等待所有任务完成。
 
@@ -219,13 +220,13 @@ $value = wait(function () {
 
 `wait(?float $timeout)` 语义：
 
-- 闭包返回值作为结果返回；
+- 闭包返回值作为结果返回，`false`、`null` 等返回值都会被正确返回；
 - 闭包抛出的异常会被包装为 `ExceptionThrower`，在调用方重新抛出原异常；
 - 等待超时抛 `WaitTimeoutException`（`Larmias\Contracts\Sync\WaitTimeoutException`），消息形如 `Channel wait failed, reason: Timed out for 3 s`；
 - 默认超时由 `Waiter` 构造参数决定（默认 10 秒），可被 `wait()` 的第二参数覆盖。
 
-::: warning Workerman 驱动下超时路径不可用
-超时判断依赖 `ChannelInterface::isTimeout()`，而 Workerman 驱动的通道实现直接抛 `RuntimeException: Not supported.`；此时不会得到 `WaitTimeoutException`。需要在 Workerman 环境使用超时语义时请自行实现或封装。
+::: tip 超时后的子协程
+超时只会让调用方立即得到 `WaitTimeoutException`，闭包所在的子协程仍会继续执行到结束。若闭包内有长任务，建议自行控制其生命周期。
 :::
 
 ### Locker 与 try_lock
@@ -249,10 +250,11 @@ try {
 }
 ```
 
-- `lock(?string $key = null): bool` / `unlock(?string $key = null): bool`，省略 key 时使用默认键 `larmias_co_lock`；
-- 实现内部维护每个 key 的容量为 1 的通道与引用计数，获取失败时自动释放引用；
-- `lock()` 在通道满时会**阻塞等待**，并非「抢不到就返回 false」，`try_lock()` 的 `RuntimeException('Coroutine lock acquisition failed')` 只在底层通道确实返回失败时触发；
-- `unlock()` 必须与成功的 `lock()` 配对，否则可能对空通道执行阻塞式 `pop()` 或造成引用计数异常。
+- `lock(?string $key = null): bool` / `unlock(?string $key = null): bool`，省略 key（或传空字符串）时使用默认键 `larmias_co_lock`；
+- 实现内部维护每个 key 的容量为 1 的通道、引用计数与当前持有者协程 id；
+- `lock()` 在通道满时会**阻塞等待**，并非「抢不到就返回 false」；同一协程对同一 key 重复加锁会抛 `RuntimeException`（不可重入）；
+- `unlock()` 只有当前持有者协程调用才返回 `true`；未持锁、持有者不匹配时返回 `false`，不会误释放其他协程的锁；
+- `try_lock()` 的 `RuntimeException('Coroutine lock acquisition failed')` 只在底层通道确实返回失败时触发。
 
 ### Once
 
@@ -267,11 +269,7 @@ $executed = once(function () {
 // 第一次 true，后续 false
 ```
 
-未提供 key 时以 `Once` 类名作为 key。注意这是**进程内**的单例语义，多 worker 进程各自独立。
-
-::: warning 省略 key 时所有闭包共享同一标记
-默认 key 固定为 `Larmias\Coroutine\Sync\Once`，与传入的闭包无关。因此 `once($fnA)` 成功后再调用 `once($fnB)` 会直接返回 `false`。不同任务请务必传入不同 key。
-:::
+未提供 key 时，闭包按定义位置（文件与起始行）生成 key，不同闭包互不影响；字符串、数组方法与可调用对象按其自身标识生成 key。注意这是**进程内**的单例语义，多 worker 进程各自独立。
 
 ## 运行环境差异
 

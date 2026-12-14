@@ -5,11 +5,21 @@ declare(strict_types=1);
 namespace Larmias\Engine\Swoole;
 
 use Larmias\Contracts\TimerInterface;
+use Swoole\Coroutine;
 use Swoole\Coroutine\System;
 use Swoole\Timer as SwooleTimer;
+use function array_search;
+use function count;
+use function max;
 
 class Timer implements TimerInterface
 {
+    /**
+     * 所有实例中尚未触发的定时器数量
+     * @var int
+     */
+    protected static int $activeCount = 0;
+
     /**
      * @var int[]
      */
@@ -24,8 +34,8 @@ class Timer implements TimerInterface
      */
     public function tick(int $duration, callable $func, array $args = []): int
     {
-        $timerId = SwooleTimer::tick($duration, $func, $args);
-        $this->timeIds[] = $timerId;
+        $timerId = (int)SwooleTimer::tick($duration, $func, $args);
+        $this->track($timerId);
         return $timerId;
     }
 
@@ -38,8 +48,12 @@ class Timer implements TimerInterface
      */
     public function after(int $duration, callable $func, array $args = []): int
     {
-        $timerId = SwooleTimer::after($duration, $func, $args);
-        $this->timeIds[] = $timerId;
+        $timerId = 0;
+        $timerId = (int)SwooleTimer::after($duration, function (...$callbackArgs) use ($func, &$timerId): void {
+            $this->untrack($timerId);
+            $func(...$callbackArgs);
+        }, $args);
+        $this->track($timerId);
         return $timerId;
     }
 
@@ -49,6 +63,10 @@ class Timer implements TimerInterface
      */
     public function sleep(float $seconds): void
     {
+        if (Coroutine::getCid() < 0) {
+            usleep(max(1, (int)($seconds * 1000000)));
+            return;
+        }
         System::sleep(max(0.001, $seconds));
     }
 
@@ -60,10 +78,7 @@ class Timer implements TimerInterface
     public function del(int $timerId): bool
     {
         $result = SwooleTimer::clear($timerId);
-        $index = array_search($timerId, $this->timeIds, true);
-        if ($index !== false) {
-            unset($this->timeIds[$index]);
-        }
+        $this->untrack($timerId);
         return $result;
     }
 
@@ -76,7 +91,44 @@ class Timer implements TimerInterface
         foreach ($this->timeIds as $timeId) {
             SwooleTimer::clear($timeId);
         }
+        static::$activeCount = max(0, static::$activeCount - count($this->timeIds));
         $this->timeIds = [];
         return true;
+    }
+
+    /**
+     * 尚未触发的用户定时器数量
+     * @return int
+     */
+    public static function getActiveCount(): int
+    {
+        return static::$activeCount;
+    }
+
+    /**
+     * @param int $timerId
+     * @return void
+     */
+    protected function track(int $timerId): void
+    {
+        if ($timerId <= 0) {
+            return;
+        }
+        $this->timeIds[] = $timerId;
+        ++static::$activeCount;
+    }
+
+    /**
+     * @param int $timerId
+     * @return void
+     */
+    protected function untrack(int $timerId): void
+    {
+        $index = array_search($timerId, $this->timeIds, true);
+        if ($index === false) {
+            return;
+        }
+        unset($this->timeIds[$index]);
+        static::$activeCount = max(0, static::$activeCount - 1);
     }
 }

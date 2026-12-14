@@ -10,7 +10,6 @@ use Larmias\Engine\Swoole\Contracts\WorkerInterface;
 use Larmias\Engine\Swoole\Concerns\HasWaiter;
 use Larmias\Engine\Worker as BaseWorker;
 use Larmias\Engine\Constants;
-use Swoole\Coroutine\Channel;
 use Swoole\Process as SwooleProcess;
 use Swoole\Coroutine;
 use Throwable;
@@ -24,23 +23,27 @@ abstract class Worker extends BaseWorker implements WorkerInterface
     use HasWaiter;
 
     /**
-     * @var array
+     * @var bool
      */
-    protected static array $data = [
-        'initBind' => false,
-        'initReset' => false,
-    ];
+    protected bool $initializedBind = false;
+
+    /**
+     * @var bool
+     */
+    protected bool $initializedReset = false;
 
     /**
      * @param int $workerId
      * @return void
+     * @throws Throwable
      */
     public function workerStart(int $workerId): void
     {
         try {
             $this->run($workerId);
         } catch (Throwable $e) {
-            $this->handleException($e);
+            $this->printException($e);
+            throw $e;
         }
     }
 
@@ -52,7 +55,7 @@ abstract class Worker extends BaseWorker implements WorkerInterface
         try {
             $this->stop();
         } catch (Throwable $e) {
-            $this->handleException($e);
+            $this->printException($e);
         }
     }
 
@@ -62,10 +65,10 @@ abstract class Worker extends BaseWorker implements WorkerInterface
      */
     protected function bind(): void
     {
-        if (static::$data['initBind']) {
+        if ($this->initializedBind) {
             return;
         }
-        static::$data['initBind'] = true;
+        $this->initializedBind = true;
         parent::bind();
         $this->container->bindIf([
             HttpClientFactoryInterface::class => HttpClientFactory::class,
@@ -77,10 +80,10 @@ abstract class Worker extends BaseWorker implements WorkerInterface
      */
     protected function reset(): void
     {
-        if (static::$data['initReset']) {
+        if ($this->initializedReset) {
             return;
         }
-        static::$data['initReset'] = true;
+        $this->initializedReset = true;
         parent::reset();
     }
 
@@ -115,15 +118,14 @@ abstract class Worker extends BaseWorker implements WorkerInterface
      */
     public function wait(?Closure $callback = null): void
     {
-        $quit = new Channel(1);
-        Coroutine::create(function () use ($quit) {
+        if (Coroutine::getCid() < 0) {
             while (ProcessManager::isRunning()) {
                 $this->timespan();
             }
-            $quit->close();
-            ProcessManager::end();
-        });
-        $quit->pop();
+        } else {
+            ProcessManager::stopChannel()->pop();
+        }
+
         if ($callback) {
             call_user_func($callback);
         }

@@ -172,10 +172,15 @@ abstract class TestCase extends BaseTestCase
                 $eventLoop->stop();
             }
         });
-        \Workerman\Timer::add($this->coroutineTimeout, static function () use ($eventLoop): void {
-            $eventLoop->stop();
-        }, [], false);
-        $eventLoop->run();
+
+        // 非 Fiber 事件循环下 Coroutine::create 可能同步执行完毕，
+        // 此时再进入 run() 会因 stop() 早于 run() 而永久阻塞
+        if (! $finished) {
+            \Workerman\Timer::add($this->coroutineTimeout, static function () use ($eventLoop): void {
+                $eventLoop->stop();
+            }, [], false);
+            $eventLoop->run();
+        }
 
         if (! $finished) {
             return new RuntimeException(sprintf(

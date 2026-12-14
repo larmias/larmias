@@ -11,6 +11,7 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
 use RuntimeException;
+use Throwable;
 
 /**
  * @internal
@@ -91,14 +92,29 @@ class CoWorkerSchedulerTest extends TestCase
         self::assertSame(1, count(array_filter($events, fn ($e) => $e === 'process')));
     }
 
-    public function testStopMarksProcessManagerNotRunning(): void
+    public function testStopThrowsOutsideRunningScheduler(): void
     {
         $scheduler = new CoWorkerScheduler();
-        ProcessManager::setRunning(true);
 
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('outside the process');
         $scheduler->stop();
+    }
 
-        self::assertFalse(ProcessManager::isRunning());
+    public function testStopMarksProcessManagerNotRunningWhenActive(): void
+    {
+        $scheduler = new CoWorkerScheduler();
+        $ref = new ReflectionProperty(CoWorkerScheduler::class, 'active');
+        $ref->setValue(null, true);
+
+        try {
+            ProcessManager::setRunning(true);
+            $scheduler->stop();
+            self::assertFalse(ProcessManager::isRunning());
+        } finally {
+            $ref->setValue(null, false);
+            ProcessManager::setRunning(true);
+        }
     }
 
     public function testReloadThrows(): void
@@ -144,5 +160,10 @@ class RecordingWorker implements WorkerInterface
     public function getWorkerNum(): int
     {
         return $this->workerNum;
+    }
+
+    public function printException(Throwable $e): void
+    {
+        $this->events[] = 'exception:' . $e->getMessage();
     }
 }

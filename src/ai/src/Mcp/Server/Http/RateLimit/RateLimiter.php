@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Larmias\Ai\Mcp\Server\Http\RateLimit;
 
+use Larmias\Cache\Cache;
+use Larmias\Contracts\Cache\AtomicStringStoreInterface;
 use Larmias\Contracts\CacheInterface;
 
 use function intdiv;
@@ -37,13 +39,17 @@ class RateLimiter
 
         if ($this->cache !== null) {
             $bucket = $this->prefix . $key . ':' . $index;
-            $count = $this->cache->increment($bucket);
+            $store = $this->cache instanceof Cache ? $this->cache->driver() : $this->cache;
+            if ($store instanceof AtomicStringStoreInterface) {
+                do {
+                    $current = $store->readAtomic($bucket);
+                    $count = $current === null ? 1 : (int) $current + 1;
+                } while (! $store->compareAndSwap($bucket, $current, (string) $count, $window));
 
-            if ($count === null || $count === 1) {
-                $this->cache->set($bucket, $count ?? 1, $window);
+                return $count <= $max;
             }
 
-            return ($count ?? 1) <= $max;
+            // 自定义缓存没有 CAS 时退回进程内计数，避免继续使用不安全的覆盖写入。
         }
 
         $state = $this->windows[$key] ?? null;

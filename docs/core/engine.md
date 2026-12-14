@@ -138,13 +138,13 @@ $workerConfig = WorkerConfig::build()
 | `daemonize` | `OPTION_DAEMONIZE` | `false` | 守护进程化 |
 | `worker_num` | `OPTION_WORKER_NUM` | `1` | 每个 worker 展开的进程数，`MODE_WORKER` 下不生效 |
 | `pid_file` / `log_file` / `stdout_file` | `OPTION_PID_FILE` 等 | `null` | pid 文件、日志、stdout 重定向；框架 `run()` 会自动填充 runtime 路径 |
-| `reuse_port` | `OPTION_REUSE_PORT` | `false` | 端口复用（Swoole `enable_reuse_port` / Workerman `reusePort`） |
+| `reuse_port` | `OPTION_REUSE_PORT` | `false`（Swoole `worker_num>1` 时自动开启） | 端口复用（Swoole `enable_reuse_port` / Workerman `reusePort`） |
 | `raw_context` | `OPTION_RAW_CONTEXT` | `[]` | Workerman socket context |
-| `enable_coroutine` | `OPTION_ENABLE_COROUTINE` | `true` | Swoole 子进程协程开关 / Workerman `enableCoroutine` |
-| `package_max_length` | `OPTION_PACKAGE_MAX_LENGTH` | `null` | 最大包长（Workerman 映射到 `TcpConnection::$defaultMaxPackageSize`） |
+| `enable_coroutine` | `OPTION_ENABLE_COROUTINE` | `true` | Swoole 子进程协程开关；Swoole 的服务器类 worker（HTTP/TCP/WebSocket/UDP）必须为 `true`，`false` 仅适用于 `WORKER_PROCESS`。Workerman 驱动没有独立开关，上下文隔离取决于 `event_loop_class` |
+| `package_max_length` | `OPTION_PACKAGE_MAX_LENGTH` | `null` | 最大包长（Swoole 透传 `package_max_length`；协议层校验同时接受 `max_package_size` 作为覆盖值，Workerman 映射到 `TcpConnection::$defaultMaxPackageSize`） |
 | `send_package_max_length` | `OPTION_SEND_PACKAGE_MAX_LENGTH` | `null` | 最大发送缓冲（Workerman `TcpConnection::$defaultMaxSendBufferSize`） |
 | `backlog` | `OPTION_BACKLOG` | `null` | 监听队列长度（Workerman socket context） |
-| `event_loop_class` | `OPTION_EVENT_LOOP_CLASS` | `null` | Workerman 事件循环类，如 `Workerman\Events\Fiber::class` |
+| `event_loop_class` | `OPTION_EVENT_LOOP_CLASS` | `null` | Workerman 事件循环类，如 `Workerman\Events\Fiber::class`。默认由 Workerman 选择 `Select`/`Event`；使用 `Fiber` 时每个回调拥有独立 Fiber 上下文（需额外安装 `revolt/event-loop`） |
 | `process_tick_interval` | `OPTION_PROCESS_TICK_INTERVAL` | `1` | 毫秒；`ON_WORKER_HANDLE` 轮询与 `wait()` 的间隔 |
 | `name` / `process_title` / `process_title_dot` / `app_name` | `OPTION_PROCESS_NAME` 等 | `''` / 回调 / `'.'` / 启动文件名 | 进程标题，由 `BaseCallback::setProcessTitle()` 使用 |
 | `logger` | — | `true` | 是否输出启动/停止日志 |
@@ -190,7 +190,7 @@ $workerConfig = WorkerConfig::build()
 
 - **WorkerPoolScheduler**：按 `worker_num` 把每个 worker 展开成多个子进程，由 master 进程统一管理（fork、信号、pid 文件、异常拉起）。Workerman 驱动通过该调度器调用 `Worker::runAll()`，走原生多进程模型。
 - **CoWorkerScheduler**：用 `Swoole\Coroutine\Scheduler` 在单进程内为每个 worker 创建一个协程（默认 `SWOOLE_HOOK_ALL`）；每个 worker 仅执行一次，`worker_num` 不生效。可通过 `swoole_hook_flags` 覆盖 hook 标志。
-- **WorkerScheduler**（Workerman）：在单进程内依次执行 worker 的 `process()`。注意当前驱动实现**只会将第一个 worker 加入调度器**，因此该模式适合只有一个 `WORKER_PROCESS` 的场景。
+- **WorkerScheduler**（Workerman）：在单进程内依次执行 worker 的 `process()`。由于 `process()` 会阻塞事件循环，该模式**只支持单个 `WORKER_PROCESS` 类型的 worker**；worker 数量大于 1 或类型为 HTTP/TCP/UDP/WebSocket 时会在启动阶段抛出 `RuntimeException`。
 
 ### 行为差异
 
@@ -199,10 +199,10 @@ $workerConfig = WorkerConfig::build()
 | 进程模型 | 多进程（master + N 个 worker 进程） | 单进程 + 协程，worker 间共享内存 |
 | `worker_num` | 生效，按数量展开进程 | 不生效，每个 worker 只执行一次 |
 | `reload()` | 支持，平滑重启 worker | 不支持，抛出 `RuntimeException: Cannot support reloading.` |
-| `stop()` | Swoole 通过 pid 文件向 master 发信号并等待；Workerman 通过 `Worker::command()` | 停止事件循环 / 取消全部协程（Swoole），或停止 Workerman 全局事件循环 |
+| `stop()` | Swoole 通过 pid 文件向 master 发信号并等待；重复停止信号会升级为强制终止；Workerman 通过 `Worker::command()` | 停止事件循环 / 取消全部协程（Swoole），或停止 Workerman 全局事件循环；跨进程调用会抛出 `RuntimeException` |
 | 热更新 `hotUpdate` | 支持 | 自动禁用 |
-| 退出条件 | worker 常驻，master 等待子进程 | 协程执行完毕且无运行中工作时退出 |
-| 异常处理 | Swoole 打印异常后向父进程发 `SIGTERM`，由 master 决定是否拉起；Workerman 调用 `Worker::stopAll()` | 协程内异常被捕获并打印，不中断调度器 |
+| 退出条件 | worker 常驻，master 等待子进程 | 协程执行完毕且无运行中工作（含用户定时器）时退出 |
+| 异常处理 | Swoole 的 worker 启动失败以专用退出码退出，master 不再自动拉起；运行期异常打印后以非零码退出，由 `worker_auto_recover` 决定是否拉起；Workerman 调用 `Worker::stopAll()` | 协程内异常被捕获并打印，不中断调度器 |
 | 适用场景 | HTTP / TCP / WebSocket 等常驻服务 | 命令行任务、一次性脚本、Windows 环境 |
 
 ### 默认模式

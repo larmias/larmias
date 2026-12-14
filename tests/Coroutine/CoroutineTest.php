@@ -7,6 +7,10 @@ namespace LarmiasTest\Coroutine;
 use Larmias\Coroutine\Coroutine;
 use PHPUnit\Framework\Attributes\Group;
 
+/**
+ * @internal
+ * @coversNothing
+ */
 #[Group('engine')]
 class CoroutineTest extends TestCase
 {

@@ -103,16 +103,38 @@ class HttpRequestTest extends TestCase
         self::assertSame('://bad-uri', $request->path());
     }
 
-    public function testMissingProtocolReturnsEmptyStrings(): void
+    public function testMissingProtocolReturnsDefaults(): void
     {
         $swooleRequest = new TestSwooleRequest();
         $swooleRequest->server = [];
 
         $request = new Request($swooleRequest);
 
-        self::assertSame('', $request->schema());
+        self::assertSame('http', $request->schema());
         self::assertSame('', $request->protocolVersion());
         self::assertSame('', $request->uri());
+    }
+
+    public function testSchemaFollowsSslFlagAndForwardedProto(): void
+    {
+        $swooleRequest = new TestSwooleRequest();
+        $swooleRequest->server = [];
+
+        self::assertSame('https', (new Request($swooleRequest, true))->schema());
+
+        $swooleRequest->header = ['x-forwarded-proto' => 'https, http'];
+        self::assertSame('https', (new Request($swooleRequest))->schema());
+    }
+
+    public function testJsonSuffixContentTypeIsDecoded(): void
+    {
+        $swooleRequest = new TestSwooleRequest();
+        $swooleRequest->header = ['content-type' => 'application/problem+json'];
+        $swooleRequest->content = '{"title":"boom"}';
+
+        $request = new Request($swooleRequest);
+
+        self::assertSame('boom', $request->post('title'));
     }
 
     public function testSessionIsNotImplemented(): void

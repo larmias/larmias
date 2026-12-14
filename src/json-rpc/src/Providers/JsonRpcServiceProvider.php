@@ -11,6 +11,7 @@ use Larmias\JsonRpc\Contracts\ServiceCollectorInterface;
 use Larmias\JsonRpc\JsonParser;
 use Larmias\JsonRpc\Protocol\FrameProtocol;
 use Larmias\JsonRpc\ServiceCollector;
+use Throwable;
 
 class JsonRpcServiceProvider extends ServiceProvider
 {
@@ -20,6 +21,16 @@ class JsonRpcServiceProvider extends ServiceProvider
             ServiceCollectorInterface::class => ServiceCollector::class,
             ParserInterface::class => JsonParser::class,
             ProtocolInterface::class => FrameProtocol::class,
+        ]);
+    }
+
+    /**
+     * @throws Throwable
+     */
+    public function boot(): void
+    {
+        $this->publishes(static::class, [
+            __DIR__ . '/../../publish/jsonRpc.php' => $this->app->getConfigPath() . DIRECTORY_SEPARATOR . 'jsonRpc.php',
         ]);
     }
 }

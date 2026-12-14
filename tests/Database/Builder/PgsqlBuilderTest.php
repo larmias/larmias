@@ -67,7 +67,25 @@ class PgsqlBuilderTest extends TestCase
     public function testParseLimitIsEmptyWithoutLimitAndOffset(): void
     {
         $this->assertSame('', (new PgsqlBuilder())->parseLimit(null));
-        $this->assertSame('', (new PgsqlBuilder())->parseLimit(0, 0));
+        $this->assertSame('', (new PgsqlBuilder())->parseLimit(null, 0));
+    }
+
+    public function testParseLimitZeroReturnsNoRows(): void
+    {
+        $builder = new PgsqlBuilder();
+
+        $this->assertSame(' LIMIT ? ', $builder->parseLimit(0));
+        $this->assertSame([0], $builder->getBindings());
+
+        $builder = new PgsqlBuilder();
+
+        $this->assertSame(' LIMIT ? ', $builder->parseLimit(0, 0));
+        $this->assertSame([0], $builder->getBindings());
+
+        $builder = new PgsqlBuilder();
+
+        $this->assertSame(' LIMIT ? OFFSET ? ', $builder->parseLimit(0, 5));
+        $this->assertSame([0, 5], $builder->getBindings());
     }
 
     public function testParseLimitRejectsNegativeValues(): void

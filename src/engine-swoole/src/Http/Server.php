@@ -36,11 +36,12 @@ class Server extends BaseServer
                     $this->socketHeartbeatCheck($socket);
                     [$request, $response] = $this->makeRequestAndResponse($req, $resp);
                     $this->trigger(Event::ON_REQUEST, [$request, $response]);
-                    if (isset($this->connections[$socket->fd])) {
-                        $this->connections[$socket->fd]->processing = false;
-                    }
                 } catch (Throwable $e) {
-                    $this->handleException($e);
+                    $this->printException($e);
+                } finally {
+                    if (isset($this->connections[$socket->fd])) {
+                        $this->markConnectionProcessed($this->connections[$socket->fd]);
+                    }
                 }
             });
         });

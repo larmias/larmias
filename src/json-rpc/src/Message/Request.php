@@ -8,33 +8,34 @@ use Larmias\JsonRpc\Contracts\RequestInterface;
 
 class Request implements RequestInterface
 {
-    public function __construct(
-        protected string  $method,
-        protected array   $params = [],
-        protected string  $jsonrpc = '2.0',
-        protected ?string $id = null,
-    )
-    {
-    }
+    /**
+     * @var bool 报文中是否显式携带 id（区分 notification）
+     */
+    protected bool $hasId = true;
 
     /**
-     * @return string
+     * @param array<array-key, mixed> $params
      */
+    public function __construct(
+        protected string $method,
+        protected array $params = [],
+        protected string $jsonrpc = '2.0',
+        protected int|string|null $id = null,
+    ) {
+    }
+
     public function getMethod(): string
     {
         return $this->method;
     }
 
-    /**
-     * @param string $method
-     */
     public function setMethod(string $method): void
     {
         $this->method = $method;
     }
 
     /**
-     * @return array
+     * @return array<array-key, mixed>
      */
     public function getParams(): array
     {
@@ -42,47 +43,57 @@ class Request implements RequestInterface
     }
 
     /**
-     * @param array $params
+     * @param array<array-key, mixed> $params
      */
     public function setParams(array $params): void
     {
         $this->params = $params;
     }
 
-    /**
-     * @return string
-     */
     public function getJsonRpc(): string
     {
         return $this->jsonrpc;
     }
 
-    /**
-     * @param string $jsonrpc
-     */
     public function setJsonRpc(string $jsonrpc): void
     {
         $this->jsonrpc = $jsonrpc;
     }
 
-    /**
-     * @return string|null
-     */
-    public function getId(): ?string
+    public function getId(): int|string|null
     {
         return $this->id;
     }
 
-    /**
-     * @param string|null $id
-     */
-    public function setId(?string $id): void
+    public function setId(int|string|null $id): void
     {
         $this->id = $id;
     }
 
+    public function setHasId(bool $hasId): void
+    {
+        $this->hasId = $hasId;
+    }
+
+    public function isNotification(): bool
+    {
+        return ! $this->hasId;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
     public function jsonSerialize(): array
     {
-        return get_object_vars($this);
+        $data = [
+            'method' => $this->method,
+            'params' => $this->params,
+            'jsonrpc' => $this->jsonrpc,
+        ];
+        if (! $this->isNotification()) {
+            $data['id'] = $this->id;
+        }
+
+        return $data;
     }
 }

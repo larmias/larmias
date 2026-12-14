@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace Larmias\SharedMemory\Command;
 
 use Larmias\SharedMemory\Contracts\AuthInterface;
+use Throwable;
 
 class AuthCommand extends Command
 {
     /**
      * @return string
-     * @throws \Throwable
+     * @throws Throwable
      */
     public function handle(): string
     {

@@ -8,22 +8,18 @@ interface ServiceCollectorInterface
 {
     /**
      * 注册服务
-     * @param string|array $services
-     * @return ServiceCollectorInterface
+     * @param array<int, array{0: string, 1: string}|string>|string $services
      */
-    public function register(string|array $services): ServiceCollectorInterface;
+    public function register(array|string $services): ServiceCollectorInterface;
 
     /**
-     * 注册服务类
-     * @param string|array $services
-     * @return ServiceCollectorInterface
+     * 注册服务类.
+     * @param array<int, string>|string $services
      */
-    public function registerService(string|array $services): ServiceCollectorInterface;
+    public function registerService(array|string $services): ServiceCollectorInterface;
 
     /**
-     * 服务调度
-     * @param RequestInterface $request
-     * @return ResponseInterface
+     * 服务调度.
      */
     public function dispatch(RequestInterface $request): ResponseInterface;
 }

@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Ai\Mcp;
 
+use Closure;
 use Larmias\Ai\Mcp\Server\Http\Auth\SignatureVerifier;
 use Larmias\Ai\Mcp\Server\Http\Middleware\McpAuthMiddleware;
 use Larmias\Ai\Mcp\Server\Http\Middleware\McpRateLimitMiddleware;
 use Larmias\Ai\Mcp\Server\Http\RateLimit\RateLimiter;
 use Larmias\Ai\Mcp\Server\Protocol\ErrorCode;
 use Larmias\Config\Config;
+use Larmias\Cache\Cache;
+use Larmias\Cache\Driver\Memory;
+use Larmias\Di\Container;
 use Larmias\Http\Message\ServerRequest;
 use Larmias\Http\Message\ServerResponse;
 use Larmias\Http\Message\Uri;
@@ -156,6 +160,45 @@ class McpServerSecurityTest extends TestCase
 
         $this->assertTrue($first->attempt('10.0.0.1', 2, 60));
         $this->assertTrue($second->attempt('10.0.0.1', 2, 60));
+        $this->assertFalse($first->attempt('10.0.0.1', 2, 60));
+    }
+
+    public function testRateLimiterDoesNotLoseConcurrentFirstIncrement(): void
+    {
+        $driver = new class(Container::getInstance(), ['prefix' => 'mcp-rate-race:']) extends Memory {
+            public ?Closure $duringWrite = null;
+
+            public function increment(string $key, int $step = 1): ?int
+            {
+                $count = parent::increment($key, $step);
+                $this->interleave();
+                return $count;
+            }
+
+            public function compareAndSwap(string $key, ?string $expected, ?string $replacement, int $ttl): bool
+            {
+                $this->interleave();
+                return parent::compareAndSwap($key, $expected, $replacement, $ttl);
+            }
+
+            private function interleave(): void
+            {
+                if ($this->duringWrite === null) {
+                    return;
+                }
+                $callback = $this->duringWrite;
+                $this->duringWrite = null;
+                $callback();
+            }
+        };
+        $cache = new Cache($driver);
+        $first = new RateLimiter($cache, 'mcp:rate:race:');
+        $concurrent = new RateLimiter($cache, 'mcp:rate:race:');
+        $driver->duringWrite = static function () use ($concurrent): void {
+            self::assertTrue($concurrent->attempt('10.0.0.1', 2, 60));
+        };
+
+        $this->assertTrue($first->attempt('10.0.0.1', 2, 60));
         $this->assertFalse($first->attempt('10.0.0.1', 2, 60));
     }
 
