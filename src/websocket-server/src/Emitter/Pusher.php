@@ -10,105 +10,139 @@ use Larmias\WebSocketServer\Contracts\PusherInterface;
 use Larmias\WebSocketServer\Contracts\RoomInterface;
 use Larmias\WebSocketServer\Contracts\SidProviderInterface;
 use Larmias\WebSocketServer\Message\Event as EventMessage;
-use function in_array;
+use Throwable;
+
+use function array_map;
+use function array_merge;
 use function array_unique;
+use function array_values;
+use function in_array;
+use function is_array;
+use function is_int;
+use function is_string;
 
 class Pusher implements PusherInterface
 {
-    /**
-     * @var array
-     */
     protected array $to = [];
 
+    protected array $rooms = [];
 
     protected array $except = [];
 
     public function __construct(
         protected ConnectionManagerInterface $connectionManager,
-        protected EncoderInterface           $encoder,
-        protected SidProviderInterface       $sidProvider,
-        protected ?RoomInterface             $room = null,
-    )
-    {
+        protected EncoderInterface $encoder,
+        protected SidProviderInterface $sidProvider,
+        protected ?RoomInterface $room = null,
+        protected string $nsp = '/',
+    ) {
     }
 
     /**
-     * 给sid发送数据
-     * @param ...$values
-     * @return PusherInterface
+     * 给sid或房间发送数据（优先按房间解析，回退本地精确sid）.
      */
     public function to(...$values): PusherInterface
     {
         foreach ($values as $value) {
             if (is_array($value)) {
                 $this->to(...$value);
-            } elseif (!in_array($value, $this->to)) {
-                $this->to[] = $value;
+                continue;
             }
+            if (! is_string($value) && ! is_int($value)) {
+                continue;
+            }
+            $value = (string) $value;
+            if ($value === '' || in_array($value, $this->to, true)) {
+                continue;
+            }
+            $this->to[] = $value;
         }
 
         return $this;
     }
 
     /**
-     * 给房间内的sid发送数据
-     * @param ...$values
-     * @return PusherInterface
+     * 仅给房间内的sid发送数据.
      */
     public function in(...$values): PusherInterface
     {
-        return $this->to(...$values);
+        foreach ($values as $value) {
+            if (is_array($value)) {
+                $this->in(...$value);
+                continue;
+            }
+            if (! is_string($value) && ! is_int($value)) {
+                continue;
+            }
+            $value = (string) $value;
+            if ($value === '' || in_array($value, $this->rooms, true)) {
+                continue;
+            }
+            $this->rooms[] = $value;
+        }
+
+        return $this;
     }
 
     /**
-     * 排除指定的sid
-     * @param ...$values
-     * @return PusherInterface
+     * 排除指定的sid.
      */
     public function except(...$values): PusherInterface
     {
         foreach ($values as $value) {
             if (is_array($value)) {
                 $this->except(...$value);
-            } elseif (!in_array($value, $this->except)) {
-                $this->except[] = $value;
+                continue;
             }
+            if (! is_string($value) && ! is_int($value)) {
+                continue;
+            }
+            $value = (string) $value;
+            if ($value === '' || in_array($value, $this->except, true)) {
+                continue;
+            }
+            $this->except[] = $value;
         }
 
         return $this;
     }
 
     /**
-     * 推送事件消息
-     * @param string $event
-     * @param ...$data
-     * @return void
+     * 推送事件消息.
      */
     public function emit(string $event, ...$data): void
     {
-        $this->push(new EventMessage($event, $data));
+        $this->push(new EventMessage($event, $data, $this->nsp));
     }
 
     /**
-     * 发送数据
-     * @param mixed $data
-     * @return void
+     * 发送数据.
      */
     public function push(mixed $data): void
     {
         $sids = [];
-        foreach ($this->to as $item) {
-            $clients = $this->room ? $this->room->getClients((string)$item) : [];
-            if (!empty($clients)) {
+        foreach ($this->rooms as $room) {
+            if ($this->room === null) {
+                break;
+            }
+            $clients = $this->room->getClients($room);
+            if (! empty($clients)) {
                 $sids = array_merge($sids, $clients);
-            } else {
-                $sids[] = $item;
             }
         }
 
-        $sids = array_unique($sids);
+        foreach ($this->to as $target) {
+            $clients = $this->room ? $this->room->getClients($target) : [];
+            if (! empty($clients)) {
+                $sids = array_merge($sids, $clients);
+            } elseif ($target !== '') {
+                $sids[] = $target;
+            }
+        }
+
+        $sids = array_values(array_unique(array_map(static fn ($sid): string => (string) $sid, $sids)));
         foreach ($sids as $sid) {
-            if (in_array($sid, $this->except)) {
+            if (in_array($sid, $this->except, true)) {
                 continue;
             }
             $this->sendMessage($sid, $data);
@@ -116,15 +150,39 @@ class Pusher implements PusherInterface
     }
 
     /**
-     * 给指定连接发送数据
-     * @param string $sid
-     * @param mixed $data
-     * @return void
+     * 给指定连接发送数据.
      */
     public function sendMessage(string $sid, mixed $data): void
     {
-        $id = $this->sidProvider->getId($sid);
+        $id = $this->resolveLocalId($sid);
+        if ($id === null) {
+            return;
+        }
         $connection = $this->connectionManager->get($id);
-        $connection?->send($this->encoder->encode($data));
+        if ($connection === null) {
+            return;
+        }
+        $connection->send($this->encoder->encode($data));
+    }
+
+    /**
+     * 校验并解析为本地连接ID.
+     */
+    protected function resolveLocalId(string $sid): ?int
+    {
+        if ($sid === '' || ! $this->sidProvider->isLocal()) {
+            return null;
+        }
+
+        try {
+            $id = $this->sidProvider->getId($sid);
+            if ($this->sidProvider->getSid($id) !== $sid) {
+                return null;
+            }
+        } catch (Throwable) {
+            return null;
+        }
+
+        return $this->connectionManager->exists($id) ? $id : null;
     }
 }

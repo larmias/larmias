@@ -403,6 +403,36 @@ class HttpClientTest extends TestCase
         ));
     }
 
+    public function testStreamRedirectSavesCookieAndDeliversOnlyFinalBody(): void
+    {
+        $this->bindSwooleEventLoop();
+        $events = [];
+        $this->runInCoroutine(function () use (&$events): void {
+            $client = new HttpClient(['cookies' => true]);
+            $response = $client->request(static::$baseUrl . '/stream-cookie-redirect', [
+                'allow_redirects' => true,
+                'stream' => function ($event) use (&$events): void {
+                    if ($event instanceof SseEvent) {
+                        $events[] = $event->getData();
+                    } elseif (is_string($event)) {
+                        $events[] = $event;
+                    }
+                },
+            ]);
+            self::assertSame(200, $response->getStatusCode());
+            for ($i = 0; $i < 200 && $events === []; ++$i) {
+                Coroutine::sleep(0.01);
+            }
+        });
+
+        self::assertSame(['sid=stream'], $events);
+
+        $normal = (new HttpClient(['cookies' => true]))->get(static::$baseUrl . '/cookie-redirect', [
+            'allow_redirects' => true,
+        ]);
+        self::assertSame('sid=normal', (string)$normal->getBody());
+    }
+
     public function testChunkedStream(): void
     {
         $this->bindSwooleEventLoop();

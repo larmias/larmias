@@ -432,7 +432,9 @@ class TcpClient
     public function isIdle(): bool
     {
         if (!isset($this->asyncConn)) {
-            return $this->dataQueue->isEmpty();
+            // 协议解析器里可能残留未拼完的半帧，这样的连接不能归还连接池
+            return $this->dataQueue->isEmpty()
+                && (!isset($this->protocolHandler) || !$this->protocolHandler->hasPendingBuffer());
         }
 
         return $this->eventQueue === []

@@ -118,7 +118,10 @@ trait SoftDelete
             }
 
             if ($result) {
-                $this->setExists(false);
+                // 软删除只改变软删除标记，记录本身仍存在；物理删除才清除持久化状态
+                if ($this->isForceDelete()) {
+                    $this->setExists(false);
+                }
                 $after();
             }
 

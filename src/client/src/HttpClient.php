@@ -52,6 +52,15 @@ class HttpClient
 
     protected ?Closure $streamCallback = null;
 
+    /** @var array<int, mixed> 响应头确认前暂存的最终响应流式事件 */
+    private array $pendingStreamEvents = [];
+
+    /** 是否已确认最终响应并开始向回调交付数据 */
+    private bool $streamActive = false;
+
+    /** 当前响应是待跟随的重定向，丢弃其响应体 */
+    private bool $streamDiscardBody = false;
+
     private ?CookieJar $cookieJar = null;
 
     public function __construct(array $options = [])
@@ -66,210 +75,237 @@ class HttpClient
     public function request(string $url, array $options = []): ResponseInterface
     {
         $options = array_merge($this->options, $options);
-        $parsedUrl = parse_url($url);
-        if ($parsedUrl === false || !isset($parsedUrl['host'])) {
-            throw new InvalidArgumentException('Invalid URL: ' . $url);
-        }
+        $redirects = (int)($options['_redirect_count'] ?? 0);
 
-        $scheme = strtolower((string)($parsedUrl['scheme'] ?? 'http'));
-        if (!in_array($scheme, ['http', 'https'], true)) {
-            throw new InvalidArgumentException('Unsupported URL scheme: ' . $scheme);
-        }
-        $host = (string)$parsedUrl['host'];
-        $defaultPort = $scheme === 'https' ? 443 : 80;
-        $port = (int)($parsedUrl['port'] ?? $defaultPort);
-        $cookiePath = $parsedUrl['path'] ?? '/';
-        $path = $cookiePath;
-
-        $query = $this->mergeQuery($parsedUrl['query'] ?? '', (array)$options['query']);
-        if ($query !== '' || isset($parsedUrl['query'])) {
-            $path .= '?' . $query;
-        }
-
-        $method = strtoupper((string)($options['method'] ?? 'GET'));
-        $headers = (array)($options['headers'] ?? []);
-        $body = $options['body'] ?? '';
-
-        // json 为 null 表示未使用；空数组也应序列化为 []，不能被当成"没有 body"
-        if ($options['json'] !== null) {
-            $json = json_encode($options['json']);
-            if ($json === false) {
-                throw new InvalidArgumentException('Failed to encode JSON body: ' . json_last_error_msg());
+        while (true) {
+            $parsedUrl = parse_url($url);
+            if ($parsedUrl === false || !isset($parsedUrl['host'])) {
+                throw new InvalidArgumentException('Invalid URL: ' . $url);
             }
-            $body = $json;
-            $this->setHeader($headers, 'Content-Type', 'application/json');
-        } elseif (is_array($body)) {
-            $body = http_build_query($body);
-            $this->setHeader($headers, 'Content-Type', 'application/x-www-form-urlencoded');
-        } elseif (
-            is_string($body)
-            && $body !== ''
-            && in_array($method, ['POST', 'PUT', 'PATCH'], true)
-            && !$this->hasHeader($headers, 'Content-Type')
-        ) {
-            // 保持与旧版本一致：表单类方法的字符串 body 默认按 urlencoded 处理
-            $this->setHeader($headers, 'Content-Type', 'application/x-www-form-urlencoded');
-        }
 
-        if (!empty($options['auth']) && is_array($options['auth'])) {
-            [$username, $password] = array_values($options['auth']) + ['', ''];
-            $this->setHeader($headers, 'Authorization', 'Basic ' . base64_encode($username . ':' . $password));
-        }
-
-        // 只有端口与 scheme 的默认端口一致时才省略，http://host:443 需要保留端口
-        if (!$this->hasHeader($headers, 'Host')) {
-            $this->setHeader($headers, 'Host', $host . ($port === $defaultPort ? '' : ':' . $port));
-        }
-
-        if (!$this->hasHeader($headers, 'User-Agent')) {
-            $this->setHeader($headers, 'User-Agent', 'Larmias-HttpClient');
-        }
-
-        $useCookies = !empty($options['cookies']);
-        if ($useCookies && !$this->hasHeader($headers, 'Cookie')) {
-            $cookie = $this->getCookieJar()->headerFor($host, $cookiePath, $scheme === 'https');
-            if ($cookie !== '') {
-                $this->setHeader($headers, 'Cookie', $cookie);
+            $scheme = strtolower((string)($parsedUrl['scheme'] ?? 'http'));
+            if (!in_array($scheme, ['http', 'https'], true)) {
+                throw new InvalidArgumentException('Unsupported URL scheme: ' . $scheme);
             }
-        }
+            $host = (string)$parsedUrl['host'];
+            $defaultPort = $scheme === 'https' ? 443 : 80;
+            $port = (int)($parsedUrl['port'] ?? $defaultPort);
+            $cookiePath = $parsedUrl['path'] ?? '/';
+            $path = $cookiePath;
 
-        $stream = (bool)$options['stream'];
-        $timeout = (float)($options['timeout'] ?? 3);
-        $asyncRead = !$stream && Runtime::getEventLoop() !== null && Runtime::isCo()
-            && ($timeout <= 0 || Runtime::getTimer() !== null);
-        if ($options['async'] && !$stream && !$asyncRead) {
-            throw new InvalidArgumentException('Async requests require a coroutine runtime or stream mode.');
-        }
+            $query = $this->mergeQuery($parsedUrl['query'] ?? '', (array)$options['query']);
+            if ($query !== '' || isset($parsedUrl['query'])) {
+                $path .= '?' . $query;
+            }
 
-        if ($stream) {
-            $this->setHeader($headers, 'Connection', 'keep-alive');
-            $this->setHeader($headers, 'Accept', 'text/event-stream');
-            $this->setHeader($headers, 'Cache-Control', 'no-cache');
-        } else {
-            // 本客户端不复用连接，非流式请求统一使用 close 语义
-            $this->setHeader($headers, 'Connection', 'close');
-        }
+            $method = strtoupper((string)($options['method'] ?? 'GET'));
+            $headers = (array)($options['headers'] ?? []);
+            $body = $options['body'] ?? '';
 
-        if (!empty($options['multipart'])) {
-            $boundary = '----' . bin2hex(random_bytes(16));
-            $body = $this->buildMultipartBody(
-                (array)($options['multipart']['files'] ?? []),
-                (array)($options['multipart']['form_data'] ?? []),
-                $boundary
-            );
-            $this->setHeader($headers, 'Content-Type', 'multipart/form-data; boundary=' . $boundary);
-            $this->setHeader($headers, 'Content-Length', (string)strlen($body));
-        } elseif (
-            is_string($body)
-            && !$this->hasHeader($headers, 'Content-Length')
-            && ($body !== '' || in_array($method, ['POST', 'PUT', 'PATCH'], true))
-        ) {
-            $this->setHeader($headers, 'Content-Length', (string)strlen($body));
-        }
-
-        $version = (string)($options['version'] ?? '1.1');
-        $request = $this->buildRequest($method, $path, $headers, (string)$body, $version);
-        $isHead = $method === 'HEAD';
-        $this->closeStream();
-
-        // 不能用 ??：显式传入的 null 会被当成"未设置"，必须直接取值再判断
-        $protocol = $options['protocol'];
-        if ($protocol === null) {
-            $protocol = Protocol::class;
-        }
-        if (!is_string($protocol)) {
-            throw new InvalidArgumentException('protocol must be a class name string');
-        }
-
-        $defaultProtocol = $isHead || $protocol === Protocol::class;
-        $tcpOptions = [
-            'host' => $host,
-            'port' => $port,
-            'timeout' => $options['connect_timeout'] ?? $timeout,
-            'send_timeout' => $timeout,
-            'recv_timeout' => $timeout,
-            // 同步读需要 socket 级超时，否则 fread 可能永久阻塞
-            'rw_timeout' => $timeout,
-            'async' => $stream,
-            'ssl' => $scheme === 'https',
-        ];
-
-        if ($stream && Runtime::getEventLoop() === null) {
-            throw new RuntimeException('Stream request requires an event loop');
-        }
-
-        // 需要等响应头到达才能返回真实状态码，非协程环境无法让出执行权
-        if ($stream && !Runtime::isCo()) {
-            throw new RuntimeException('Stream request requires a coroutine runtime');
-        }
-
-        // awaitStreamResponse() 靠 Runtime::sleep() 让出执行权，没有定时器时它是空操作，
-        // 等待响应头会退化成忙等直到超时
-        if ($stream && Runtime::getTimer() === null) {
-            throw new RuntimeException('Stream request requires a timer');
-        }
-
-        $client = new TcpClient($tcpOptions);
-        if ($scheme === 'https') {
-            $ssl = is_array($options['ssl']) ? $options['ssl'] : [];
-            $client->getSocket()->setOptions([
-                'context' => [
-                    'ssl' => array_merge([
-                        'verify_peer' => true,
-                        'verify_peer_name' => true,
-                    ], $ssl),
-                ],
-            ]);
-        }
-
-        if ($stream) {
-            $this->client = $client;
-            // 连接与等待响应头共用同一个截止时间，否则最坏耗时会翻倍
-            $deadline = $timeout > 0 ? microtime(true) + $timeout : 0.0;
-            try {
-                $client->connect();
-                if ($this->client !== $client) {
-                    throw new RuntimeException('HTTP stream closed');
+            // json 为 null 表示未使用；空数组也应序列化为 []，不能被当成"没有 body"
+            if ($options['json'] !== null) {
+                $json = json_encode($options['json']);
+                if ($json === false) {
+                    throw new InvalidArgumentException('Failed to encode JSON body: ' . json_last_error_msg());
                 }
-                $this->initStream($options);
-                $client->send($request);
-                return $this->awaitStreamResponse($client, $deadline);
-            } catch (Throwable $e) {
-                if ($this->client === $client) {
-                    $this->closeStream();
-                } else {
+                $body = $json;
+                $this->setHeader($headers, 'Content-Type', 'application/json');
+            } elseif (is_array($body)) {
+                $body = http_build_query($body);
+                $this->setHeader($headers, 'Content-Type', 'application/x-www-form-urlencoded');
+            } elseif (
+                is_string($body)
+                && $body !== ''
+                && in_array($method, ['POST', 'PUT', 'PATCH'], true)
+                && !$this->hasHeader($headers, 'Content-Type')
+            ) {
+                // 保持与旧版本一致：表单类方法的字符串 body 默认按 urlencoded 处理
+                $this->setHeader($headers, 'Content-Type', 'application/x-www-form-urlencoded');
+            }
+
+            if (!empty($options['auth']) && is_array($options['auth'])) {
+                [$username, $password] = array_values($options['auth']) + ['', ''];
+                $this->setHeader($headers, 'Authorization', 'Basic ' . base64_encode($username . ':' . $password));
+            }
+
+            // 只有端口与 scheme 的默认端口一致时才省略，http://host:443 需要保留端口
+            if (!$this->hasHeader($headers, 'Host')) {
+                $this->setHeader($headers, 'Host', $host . ($port === $defaultPort ? '' : ':' . $port));
+            }
+
+            if (!$this->hasHeader($headers, 'User-Agent')) {
+                $this->setHeader($headers, 'User-Agent', 'Larmias-HttpClient');
+            }
+
+            $useCookies = !empty($options['cookies']);
+            if ($useCookies && !$this->hasHeader($headers, 'Cookie')) {
+                $cookie = $this->getCookieJar()->headerFor($host, $cookiePath, $scheme === 'https');
+                if ($cookie !== '') {
+                    $this->setHeader($headers, 'Cookie', $cookie);
+                }
+            }
+
+            $stream = (bool)$options['stream'];
+            $timeout = (float)($options['timeout'] ?? 3);
+            $asyncRead = !$stream && Runtime::getEventLoop() !== null && Runtime::isCo()
+                && ($timeout <= 0 || Runtime::getTimer() !== null);
+            if ($options['async'] && !$stream && !$asyncRead) {
+                throw new InvalidArgumentException('Async requests require a coroutine runtime or stream mode.');
+            }
+
+            if ($stream) {
+                $this->setHeader($headers, 'Connection', 'keep-alive');
+                $this->setHeader($headers, 'Accept', 'text/event-stream');
+                $this->setHeader($headers, 'Cache-Control', 'no-cache');
+            } else {
+                // 本客户端不复用连接，非流式请求统一使用 close 语义
+                $this->setHeader($headers, 'Connection', 'close');
+            }
+
+            if (!empty($options['multipart'])) {
+                $boundary = '----' . bin2hex(random_bytes(16));
+                $body = $this->buildMultipartBody(
+                    (array)($options['multipart']['files'] ?? []),
+                    (array)($options['multipart']['form_data'] ?? []),
+                    $boundary
+                );
+                $this->setHeader($headers, 'Content-Type', 'multipart/form-data; boundary=' . $boundary);
+                $this->setHeader($headers, 'Content-Length', (string)strlen($body));
+            } elseif (
+                is_string($body)
+                && !$this->hasHeader($headers, 'Content-Length')
+                && ($body !== '' || in_array($method, ['POST', 'PUT', 'PATCH'], true))
+            ) {
+                $this->setHeader($headers, 'Content-Length', (string)strlen($body));
+            }
+
+            $version = (string)($options['version'] ?? '1.1');
+            $request = $this->buildRequest($method, $path, $headers, (string)$body, $version);
+            $isHead = $method === 'HEAD';
+            $this->closeStream();
+
+            // 不能用 ??：显式传入的 null 会被当成"未设置"，必须直接取值再判断
+            $protocol = $options['protocol'];
+            if ($protocol === null) {
+                $protocol = Protocol::class;
+            }
+            if (!is_string($protocol)) {
+                throw new InvalidArgumentException('protocol must be a class name string');
+            }
+
+            $defaultProtocol = $isHead || $protocol === Protocol::class;
+            $tcpOptions = [
+                'host' => $host,
+                'port' => $port,
+                'timeout' => $options['connect_timeout'] ?? $timeout,
+                'send_timeout' => $timeout,
+                'recv_timeout' => $timeout,
+                // 同步读需要 socket 级超时，否则 fread 可能永久阻塞
+                'rw_timeout' => $timeout,
+                'async' => $stream,
+                'ssl' => $scheme === 'https',
+            ];
+
+            if ($stream && Runtime::getEventLoop() === null) {
+                throw new RuntimeException('Stream request requires an event loop');
+            }
+
+            // 需要等响应头到达才能返回真实状态码，非协程环境无法让出执行权
+            if ($stream && !Runtime::isCo()) {
+                throw new RuntimeException('Stream request requires a coroutine runtime');
+            }
+
+            // awaitStreamResponse() 靠 Runtime::sleep() 让出执行权，没有定时器时它是空操作，
+            // 等待响应头会退化成忙等直到超时
+            if ($stream && Runtime::getTimer() === null) {
+                throw new RuntimeException('Stream request requires a timer');
+            }
+
+            $client = new TcpClient($tcpOptions);
+            if ($scheme === 'https') {
+                $ssl = is_array($options['ssl']) ? $options['ssl'] : [];
+                $client->getSocket()->setOptions([
+                    'context' => [
+                        'ssl' => array_merge([
+                            'verify_peer' => true,
+                            'verify_peer_name' => true,
+                        ], $ssl),
+                    ],
+                ]);
+            }
+
+            $response = null;
+            if ($stream) {
+                $this->client = $client;
+                // 连接与等待响应头共用同一个截止时间，否则最坏耗时会翻倍
+                $deadline = $timeout > 0 ? microtime(true) + $timeout : 0.0;
+                try {
+                    $client->connect();
+                    if ($this->client !== $client) {
+                        throw new RuntimeException('HTTP stream closed');
+                    }
+                    $this->initStream($options, (bool)$options['allow_redirects']);
+                    $client->send($request);
+                    $response = $this->awaitStreamResponse($client, $deadline);
+                } catch (Throwable $e) {
+                    if ($this->client === $client) {
+                        $this->closeStream();
+                    } else {
+                        $client->destroy();
+                    }
+                    throw $e;
+                }
+            } else {
+                $id = spl_object_id($client);
+                $this->requests[$id] = $client;
+                try {
+                    $client->connect();
+                    $custom = $defaultProtocol ? null : new $protocol();
+                    if (!isset($this->requests[$id]) || !$client->send($custom ? $custom->pack($request) : $request)) {
+                        throw new RuntimeException('HTTP request send failed');
+                    }
+                    if ($asyncRead) {
+                        $client->setOptions(['async' => true, 'buffered_recv' => true]);
+                    }
+                    $response = $this->readResponse($client, $asyncRead, $isHead, $timeout, $custom, $options['sink'] ?? null, $method . ' ' . $url);
+                } finally {
+                    unset($this->requests[$id]);
                     $client->destroy();
+                }
+            }
+
+            if (!$response instanceof ResponseInterface) {
+                throw new RuntimeException('Failed to get valid HTTP response');
+            }
+
+            if ($useCookies) {
+                $this->getCookieJar()->store($response->getHeader('Set-Cookie'), $host, $cookiePath);
+            }
+
+            try {
+                $next = $this->prepareRedirect($response, $url, $options, $redirects);
+            } catch (Throwable $e) {
+                if ($stream) {
+                    $this->closeStream();
                 }
                 throw $e;
             }
-        }
-
-        $id = spl_object_id($client);
-        $this->requests[$id] = $client;
-        try {
-            $client->connect();
-            $custom = $defaultProtocol ? null : new $protocol();
-            if (!isset($this->requests[$id]) || !$client->send($custom ? $custom->pack($request) : $request)) {
-                throw new RuntimeException('HTTP request send failed');
+            if ($next !== null) {
+                if ($stream) {
+                    // 丢弃重定向响应已暂存的响应体并关闭旧连接，下一跳重新请求
+                    $this->closeStream();
+                }
+                [$url, $options] = $next;
+                $redirects++;
+                continue;
             }
-            if ($asyncRead) {
-                $client->setOptions(['async' => true, 'buffered_recv' => true]);
+
+            if ($stream) {
+                return $this->activateStream($client, $response);
             }
-            $response = $this->readResponse($client, $asyncRead, $isHead, $timeout, $custom, $options['sink'] ?? null, $method . ' ' . $url);
-        } finally {
-            unset($this->requests[$id]);
-            $client->destroy();
-        }
 
-        if (!$response instanceof ResponseInterface) {
-            throw new RuntimeException('Failed to get valid HTTP response');
+            return $response;
         }
-
-        if ($useCookies) {
-            $this->getCookieJar()->store($response->getHeader('Set-Cookie'), $host, $cookiePath);
-        }
-
-        return $this->handleRedirects($response, $url, $options);
     }
 
     public function get(string $url, array $options = []): ResponseInterface
@@ -340,29 +376,50 @@ class HttpClient
             throw new RuntimeException('Failed to create directory: ' . $directory);
         }
 
-        // 先写临时文件，成功后再改名，避免失败时在目标路径留下空文件或半截内容
-        $temporaryPath = $savePath . '.part';
-        $handle = fopen($temporaryPath, 'wb');
-        if ($handle === false) {
-            throw new RuntimeException('Failed to open file: ' . $temporaryPath);
-        }
+        // 每次下载使用独立临时文件，避免并发下载互相覆盖；完整成功后再替换目标
+        [$temporaryPath, $handle] = $this->openTemporaryFile($savePath);
 
+        $closed = false;
         try {
             $options['sink'] = $handle;
             $response = $this->request($url, $options);
+            if (!fclose($handle)) {
+                $closed = true;
+                throw new RuntimeException('Failed to close temporary file: ' . $temporaryPath);
+            }
+            $closed = true;
+            if (!@rename($temporaryPath, $savePath)) {
+                throw new RuntimeException('Failed to write file: ' . $savePath);
+            }
         } catch (Throwable $e) {
-            fclose($handle);
+            if (!$closed) {
+                @fclose($handle);
+            }
             @unlink($temporaryPath);
             throw $e;
         }
 
-        fclose($handle);
-        if (!rename($temporaryPath, $savePath)) {
-            @unlink($temporaryPath);
-            throw new RuntimeException('Failed to write file: ' . $savePath);
+        return $response;
+    }
+
+    /**
+     * 在目标文件所在目录创建唯一临时文件
+     * @return array{0: string, 1: resource}
+     */
+    private function openTemporaryFile(string $savePath): array
+    {
+        $directory = dirname($savePath);
+        $base = basename($savePath);
+        $path = '';
+        for ($i = 0; $i < 5; ++$i) {
+            $path = $directory . DIRECTORY_SEPARATOR . '.' . $base . '.' . bin2hex(random_bytes(8)) . '.part';
+            $handle = @fopen($path, 'xb');
+            if ($handle !== false) {
+                return [$path, $handle];
+            }
         }
 
-        return $response;
+        throw new RuntimeException('Failed to open file: ' . $path);
     }
 
     public function getCookieJar(): CookieJar
@@ -402,18 +459,20 @@ class HttpClient
 
     private function closeStream(): bool
     {
-        if ($this->client === null) {
-            return true;
-        }
         $client = $this->client;
         $this->client = null;
-        $client->destroy();
         $this->streamParser = null;
         $this->streamCallback = null;
+        $this->pendingStreamEvents = [];
+        $this->streamActive = false;
+        $this->streamDiscardBody = false;
+        if ($client !== null) {
+            $client->destroy();
+        }
         return true;
     }
 
-    protected function initStream(array $options): void
+    protected function initStream(array $options, bool $allowRedirects = false): void
     {
         $callback = $options['stream'] instanceof Closure
             ? $options['stream']
@@ -424,6 +483,9 @@ class HttpClient
 
         $this->streamParser = new StreamParser(strtoupper($options['method']) === 'HEAD');
         $this->streamCallback = $callback;
+        $this->pendingStreamEvents = [];
+        $this->streamActive = false;
+        $this->streamDiscardBody = false;
         $parser = $this->streamParser;
         $client = $this->client;
 
@@ -437,10 +499,15 @@ class HttpClient
                 // 服务端提前断开属于流式请求的常态，异常不能逃进事件循环
                 $this->fireEvent(Constants::EVENT_ERROR, $e);
             } finally {
-                // 底层连接已关闭，这里只释放引用，避免 getClient() 继续返回已销毁的客户端
-                $this->client = null;
-                $this->streamParser = null;
-                $this->streamCallback = null;
+                // 响应头阶段还不清空引用，交由 request() 决定重定向或激活最终回调
+                if ($this->streamActive) {
+                    $this->client = null;
+                    $this->streamParser = null;
+                    $this->streamCallback = null;
+                    $this->pendingStreamEvents = [];
+                    $this->streamActive = false;
+                    $this->streamDiscardBody = false;
+                }
             }
         });
         $client->on(Constants::EVENT_ERROR, function (Throwable $e) use ($client): void {
@@ -449,7 +516,10 @@ class HttpClient
                 $this->fireEvent(Constants::EVENT_ERROR, $e);
             }
         });
-        $client->on(Constants::EVENT_DATA, function (mixed $data) use ($parser, $callback, $client): void {
+        $client->on(Constants::EVENT_DATA, function (mixed $data) use ($parser, $callback, $client, $allowRedirects): void {
+            if ($this->client !== $client) {
+                return;
+            }
             try {
                 $events = $parser->push((string)$data);
             } catch (Throwable $e) {
@@ -462,6 +532,16 @@ class HttpClient
             foreach ($events as $event) {
                 // 响应头由 request() 返回，不能再混进流式回调
                 if ($event instanceof Response) {
+                    if ($allowRedirects && $this->isRedirectResponse($event)) {
+                        $this->streamDiscardBody = true;
+                    }
+                    continue;
+                }
+                if (!$this->streamActive) {
+                    // 响应头确认前先暂存最终响应体或丢弃重定向响应体
+                    if (!$this->streamDiscardBody) {
+                        $this->pendingStreamEvents[] = $event;
+                    }
                     continue;
                 }
                 call_user_func($callback, $event, $client);
@@ -470,6 +550,48 @@ class HttpClient
                 $client->close();
             }
         });
+    }
+
+    /**
+     * 判断响应是否为可跟随的重定向
+     */
+    private function isRedirectResponse(ResponseInterface $response): bool
+    {
+        return in_array($response->getStatusCode(), [301, 302, 303, 307, 308], true)
+            && $response->getHeaderLine('Location') !== '';
+    }
+
+    /**
+     * 激活最终响应的流式回调，并补发响应头阶段已缓冲的响应体
+     */
+    private function activateStream(TcpClient $client, ResponseInterface $response): ResponseInterface
+    {
+        $parser = $this->streamParser;
+        $callback = $this->streamCallback;
+        $this->streamActive = true;
+        $pending = $this->pendingStreamEvents;
+        $this->pendingStreamEvents = [];
+
+        if ($callback !== null) {
+            try {
+                foreach ($pending as $event) {
+                    call_user_func($callback, $event, $client);
+                }
+            } catch (Throwable $e) {
+                if ($this->client === $client) {
+                    $this->closeStream();
+                } else {
+                    $client->destroy();
+                }
+                throw $e;
+            }
+        }
+
+        if ($this->client === $client && ($parser === null || $parser->isComplete() || !$client->isConnected())) {
+            $this->closeStream();
+        }
+
+        return $response;
     }
 
     /**
@@ -517,26 +639,44 @@ class HttpClient
 
     protected function handleRedirects(ResponseInterface $response, string $url, array $options): ResponseInterface
     {
-        if (!$options['allow_redirects']) {
+        $next = $this->prepareRedirect($response, $url, $options, (int)($options['_redirect_count'] ?? 0));
+        if ($next === null) {
             return $response;
+        }
+
+        return $this->request($next[0], $next[1]);
+    }
+
+    /**
+     * 计算重定向后的目标地址与选项，无需重定向时返回 null
+     * @param array<string, mixed> $options
+     * @return array{0: string, 1: array<string, mixed>}|null
+     */
+    protected function prepareRedirect(ResponseInterface $response, string $url, array $options, int $redirects): ?array
+    {
+        if (!$options['allow_redirects']) {
+            return null;
         }
 
         $statusCode = $response->getStatusCode();
         if (!in_array($statusCode, [301, 302, 303, 307, 308], true)) {
-            return $response;
+            return null;
         }
 
         $location = $response->getHeaderLine('Location');
         if ($location === '') {
-            return $response;
+            return null;
         }
 
-        $redirects = (int)($options['_redirect_count'] ?? 0);
         if ($redirects >= (int)$options['max_redirects']) {
             throw new RuntimeException('Maximum redirects (' . $options['max_redirects'] . ') exceeded');
         }
 
-        if (strtoupper($options['method']) !== 'HEAD' && in_array($statusCode, [301, 302, 303], true)) {
+        $method = strtoupper((string)($options['method'] ?? 'GET'));
+        // 301/302 只把 POST 改成 GET；303 保留 HEAD，其余改 GET；307/308 保留方法与请求体
+        $convertToGet = ($statusCode === 301 || $statusCode === 302) && $method === 'POST';
+        $convertToGet = $convertToGet || ($statusCode === 303 && $method !== 'HEAD');
+        if ($convertToGet) {
             $options['method'] = 'GET';
             $options['body'] = '';
             $options['json'] = $options['multipart'] = null;
@@ -566,7 +706,7 @@ class HttpClient
             ftruncate($options['sink'], 0);
         }
 
-        return $this->request($target, $options);
+        return [$target, $options];
     }
 
     /**
@@ -588,48 +728,153 @@ class HttpClient
     }
 
     /**
-     * 解析跳转地址，兼容绝对地址、协议相对地址、仅 query、仅锚点与相对路径
+     * 按 RFC 3986 解析 URI 引用并消解路径中的 . 与 ..
      * @param string $currentUrl
      * @param string $location
      * @return string
      */
     protected function resolveRedirectUrl(string $currentUrl, string $location): string
     {
-        if (preg_match('#^[a-z][a-z0-9+.\-]*://#i', $location)) {
-            return $location;
+        $base = $this->parseUriReference($currentUrl);
+        $ref = $this->parseUriReference($location);
+
+        if ($ref['scheme'] !== null) {
+            $target = $ref;
+            $target['path'] = $this->removeDotSegments($ref['path']);
+        } elseif ($ref['authority'] !== null) {
+            $target = [
+                'scheme' => $base['scheme'],
+                'authority' => $ref['authority'],
+                'path' => $this->removeDotSegments($ref['path']),
+                'query' => $ref['query'],
+                'fragment' => $ref['fragment'],
+            ];
+        } elseif ($ref['path'] === '') {
+            $target = [
+                'scheme' => $base['scheme'],
+                'authority' => $base['authority'],
+                'path' => $base['path'],
+                'query' => $ref['query'] !== null ? $ref['query'] : $base['query'],
+                'fragment' => $ref['fragment'],
+            ];
+        } else {
+            $path = str_starts_with($ref['path'], '/')
+                ? $this->removeDotSegments($ref['path'])
+                : $this->removeDotSegments($this->mergeUriPath($base, $ref['path']));
+            $target = [
+                'scheme' => $base['scheme'],
+                'authority' => $base['authority'],
+                'path' => $path,
+                'query' => $ref['query'],
+                'fragment' => $ref['fragment'],
+            ];
         }
 
-        $parsed = parse_url($currentUrl);
-        if ($parsed === false) {
-            return $location;
+        $result = '';
+        if ($target['scheme'] !== null) {
+            $result .= $target['scheme'] . ':';
+        }
+        if ($target['authority'] !== null) {
+            $result .= '//' . $target['authority'];
+        }
+        $result .= $target['path'];
+        if ($target['query'] !== null) {
+            $result .= '?' . $target['query'];
+        }
+        if ($target['fragment'] !== null) {
+            $result .= '#' . $target['fragment'];
         }
 
-        $scheme = $parsed['scheme'] ?? 'http';
-        $origin = $scheme . '://' . ($parsed['host'] ?? '') . (isset($parsed['port']) ? ':' . $parsed['port'] : '');
-        $currentPath = $parsed['path'] ?? '/';
+        return $result;
+    }
 
-        // 协议相对地址 //host/path
-        if (str_starts_with($location, '//')) {
-            return $scheme . ':' . $location;
+    /**
+     * @return array{scheme: ?string, authority: ?string, path: string, query: ?string, fragment: ?string}
+     */
+    private function parseUriReference(string $uri): array
+    {
+        $matched = preg_match(
+            '~^(?:([A-Za-z][A-Za-z0-9+.\-]*):)?(?://([^/?#]*))?([^?#]*)(?:\?([^#]*))?(?:#(.*))?$~s',
+            $uri,
+            $matches,
+            PREG_UNMATCHED_AS_NULL
+        );
+        if ($matched !== 1) {
+            return [
+                'scheme' => null,
+                'authority' => null,
+                'path' => '',
+                'query' => null,
+                'fragment' => null,
+            ];
         }
 
-        // 仅 query：沿用当前 path
-        if (str_starts_with($location, '?')) {
-            return $origin . $currentPath . $location;
+        return [
+            'scheme' => $matches[1] ?? null,
+            'authority' => $matches[2] ?? null,
+            'path' => $matches[3],
+            'query' => $matches[4] ?? null,
+            'fragment' => $matches[5] ?? null,
+        ];
+    }
+
+    /**
+     * @param array{scheme: ?string, authority: ?string, path: string, query: ?string, fragment: ?string} $base
+     */
+    private function mergeUriPath(array $base, string $path): string
+    {
+        if ($base['authority'] !== null && $base['path'] === '') {
+            return '/' . $path;
+        }
+        $pos = strrpos($base['path'], '/');
+        if ($pos === false) {
+            return $path;
         }
 
-        // 仅锚点：沿用当前 path 与 query
-        if (str_starts_with($location, '#')) {
-            $query = isset($parsed['query']) && $parsed['query'] !== '' ? '?' . $parsed['query'] : '';
-            return $origin . $currentPath . $query . $location;
+        return substr($base['path'], 0, $pos + 1) . $path;
+    }
+
+    private function removeDotSegments(string $path): string
+    {
+        $input = $path;
+        $output = '';
+        while ($input !== '') {
+            if (str_starts_with($input, '../')) {
+                $input = substr($input, 3);
+            } elseif (str_starts_with($input, './')) {
+                $input = substr($input, 2);
+            } elseif (str_starts_with($input, '/./')) {
+                $input = '/' . substr($input, 3);
+            } elseif ($input === '/.') {
+                $input = '/';
+            } elseif (str_starts_with($input, '/../')) {
+                $input = '/' . substr($input, 4);
+                $output = $this->removeLastUriSegment($output);
+            } elseif ($input === '/..') {
+                $input = '/';
+                $output = $this->removeLastUriSegment($output);
+            } elseif ($input === '.' || $input === '..') {
+                $input = '';
+            } else {
+                $next = $input[0] === '/' ? strpos($input, '/', 1) : strpos($input, '/');
+                if ($next === false) {
+                    $output .= $input;
+                    $input = '';
+                } else {
+                    $output .= substr($input, 0, $next);
+                    $input = substr($input, $next);
+                }
+            }
         }
 
-        if (str_starts_with($location, '/')) {
-            return $origin . $location;
-        }
+        return $output;
+    }
 
-        $directory = substr($currentPath, 0, (int)strrpos($currentPath, '/') + 1);
-        return $origin . ($directory === '' ? '/' : $directory) . $location;
+    private function removeLastUriSegment(string $output): string
+    {
+        $pos = strrpos($output, '/');
+
+        return $pos === false ? '' : substr($output, 0, $pos);
     }
 
     protected function buildMultipartBody(array $files, array $formData, string $boundary): string

@@ -28,7 +28,7 @@ use function trim;
 final class CookieJar
 {
     /**
-     * @var array<string, array{name: string, value: string, domain: string, path: string, expires: int, secure: bool}>
+     * @var array<string, array{name: string, value: string, domain: string, hostOnly: bool, path: string, expires: int, secure: bool}>
      */
     private array $cookies = [];
 
@@ -56,6 +56,7 @@ final class CookieJar
                 'name' => $name,
                 'value' => trim($value),
                 'domain' => $host,
+                'hostOnly' => true,
                 'path' => $this->defaultPath($path),
                 'expires' => 0,
                 'secure' => false,
@@ -77,6 +78,8 @@ final class CookieJar
 
                 if ($key === 'domain') {
                     $cookie['domain'] = strtolower(ltrim($val, '.'));
+                    // 显式指定 Domain 时即使等于当前主机也按域 Cookie 处理
+                    $cookie['hostOnly'] = false;
                 } elseif ($key === 'path') {
                     $cookie['path'] = $val === '' ? '/' : $val;
                 } elseif ($key === 'max-age') {
@@ -106,7 +109,8 @@ final class CookieJar
                 continue;
             }
 
-            $key = $cookie['domain'] . '|' . $cookie['path'] . '|' . $name;
+            // 存储键区分 hostOnly 与显式 Domain，避免主机 Cookie 与域 Cookie 互相覆盖
+            $key = ($cookie['hostOnly'] ? 'host' : 'domain') . '|' . $cookie['domain'] . '|' . $cookie['path'] . '|' . $name;
             if ($cookie['expires'] !== 0 && $cookie['expires'] <= time()) {
                 unset($this->cookies[$key]);
                 continue;
@@ -130,8 +134,10 @@ final class CookieJar
             if ($cookie['secure'] && !$secure) {
                 continue;
             }
-            if ($cookie['domain'] !== $host && !str_ends_with($host, '.' . $cookie['domain'])) {
-                continue;
+            if ($cookie['domain'] !== $host) {
+                if ($cookie['hostOnly'] || !str_ends_with($host, '.' . $cookie['domain'])) {
+                    continue;
+                }
             }
             if (!$this->pathMatches($path, $cookie['path'])) {
                 continue;

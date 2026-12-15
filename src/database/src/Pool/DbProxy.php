@@ -15,6 +15,7 @@ use Larmias\Database\Exceptions\TransactionException;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Throwable;
 use Closure;
+use function spl_object_id;
 use function Larmias\Support\throw_unless;
 
 class DbProxy implements ConnectionInterface, SequenceInterface
@@ -91,15 +92,93 @@ class DbProxy implements ConnectionInterface, SequenceInterface
 
     public function cursor(string $sql, array $bindings = [], array $options = []): Generator
     {
-        // 游标在迭代期间持有连接，迭代结束或中断后才归还连接池
+        $handle = new CursorHandle();
+        $generator = $this->runCursor($sql, $bindings, $options, $handle);
+        $handle->setGenerator($generator);
+        return $generator;
+    }
+
+    /**
+     * 游标迭代期间持有连接，按创建时归属归还连接或注册到当前事务
+     * @param string $sql
+     * @param array $bindings
+     * @param array $options
+     * @param CursorHandle $handle
+     * @return Generator
+     */
+    private function runCursor(string $sql, array $bindings, array $options, CursorHandle $handle): Generator
+    {
+        $inTransaction = $this->context->has($this->getContextKey());
         $connection = $this->getConnection();
+        $handle->bind($connection, $inTransaction, function () use ($handle): void {
+            $this->unregisterCursor($handle);
+        });
+        if ($inTransaction) {
+            $this->registerCursor($handle);
+        }
         try {
             yield from $connection->cursor($sql, $bindings, $options);
         } finally {
-            if (!$this->context->has($this->getContextKey())) {
-                $connection->release();
+            $handle->finish();
+        }
+    }
+
+    /**
+     * 关闭当前上下文事务内所有活动游标，避免连接归还后再被游标持有或重复归还
+     * @return void
+     */
+    public function closeActiveCursors(): void
+    {
+        $key = $this->getCursorContextKey();
+        if (!$this->context->has($key)) {
+            return;
+        }
+        $cursors = $this->context->get($key, []);
+        $this->context->destroy($key);
+        foreach ($cursors as $cursor) {
+            if ($cursor instanceof CursorHandle) {
+                $cursor->close();
             }
         }
+    }
+
+    /**
+     * @param CursorHandle $handle
+     * @return void
+     */
+    private function registerCursor(CursorHandle $handle): void
+    {
+        $key = $this->getCursorContextKey();
+        $cursors = $this->context->get($key, []);
+        $cursors[spl_object_id($handle)] = $handle;
+        $this->context->set($key, $cursors);
+    }
+
+    /**
+     * @param CursorHandle $handle
+     * @return void
+     */
+    private function unregisterCursor(CursorHandle $handle): void
+    {
+        $key = $this->getCursorContextKey();
+        if (!$this->context->has($key)) {
+            return;
+        }
+        $cursors = $this->context->get($key, []);
+        unset($cursors[spl_object_id($handle)]);
+        if ($cursors === []) {
+            $this->context->destroy($key);
+        } else {
+            $this->context->set($key, $cursors);
+        }
+    }
+
+    /**
+     * @return string
+     */
+    protected function getCursorContextKey(): string
+    {
+        return 'db.cursors.' . $this->config['name'];
     }
 
     /**
@@ -156,6 +235,35 @@ class DbProxy implements ConnectionInterface, SequenceInterface
     public function rollback(): void
     {
         $this->getTransaction()->rollback();
+    }
+
+    /**
+     * Check whether this context has an active transaction.
+     *
+     * @return bool
+     */
+    public function hasActiveTransaction(): bool
+    {
+        $transaction = $this->context->get($this->getTransactionContextKey());
+        return $transaction instanceof Transaction && $transaction->hasActiveTransaction();
+    }
+
+    /**
+     * Register a callback on this connection's active transaction.
+     *
+     * @param Closure $callback
+     * @param Closure|null $onRollback
+     * @return bool
+     */
+    public function afterCommit(Closure $callback, ?Closure $onRollback = null): bool
+    {
+        $transaction = $this->context->get($this->getTransactionContextKey());
+        if (!$transaction instanceof Transaction || !$transaction->hasActiveTransaction()) {
+            return false;
+        }
+
+        $transaction->afterCommit($callback, $onRollback);
+        return true;
     }
 
     /**

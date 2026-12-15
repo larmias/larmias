@@ -56,11 +56,44 @@ class ServerSentEventsTest extends TestCase
         );
     }
 
-    public function testArrayDataIsConvertedToJsonLikeString(): void
+    public function testDataLinesNormalizeLineEndings(): void
     {
-        // 当前实现直接拼接，数组会被转换为 "Array" 并产生 PHP 警告；
-        // 该测试锁定 send() 传入字符串时的稳定行为，数组场景由 SseHandlerTest 覆盖。
-        $sse = ServerSentEvents::make(['data' => 'a']);
-        self::assertStringContainsString('data: a', $sse->toString());
+        self::assertSame(
+            "data: a\ndata: b\ndata: c\n\n",
+            ServerSentEvents::make(['data' => "a\r\nb\rc"])->toString()
+        );
+    }
+
+    public function testCommentLinesArePrefixedIndividually(): void
+    {
+        self::assertSame(
+            ": first\n: second\n\n",
+            ServerSentEvents::make(['comment' => "first\nsecond"])->toString()
+        );
+    }
+
+    public function testArrayDataIsEncodedAsJson(): void
+    {
+        $sse = ServerSentEvents::make(['data' => ['a' => 1, 'name' => 'larmias']]);
+        self::assertSame("data: {\"a\":1,\"name\":\"larmias\"}\n\n", $sse->toString());
+    }
+
+    public function testInvalidUtf8ArrayDataStillProducesPayload(): void
+    {
+        $sse = ServerSentEvents::make(['data' => ['x' => "\xB1\x31"]]);
+        self::assertStringContainsString('data: {"x":"', $sse->toString());
+        self::assertStringContainsString('1"}', $sse->toString());
+    }
+
+    public function testFieldValuesCannotInjectNewLines(): void
+    {
+        self::assertSame(
+            "event: ab\nid: 12\nretry: 3000ignored\n\n",
+            ServerSentEvents::make([
+                'event' => "a\nb",
+                'id' => "1\r\n2",
+                'retry' => "3000\nignored",
+            ])->toString()
+        );
     }
 }

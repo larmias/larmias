@@ -161,6 +161,15 @@ while (true) {
             sendAll($stream, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n");
         } elseif ($path === '/redirect') {
             sendAll($stream, response('', 302, 'Found', ['Location' => '/target']));
+        } elseif ($path === '/stream-cookie-redirect') {
+            sendAll($stream, "HTTP/1.1 302 Found\r\nLocation: /stream-cookie-final\r\nSet-Cookie: sid=stream; Path=/\r\nContent-Length: 3\r\nConnection: close\r\n\r\nBAD");
+        } elseif ($path === '/stream-cookie-final') {
+            $cookie = $request['headers']['cookie'] ?? 'missing';
+            sendAll($stream, response("data: {$cookie}\n\n", 200, 'OK', ['Content-Type' => 'text/event-stream']));
+        } elseif ($path === '/cookie-redirect') {
+            sendAll($stream, response('', 302, 'Found', ['Location' => '/cookie-target', 'Set-Cookie' => 'sid=normal; Path=/']));
+        } elseif ($path === '/cookie-target') {
+            sendAll($stream, response($request['headers']['cookie'] ?? 'missing', 200, 'OK', ['Content-Type' => 'text/plain']));
         } elseif ($path === '/target') {
             sendAll($stream, response('redirected'));
         } elseif ($path === '/download') {

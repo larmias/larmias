@@ -20,10 +20,9 @@ class JWTFactory implements JWTFactoryInterface
     public function get(string $scene = 'default'): JWTInterface
     {
         if (!isset($this->jwt[$scene])) {
-            $this->jwt[$scene] = $this->container->make(JWTInterface::class, [], true);
-            $this->jwt[$scene]->setScene($scene);
+            $this->jwt[$scene] = $this->container->make(JWTInterface::class, [], true)->setScene($scene);
         }
 
-        return $this->jwt[$scene];
+        return clone $this->jwt[$scene];
     }
 }

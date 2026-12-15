@@ -73,6 +73,165 @@ class TransactionNestedTest extends TestCase
         $this->assertSame(['begin', 'rollback', 'release'], $calls);
     }
 
+    public function testAfterCommitCallbacksRunOnlyAfterOutermostCommit(): void
+    {
+        $calls = [];
+        $transaction = $this->newTransaction($this->newConnectionMock($calls, true));
+
+        $transaction->beginTransaction();
+        $transaction->afterCommit(function () use (&$calls): void {
+            $calls[] = 'outer-callback';
+        }, function () use (&$calls): void {
+            $calls[] = 'outer-rollback';
+        });
+        $transaction->beginTransaction();
+        $transaction->afterCommit(function () use (&$calls): void {
+            $calls[] = 'inner-callback';
+        }, function () use (&$calls): void {
+            $calls[] = 'inner-rollback';
+        });
+        $transaction->commit();
+
+        $this->assertSame(['begin', 'begin', 'commit'], $calls);
+        $transaction->commit();
+
+        $this->assertSame(['begin', 'begin', 'commit', 'commit', 'release', 'outer-callback', 'inner-callback'], $calls);
+    }
+
+    public function testNestedRollbackDiscardsOnlyNestedCallbacks(): void
+    {
+        $calls = [];
+        $transaction = $this->newTransaction($this->newConnectionMock($calls, true));
+
+        $transaction->beginTransaction();
+        $transaction->afterCommit(function () use (&$calls): void {
+            $calls[] = 'outer-callback';
+        }, function () use (&$calls): void {
+            $calls[] = 'outer-rollback';
+        });
+        $transaction->beginTransaction();
+        $transaction->afterCommit(function () use (&$calls): void {
+            $calls[] = 'inner-callback';
+        }, function () use (&$calls): void {
+            $calls[] = 'inner-rollback';
+        });
+        $transaction->rollback();
+        $transaction->commit();
+
+        $this->assertSame(['begin', 'begin', 'rollback', 'inner-rollback', 'commit', 'release', 'outer-callback'], $calls);
+    }
+
+    public function testOuterRollbackDiscardsAfterCommitCallbacks(): void
+    {
+        $calls = [];
+        $transaction = $this->newTransaction($this->newConnectionMock($calls, true));
+
+        $transaction->beginTransaction();
+        $transaction->afterCommit(function () use (&$calls): void {
+            $calls[] = 'callback';
+        }, function () use (&$calls): void {
+            $calls[] = 'rollback';
+        });
+        $transaction->rollback();
+
+        $this->assertSame(['begin', 'rollback', 'release', 'rollback'], $calls);
+    }
+
+    public function testRollbackCallbackFailureStillCleansUpAndRunsRemainingCallbacks(): void
+    {
+        $calls = [];
+        $transaction = $this->newTransaction($this->newConnectionMock($calls, true));
+        $transaction->beginTransaction();
+        $transaction->afterCommit(static function (): void {
+        }, function () use (&$calls): void {
+            $calls[] = 'first-rollback';
+            throw new RuntimeException('rollback callback failed');
+        });
+        $transaction->afterCommit(static function (): void {
+        }, function () use (&$calls): void {
+            $calls[] = 'second-rollback';
+        });
+
+        try {
+            $transaction->rollback();
+            $this->fail('回滚回调异常应当在清理完成后抛出');
+        } catch (RuntimeException $e) {
+            $this->assertSame('rollback callback failed', $e->getMessage());
+        }
+
+        $this->assertSame(['begin', 'rollback', 'release', 'first-rollback', 'second-rollback'], $calls);
+        $this->assertFalse($transaction->hasActiveTransaction());
+    }
+
+    public function testCommitListenerFailureIsReportedAsCommittedAndRunsCommitCallbacks(): void
+    {
+        $calls = [];
+        $inTransaction = false;
+        $previous = new RuntimeException('listener failed');
+        $connection = $this->createMock(Connection::class);
+        $connection->method('supportsSavepoints')->willReturn(true);
+        $connection->method('inTransaction')->willReturnCallback(function () use (&$inTransaction): bool {
+            return $inTransaction;
+        });
+        $connection->method('beginTransaction')->willReturnCallback(function () use (&$calls, &$inTransaction): void {
+            $calls[] = 'begin';
+            $inTransaction = true;
+        });
+        $connection->method('commit')->willReturnCallback(function () use (&$calls, &$inTransaction, $previous): void {
+            $calls[] = 'commit';
+            $inTransaction = false;
+            throw new \Larmias\Database\Exceptions\PostCommitException($previous);
+        });
+        $connection->method('close')->willReturnCallback(function () use (&$calls): bool {
+            $calls[] = 'close';
+            return true;
+        });
+        $connection->method('release')->willReturnCallback(function () use (&$calls): bool {
+            $calls[] = 'release';
+            return true;
+        });
+        $transaction = $this->newTransaction($connection);
+        $transaction->beginTransaction();
+        $transaction->afterCommit(function () use (&$calls): void {
+            $calls[] = 'commit-callback';
+        }, function () use (&$calls): void {
+            $calls[] = 'rollback-callback';
+        });
+
+        try {
+            $transaction->commit();
+            $this->fail('提交后监听器失败应当告知调用方');
+        } catch (\Larmias\Database\Exceptions\PostCommitException $e) {
+            $this->assertSame($previous, $e->getPrevious());
+            $this->assertStringContainsString('committed', $e->getMessage());
+        }
+
+        $this->assertSame(['begin', 'commit', 'release', 'commit-callback'], $calls);
+        $this->assertFalse($transaction->hasActiveTransaction());
+    }
+
+    public function testAfterCommitCallbackFailureDoesNotSkipRemainingCallbacks(): void
+    {
+        $calls = [];
+        $transaction = $this->newTransaction($this->newConnectionMock($calls, true));
+        $transaction->beginTransaction();
+        $transaction->afterCommit(static function (): void {
+            throw new RuntimeException('callback failed');
+        });
+        $transaction->afterCommit(function () use (&$calls): void {
+            $calls[] = 'callback';
+        });
+
+        try {
+            $transaction->commit();
+            $this->fail('A callback failure should be reported after all callbacks run');
+        } catch (RuntimeException $e) {
+            $this->assertSame('callback failed', $e->getMessage());
+        }
+
+        $this->assertSame(['begin', 'commit', 'release', 'callback'], $calls);
+    }
+
     public function testOuterRollbackAfterNestedRollbackWithoutSavepoints(): void
     {
         $calls = [];
@@ -90,6 +249,34 @@ class TransactionNestedTest extends TestCase
         $transaction->commit();
 
         $this->assertSame(['begin', 'rollback', 'release', 'begin', 'commit', 'release'], $calls);
+    }
+
+    public function testRollbackOnlyCommitKeepsTransactionExceptionWhenRollbackCallbackFails(): void
+    {
+        $calls = [];
+        $transaction = $this->newTransaction($this->newConnectionMock($calls, false));
+
+        $transaction->beginTransaction();
+        $transaction->afterCommit(static function (): void {
+            $calls[] = 'commit-callback';
+        }, static function () use (&$calls): void {
+            $calls[] = 'rollback-callback';
+            throw new RuntimeException('rollback callback failed');
+        });
+        $transaction->beginTransaction();
+        $transaction->rollback();
+
+        try {
+            $transaction->commit();
+            $this->fail('回滚标记事务提交必须抛出 TransactionException');
+        } catch (TransactionException $e) {
+            $this->assertStringContainsString('savepoints are disabled', $e->getMessage());
+            $this->assertInstanceOf(RuntimeException::class, $e->getPrevious());
+            $this->assertSame('rollback callback failed', $e->getPrevious()->getMessage());
+        }
+
+        $this->assertSame(['begin', 'rollback', 'release', 'rollback-callback'], $calls);
+        $this->assertFalse($transaction->hasActiveTransaction());
     }
 
     public function testRollbackFailureInsideCommitIsReported(): void

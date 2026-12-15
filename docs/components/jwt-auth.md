@@ -244,10 +244,10 @@ $newAccessToken = $jwt->buildAccessToken($userId, ['name' => $user->name]);
 两种使用方式：
 
 ```php
-$adminJwt = $jwt->setScene('admin');           // 切换现有实例的场景
+$adminJwt = $jwt->setScene('admin');           // 返回指定场景的新实例，不修改原实例
 
 use Larmias\JWTAuth\Contracts\JWTFactoryInterface;
-$adminJwt = $container->get(JWTFactoryInterface::class)->get('admin'); // 按场景取独立实例（按场景缓存）
+$adminJwt = $container->get(JWTFactoryInterface::class)->get('admin'); // 按场景取独立实例
 ```
 
 未配置的场景抛 `JWTException: JWT scene [xxx] is not configured`。

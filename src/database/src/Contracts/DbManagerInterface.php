@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace Larmias\Database\Contracts;
 
+use Larmias\Contracts\AfterCommitInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Larmias\Database\Query\Contracts\QueryInterface;
 use Larmias\Database\Model\Contracts\QueryInterface as ModelQueryInterface;
 
-interface DbManagerInterface
+interface DbManagerInterface extends AfterCommitInterface
 {
     /**
      * 获取数据库连接
@@ -35,9 +36,9 @@ interface DbManagerInterface
      * 获取数据库配置
      * @param string|null $name
      * @param mixed|null $default
-     * @return array
+     * @return mixed
      */
-    public function getConfig(?string $name = null, mixed $default = null): array;
+    public function getConfig(?string $name = null, mixed $default = null): mixed;
 
     /**
      * 设置数据库配置

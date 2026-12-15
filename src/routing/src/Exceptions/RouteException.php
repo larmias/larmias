@@ -19,7 +19,7 @@ class RouteException extends RuntimeException
      * @param int $code
      * @param Throwable|null $previous
      */
-    public function __construct(string $message = 'resource delete fail', int $statusCode = -1, int $code = 0, ?Throwable $previous = null)
+    public function __construct(string $message = 'resource delete fail', int $statusCode = 400, int $code = 0, ?Throwable $previous = null)
     {
         $this->statusCode = $statusCode;
         parent::__construct($message, $code, $previous);

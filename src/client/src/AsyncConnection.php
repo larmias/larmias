@@ -10,6 +10,7 @@ use Larmias\Contracts\Client\SocketInterface;
 use Larmias\Contracts\EventLoopInterface;
 use Larmias\Support\Traits\HasEvents;
 use Larmias\Stringable\StringBuffer;
+use RuntimeException;
 use Throwable;
 use function microtime;
 
@@ -55,10 +56,9 @@ class AsyncConnection implements AsyncConnectionInterface
     protected bool $closed = false;
 
     /**
-     * 连续写入失败次数，避免不可写时永久占用事件循环
-     * @var int
+     * @var bool 写入已出现不可恢复错误，关闭时不再尝试刷写
      */
-    protected int $writeFailures = 0;
+    protected bool $writeFailed = false;
 
     public function __construct(
         protected EventLoopInterface $eventLoop,
@@ -127,25 +127,31 @@ class AsyncConnection implements AsyncConnectionInterface
 
         $buffer = $this->sendBuffer->toString();
         $dataLen = strlen($buffer);
-        $len = $this->socket->send($buffer);
+        try {
+            $len = $this->socket->send($buffer);
+        } catch (Throwable $e) {
+            $this->fail(new RuntimeException('Failed to write to async connection: ' . $e->getMessage(), 0, $e));
+            return;
+        }
+
+        if ($len === false) {
+            $this->fail(new RuntimeException('Failed to write to async connection'));
+            return;
+        }
+
         if ($len === $dataLen) {
             $this->eventLoop->offWritable($this->socket->exportResource());
             $this->sendBuffer->flush();
-            $this->writeFailures = 0;
             $this->fireEvent(self::ON_BUFFER_DRAIN);
             return;
         }
 
         if ($len > 0) {
             $this->sendBuffer->take($len);
-            $this->writeFailures = 0;
             return;
         }
 
-        // 非阻塞 socket 上 0/false 通常是 EAGAIN，允许重试；连续失败则断开
-        if (++$this->writeFailures >= 3) {
-            $this->close();
-        }
+        // 非阻塞 socket 上 0 表示 EAGAIN/暂时不可写，保留监听等待下次可写
     }
 
     public function hasPendingWrites(): bool
@@ -181,19 +187,23 @@ class AsyncConnection implements AsyncConnectionInterface
             }
         }
 
+        $data = (string)$data;
         if ($this->sendBuffer->isEmpty()) {
             $dataLen = strlen($data);
-            $len = $this->socket->send($data);
+            try {
+                $len = $this->socket->send($data);
+            } catch (Throwable $e) {
+                throw new RuntimeException('Failed to write to async connection: ' . $e->getMessage(), 0, $e);
+            }
+            if ($len === false) {
+                throw new RuntimeException('Failed to write to async connection');
+            }
             if ($len === $dataLen) {
                 return $len;
             }
             if ($len > 0) {
                 $this->sendBuffer->write(substr($data, $len));
             } else {
-                if (!$this->isConnected()) {
-                    $this->close();
-                    return false;
-                }
                 $this->sendBuffer->write($data);
             }
             $this->eventLoop->onWritable($this->socket->exportResource(), [$this, 'onWrite']);
@@ -228,6 +238,7 @@ class AsyncConnection implements AsyncConnectionInterface
                 'read_buffer_size' => 0,
             ]);
             $this->closed = false;
+            $this->writeFailed = false;
         }
 
         if ($connected && $this->isRead) {
@@ -313,9 +324,16 @@ class AsyncConnection implements AsyncConnectionInterface
      */
     protected function flushSendBuffer(): void
     {
+        if ($this->writeFailed) {
+            return;
+        }
         $deadline = microtime(true) + self::FLUSH_BUDGET;
         while (!$this->sendBuffer->isEmpty()) {
-            $length = $this->socket->send($this->sendBuffer->toString());
+            try {
+                $length = $this->socket->send($this->sendBuffer->toString());
+            } catch (Throwable) {
+                return;
+            }
             if ($length === false || $length <= 0) {
                 return;
             }
@@ -324,5 +342,18 @@ class AsyncConnection implements AsyncConnectionInterface
                 return;
             }
         }
+    }
+
+    /**
+     * 不可恢复的写入错误：通知一次错误事件后关闭连接
+     */
+    protected function fail(Throwable $e): void
+    {
+        if ($this->closed) {
+            return;
+        }
+        $this->writeFailed = true;
+        $this->fireEvent(self::ON_ERROR, $e);
+        $this->close();
     }
 }

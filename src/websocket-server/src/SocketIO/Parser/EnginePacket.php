@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Larmias\WebSocketServer\SocketIO\Parser;
 
+use function ctype_digit;
+use function sprintf;
+use function substr;
+
 class EnginePacket
 {
     /**
@@ -32,7 +36,7 @@ class EnginePacket
     public const MESSAGE = 4;
 
     /**
-     * Engine.io packet type 'upgrade'
+     * Engine.io packet type 'upgrade'.
      */
     public const UPGRADE = 5;
 
@@ -41,14 +45,8 @@ class EnginePacket
      */
     public const NOOP = 6;
 
-    /**
-     * @var int
-     */
     public int $type;
 
-    /**
-     * @var string
-     */
     public string $data = '';
 
     public function __construct(int $type, string $data = '')
@@ -60,6 +58,11 @@ class EnginePacket
     public static function open(string $payload): static
     {
         return new static(self::OPEN, $payload);
+    }
+
+    public static function close(): static
+    {
+        return new static(self::CLOSE);
     }
 
     public static function pong(string $payload = ''): static
@@ -79,7 +82,21 @@ class EnginePacket
 
     public static function fromString(string $packet): static
     {
-        return new static((int)substr($packet, 0, 1), substr($packet, 1) ?? '');
+        if ($packet === '') {
+            throw new ProtocolException('Empty engine.io packet.');
+        }
+
+        $type = $packet[0];
+        if (! ctype_digit($type)) {
+            throw new ProtocolException('Invalid engine.io packet type.');
+        }
+
+        $type = (int) $type;
+        if ($type < self::OPEN || $type > self::NOOP) {
+            throw new ProtocolException(sprintf('Invalid engine.io packet type: %d.', $type));
+        }
+
+        return new static($type, substr($packet, 1));
     }
 
     public function toString(): string

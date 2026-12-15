@@ -11,6 +11,7 @@ use Larmias\Contracts\Pool\ConnectionInterface;
 use Larmias\Contracts\Pool\PoolInterface;
 use Larmias\Pool\Proxy;
 use Throwable;
+use function spl_object_id;
 
 /**
  * TCP 客户端连接池代理。
@@ -30,6 +31,8 @@ use Throwable;
  */
 class TcpClient extends Proxy
 {
+    private ?string $contextKey = null;
+
     /**
      * @param ContainerInterface $container
      * @param array $config
@@ -38,6 +41,12 @@ class TcpClient extends Proxy
     public function __construct(protected ContainerInterface $container, protected array $config = [])
     {
         parent::__construct($container, $config);
+    }
+
+    public function __clone()
+    {
+        // 克隆实例必须使用独立上下文键，否则会与原型共享同一条租约
+        $this->contextKey = null;
     }
 
     /**
@@ -55,7 +64,8 @@ class TcpClient extends Proxy
      */
     protected function getContextKey(): string
     {
-        return 'client.tcp.connection';
+        // 按代理实例隔离，避免同一协程内交叉使用多个代理时取到别的代理保留的连接
+        return $this->contextKey ??= 'client.tcp.connection.' . spl_object_id($this);
     }
 
     /**

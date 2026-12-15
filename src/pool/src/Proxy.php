@@ -36,6 +36,16 @@ abstract class Proxy
     public const LEASE_CONSUME = 2;
 
     /**
+     * @var string 自动租约：由 LEASE_KEEP 调用建立，配对 consume 时释放
+     */
+    private const LEASE_SOURCE_AUTO = 'auto';
+
+    /**
+     * @var string 显式租约：由 use() 建立，只由创建它的最外层 use() 释放
+     */
+    private const LEASE_SOURCE_EXPLICIT = 'explicit';
+
+    /**
      * @var ContextInterface
      */
     protected ContextInterface $context;
@@ -143,20 +153,25 @@ abstract class Proxy
     public function use(callable $callback): mixed
     {
         $contextKey = $this->getContextKey();
+        $sourceKey = $this->leaseSourceKey($contextKey);
+        $previousSource = $this->context->get($sourceKey);
         $retained = $this->context->get($contextKey);
         $borrowed = !$retained instanceof ConnectionInterface;
         $connection = $borrowed ? $this->pool->get() : $retained;
+        $ownsLease = $borrowed || $previousSource !== self::LEASE_SOURCE_EXPLICIT;
 
         if ($borrowed) {
             $this->context->set($contextKey, $connection);
+            $this->deferRelease($contextKey, $connection);
         }
+        $this->context->set($sourceKey, self::LEASE_SOURCE_EXPLICIT);
 
         try {
             return $callback($connection);
         } finally {
-            // 回调里可能已经 consume/替换过连接，只有仍由本次租约持有时才归还
-            if ($borrowed && $this->context->get($contextKey) === $connection) {
-                $this->context->destroy($contextKey);
+            // 最外层 use() 负责归还自己建立或接管的租约；嵌套 use() 复用外层连接
+            if ($ownsLease && $this->context->get($contextKey) === $connection) {
+                $this->forget($contextKey, $connection);
                 $this->releaseConnection($connection);
             }
         }
@@ -193,7 +208,8 @@ abstract class Proxy
         } finally {
             $policy = $this->leasePolicy($name);
             if ($reuse) {
-                if ($policy === self::LEASE_CONSUME) {
+                // 显式租约由 use() 统一归还，consume 只释放自动租约
+                if ($policy === self::LEASE_CONSUME && !$this->isExplicitLease($contextKey)) {
                     $this->forget($contextKey, $connection);
                     $this->releaseConnection($connection);
                 }
@@ -209,6 +225,26 @@ abstract class Proxy
     }
 
     /**
+     * 协程上下文中存放连接租约来源的键
+     * @param string $contextKey
+     * @return string
+     */
+    protected function leaseSourceKey(string $contextKey): string
+    {
+        return $contextKey . '.lease';
+    }
+
+    /**
+     * 当前上下文连接是否为 use() 建立的显式租约
+     * @param string $contextKey
+     * @return bool
+     */
+    protected function isExplicitLease(string $contextKey): bool
+    {
+        return $this->context->get($this->leaseSourceKey($contextKey)) === self::LEASE_SOURCE_EXPLICIT;
+    }
+
+    /**
      * 连接入库到协程上下文，协程结束时兜底归还
      * @param string $contextKey
      * @param ConnectionInterface $connection
@@ -217,12 +253,23 @@ abstract class Proxy
     protected function retain(string $contextKey, ConnectionInterface $connection): void
     {
         $this->context->set($contextKey, $connection);
+        $this->context->set($this->leaseSourceKey($contextKey), self::LEASE_SOURCE_AUTO);
+        $this->deferRelease($contextKey, $connection);
+    }
+
+    /**
+     * 协程结束时的兜底归还，已归还或已被替换时直接跳过，保证只释放一次
+     * @param string $contextKey
+     * @param ConnectionInterface $connection
+     * @return void
+     */
+    protected function deferRelease(string $contextKey, ConnectionInterface $connection): void
+    {
         $this->coroutine?->defer(function () use ($contextKey, $connection): void {
-            // 已被 consume 或替换时不能再归还，否则会重复归还
             if ($this->context->get($contextKey) !== $connection) {
                 return;
             }
-            $this->context->destroy($contextKey);
+            $this->forget($contextKey, $connection);
             $this->releaseConnection($connection);
         });
     }
@@ -237,6 +284,7 @@ abstract class Proxy
     {
         if ($this->context->get($contextKey) === $connection) {
             $this->context->destroy($contextKey);
+            $this->context->destroy($this->leaseSourceKey($contextKey));
         }
     }
 }

@@ -7,8 +7,11 @@ namespace Larmias\HttpServer\Message;
 use Stringable;
 use function is_array;
 use function json_encode;
+use function json_last_error_msg;
 use function preg_split;
 use function str_replace;
+use const JSON_INVALID_UTF8_SUBSTITUTE;
+use const JSON_PARTIAL_OUTPUT_ON_ERROR;
 use const JSON_UNESCAPED_SLASHES;
 use const JSON_UNESCAPED_UNICODE;
 
@@ -51,13 +54,13 @@ class ServerSentEvents implements Stringable
             }
         }
         if (isset($data['event'])) {
-            $buffer .= "event: {$data['event']}\n";
+            $buffer .= 'event: ' . $this->normalizeField($data['event']) . "\n";
         }
         if (isset($data['id'])) {
-            $buffer .= "id: {$data['id']}\n";
+            $buffer .= 'id: ' . $this->normalizeField($data['id']) . "\n";
         }
         if (isset($data['retry'])) {
-            $buffer .= "retry: {$data['retry']}\n";
+            $buffer .= 'retry: ' . $this->normalizeField($data['retry']) . "\n";
         }
         if (isset($data['data'])) {
             foreach ($this->getLines($data['data']) as $line) {
@@ -74,10 +77,23 @@ class ServerSentEvents implements Stringable
     protected function getLines(mixed $value): array
     {
         if (is_array($value)) {
-            $value = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $encoded = json_encode(
+                $value,
+                JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR
+            );
+            $value = $encoded === false ? json_last_error_msg() : $encoded;
         }
 
         $value = str_replace(["\r\n", "\r"], "\n", (string)$value);
         return preg_split('/\n/', $value) ?: [''];
+    }
+
+    /**
+     * @param mixed $value
+     * @return string
+     */
+    protected function normalizeField(mixed $value): string
+    {
+        return str_replace(["\r", "\n"], '', (string)$value);
     }
 }

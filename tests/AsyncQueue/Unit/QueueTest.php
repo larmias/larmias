@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace LarmiasTest\AsyncQueue\Unit;
 
+use Closure;
 use Larmias\AsyncQueue\Exceptions\QueueException;
 use Larmias\AsyncQueue\Queue;
 use Larmias\Config\Config;
+use Larmias\Contracts\AfterCommitInterface;
 use LarmiasTest\AsyncQueue\Stub\NotAJobHandler;
 use LarmiasTest\AsyncQueue\Stub\RecordingJobHandler;
 use LarmiasTest\AsyncQueue\Stub\StubQueueDriver;
@@ -56,6 +58,45 @@ class QueueTest extends UnitTestCase
         $this->assertSame(0, $message->getMaxAttempts());
     }
 
+    public function testPushAfterCommitWaitsUntilCallbackRuns(): void
+    {
+        $driver = new StubQueueDriver();
+        $afterCommit = new class implements AfterCommitInterface {
+            public ?Closure $callback = null;
+
+            public function afterCommit(Closure $callback): bool
+            {
+                $this->callback = $callback;
+                return true;
+            }
+        };
+        $queue = $this->makeQueue($driver, $afterCommit);
+
+        $message = $queue->push(RecordingJobHandler::class, ['id' => 1], 5, 'emails', 3, afterCommit: true);
+
+        $this->assertSame([], $driver->pushed);
+        $this->assertSame('', $message->getMessageId());
+        ($afterCommit->callback)();
+
+        $this->assertSame([['message' => $message, 'delay' => 5]], $driver->pushed);
+    }
+
+    public function testPushAfterCommitPushesImmediatelyWhenNoTransactionIsActive(): void
+    {
+        $driver = new StubQueueDriver();
+        $afterCommit = new class implements AfterCommitInterface {
+            public function afterCommit(Closure $callback): bool
+            {
+                return false;
+            }
+        };
+        $queue = $this->makeQueue($driver, $afterCommit);
+
+        $message = $queue->push(RecordingJobHandler::class, afterCommit: true);
+
+        $this->assertSame([['message' => $message, 'delay' => 0]], $driver->pushed);
+    }
+
     public function testDriverThrowsWhenNotConfigured(): void
     {
         $container = $this->container();
@@ -101,11 +142,14 @@ class QueueTest extends UnitTestCase
         $this->assertIsArray($queue->getConfig());
     }
 
-    protected function makeQueue(?StubQueueDriver $driver = null): Queue
+    protected function makeQueue(?StubQueueDriver $driver = null, ?AfterCommitInterface $afterCommit = null): Queue
     {
         $driver ??= new StubQueueDriver();
         $container = $this->container();
         $container->bind(StubQueueDriver::class, static fn () => $driver);
+        if ($afterCommit !== null) {
+            $container->bind(AfterCommitInterface::class, $afterCommit);
+        }
 
         $config = new Config([
             'async_queue' => [

@@ -99,6 +99,16 @@ class ResponseTest extends TestCase
         );
     }
 
+    public function testDownloadFallsBackToBasenameWhenNameIsOnlyNewLines(): void
+    {
+        $response = $this->makeResponse()->download(__FILE__, "\r\n");
+
+        self::assertStringContainsString(
+            'filename="' . basename(__FILE__) . '"',
+            $response->getHeaderLine('content-disposition')
+        );
+    }
+
     public function testWithStatusAndHeadersAreImmutable(): void
     {
         $original = $this->makeResponse();

@@ -6,7 +6,7 @@ namespace Larmias\WebSocketServer\Message;
 
 class Event
 {
-    public function __construct(public string $type, public mixed $data)
+    public function __construct(public string $type, public mixed $data, public string $nsp = '/')
     {
     }
 }

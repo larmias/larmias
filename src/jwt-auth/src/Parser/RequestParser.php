@@ -7,6 +7,7 @@ namespace Larmias\JWTAuth\Parser;
 use Larmias\Contracts\ContextInterface;
 use Larmias\JWTAuth\Contracts\ParserInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use function is_string;
 
 class RequestParser implements ParserInterface
 {
@@ -33,8 +34,11 @@ class RequestParser implements ParserInterface
             return $request->getHeaderLine('token');
         }
 
-        if (isset($request->getQueryParams()['token']) && ($request->getAttribute('jwt_allow_query_token') ?? false)) {
-            return $request->getQueryParams()['token'];
+        if ($request->getAttribute('jwt_allow_query_token') ?? false) {
+            $token = $request->getQueryParams()['token'] ?? null;
+            if (is_string($token) && $token !== '') {
+                return $token;
+            }
         }
         return '';
     }

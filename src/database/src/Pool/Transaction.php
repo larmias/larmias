@@ -6,7 +6,9 @@ namespace Larmias\Database\Pool;
 
 use Larmias\Database\Connections\Connection;
 use Larmias\Database\Contracts\TransactionInterface;
+use Larmias\Database\Exceptions\PostCommitException;
 use Larmias\Database\Exceptions\TransactionException;
+use Closure;
 use function Larmias\Support\throw_if;
 use Throwable;
 
@@ -22,6 +24,9 @@ class Transaction implements TransactionInterface
      * @var bool
      */
     protected bool $rollbackOnly = false;
+
+    /** @var array<int, array<int, array{commit: Closure, rollback: ?Closure}>> */
+    protected array $afterCommitCallbacks = [];
 
     /**
      * @param DbProxy $dbProxy
@@ -59,6 +64,7 @@ class Transaction implements TransactionInterface
             }
         }
         $this->transCount++;
+        $this->afterCommitCallbacks[$this->transCount] ??= [];
     }
 
     /**
@@ -76,30 +82,69 @@ class Transaction implements TransactionInterface
                 $connection->rollback();
             } catch (Throwable $e) {
                 $connection->close();
-                $this->release();
+                $this->releaseAfterFailure();
                 throw $e;
             }
 
             $this->transCount = 0;
-            $this->release();
+            $releaseError = null;
+            try {
+                $this->release();
+            } catch (Throwable $e) {
+                $releaseError = $e;
+            }
 
-            throw new TransactionException('Transaction rolled back: a nested transaction rolled back while savepoints are disabled');
+            throw new TransactionException(
+                'Transaction rolled back: a nested transaction rolled back while savepoints are disabled',
+                [],
+                '',
+                10500,
+                $releaseError
+            );
         }
 
+        $callbacks = [];
+        $commitError = null;
         try {
+            $this->dbProxy->closeActiveCursors();
             if ($this->transCount === 1 || $connection->supportsSavepoints()) {
                 $connection->commit();
             }
+        } catch (PostCommitException $e) {
+            // 数据已提交，提交后监听器失败不能触发回滚回调或跳过提交回调
+            $commitError = $e;
         } catch (Throwable $e) {
             $connection->close();
-            $this->release();
+            $this->releaseAfterFailure();
             throw $e;
+        }
+
+        if ($this->transCount > 1) {
+            $callbacks = $this->afterCommitCallbacks[$this->transCount] ?? [];
+            unset($this->afterCommitCallbacks[$this->transCount]);
+            $this->afterCommitCallbacks[$this->transCount - 1] = array_merge(
+                $this->afterCommitCallbacks[$this->transCount - 1] ?? [],
+                $callbacks
+            );
+        } else {
+            $callbacks = $this->afterCommitCallbacks[$this->transCount] ?? [];
+            unset($this->afterCommitCallbacks[$this->transCount]);
         }
 
         $this->transCount--;
 
         if ($this->transCount === 0) {
             $this->release();
+            try {
+                $this->runAfterCommitCallbacks($callbacks);
+            } catch (Throwable $e) {
+                $commitError ??= $e;
+            }
+            if ($commitError !== null) {
+                throw $commitError;
+            }
+        } elseif ($commitError !== null) {
+            throw $commitError;
         }
     }
 
@@ -113,6 +158,7 @@ class Transaction implements TransactionInterface
         $connection = $this->requireActiveConnection();
 
         try {
+            $this->dbProxy->closeActiveCursors();
             if ($this->transCount === 1 || $connection->supportsSavepoints()) {
                 $connection->rollback();
             } else {
@@ -121,14 +167,32 @@ class Transaction implements TransactionInterface
             }
         } catch (Throwable $e) {
             $connection->close();
-            $this->release();
+            $this->releaseAfterFailure();
             throw $e;
         }
 
+        $callbacks = $this->afterCommitCallbacks[$this->transCount] ?? [];
+        unset($this->afterCommitCallbacks[$this->transCount]);
+
         $this->transCount--;
 
-        if ($this->transCount === 0) {
-            $this->release();
+        $rollbackError = null;
+        try {
+            if ($this->transCount === 0) {
+                $this->release();
+            }
+        } catch (Throwable $e) {
+            $rollbackError = $e;
+        }
+
+        try {
+            $this->runAfterRollbackCallbacks($callbacks);
+        } catch (Throwable $e) {
+            $rollbackError ??= $e;
+        }
+
+        if ($rollbackError !== null) {
+            throw $rollbackError;
         }
     }
 
@@ -138,12 +202,31 @@ class Transaction implements TransactionInterface
      */
     public function release(): void
     {
+        $callbacks = [];
+        foreach ($this->afterCommitCallbacks as $transactionCallbacks) {
+            $callbacks = array_merge($callbacks, $transactionCallbacks);
+        }
         $this->transCount = 0;
         $this->rollbackOnly = false;
+        $this->afterCommitCallbacks = [];
         $connection = $this->getStartedConnection();
+        $this->dbProxy->closeActiveCursors();
         $this->dbProxy->getContext()->destroy($this->dbProxy->getTransactionContextKey());
         $this->dbProxy->getContext()->destroy($this->dbProxy->getContextKey());
         $connection?->release();
+        $this->runAfterRollbackCallbacks($callbacks);
+    }
+
+    /**
+     * 失败路径清理时，避免回滚回调异常覆盖原始异常
+     * @return void
+     */
+    protected function releaseAfterFailure(): void
+    {
+        try {
+            $this->release();
+        } catch (Throwable) {
+        }
     }
 
     /**
@@ -156,11 +239,85 @@ class Transaction implements TransactionInterface
         });
     }
 
+    /**
+     * Register a callback for the outermost successful commit.
+     *
+     * @param Closure $callback
+     * @param Closure|null $onRollback
+     * @return void
+     */
+    public function afterCommit(Closure $callback, ?Closure $onRollback = null): void
+    {
+        if (!$this->hasActiveTransaction()) {
+            throw new TransactionException('Transaction not started');
+        }
+
+        $this->afterCommitCallbacks[$this->transCount][] = [
+            'commit' => $callback,
+            'rollback' => $onRollback,
+        ];
+    }
+
+    /**
+     * Check whether a transaction is active in this context.
+     *
+     * @return bool
+     */
+    public function hasActiveTransaction(): bool
+    {
+        return $this->transCount > 0;
+    }
+
+    /**
+     * Run every callback after commit and rethrow the first failure.
+     *
+     * @param array<int, array{commit: Closure, rollback: ?Closure}> $callbacks
+     * @return void
+     * @throws Throwable
+     */
+    protected function runAfterCommitCallbacks(array $callbacks): void
+    {
+        $exception = null;
+        foreach ($callbacks as $item) {
+            try {
+                $item['commit']();
+            } catch (Throwable $e) {
+                $exception ??= $e;
+            }
+        }
+
+        if ($exception !== null) {
+            throw $exception;
+        }
+    }
+
+    /**
+     * Notify registered callbacks that their transaction scope rolled back.
+     *
+     * @param array<int, array{commit: Closure, rollback: ?Closure}> $callbacks
+     * @return void
+     */
+    protected function runAfterRollbackCallbacks(array $callbacks): void
+    {
+        $exception = null;
+        foreach ($callbacks as $item) {
+            try {
+                $item['rollback']?->__invoke();
+            } catch (Throwable $e) {
+                $exception ??= $e;
+            }
+        }
+
+        if ($exception !== null) {
+            throw $exception;
+        }
+    }
+
     private function requireActiveConnection(): Connection
     {
         $connection = $this->getStartedConnection();
         if ($connection === null || !$connection->inTransaction()) {
-            $this->release();
+            $this->releaseAfterFailure();
             throw new TransactionException('Transaction committed or rolled back');
         }
         return $connection;

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Larmias\Database\Providers;
 
 use Larmias\Contracts\ConfigInterface;
+use Larmias\Contracts\AfterCommitInterface;
+use Larmias\Contracts\ContainerInterface;
 use Larmias\Database\Contracts\DbManagerInterface;
 use Larmias\Database\DbManager;
 use Larmias\Database\Model;
@@ -19,7 +21,10 @@ class DatabaseServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        $this->container->bindIf(DbManagerInterface::class, DbManager::class);
+        $this->container->bindIf([
+            DbManagerInterface::class => DbManager::class,
+            AfterCommitInterface::class => static fn (ContainerInterface $container): DbManagerInterface => $container->get(DbManagerInterface::class),
+        ]);
     }
 
     /**

@@ -289,7 +289,7 @@ class UserController
 - `NOT_FOUND` → `RouteNotFoundException`；
 - 其他（方法不允许）→ `RouteMethodNotAllowedException`。
 
-两者的 `statusCode` 目前都是 `404`。
+两者的 `statusCode` 分别为 `404` 与 `405`；方法不允许时响应会附带 `Allow` 头列出允许的请求方法。
 
 处理器返回值由 `wrapResultAsResponse()` 转换：
 

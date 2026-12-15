@@ -17,20 +17,16 @@ class Socket
 {
     use Emitter;
 
-    /**
-     * @var bool
-     */
     protected bool $closed = false;
 
     public function __construct(
         protected ConnectionManagerInterface $connectionManager,
-        ContainerInterface                   $container,
-        RoomInterface                        $room,
-        SidProviderInterface                 $sidProvider,
-        int                                  $id,
-        protected string                     $nsp = '/'
-    )
-    {
+        ContainerInterface $container,
+        RoomInterface $room,
+        SidProviderInterface $sidProvider,
+        int $id,
+        protected string $nsp = '/'
+    ) {
         $this->container = $container;
         $this->room = $room;
         $this->sidProvider = $sidProvider;
@@ -39,29 +35,26 @@ class Socket
 
     /**
      * 加入房间.
-     * @param array|string $rooms
-     * @return self
      */
     public function join(array|string $rooms): self
     {
         $this->room->join($this->getSid(), $rooms);
+        SocketIOCollector::trackJoin($this->nsp, $this->getSid(), $rooms);
         return $this;
     }
 
     /**
      * 离开房间.
-     * @param array|string $rooms
-     * @return self
      */
     public function leave(array|string $rooms): self
     {
         $this->room->leave($this->getSid(), $rooms);
+        SocketIOCollector::trackLeave($this->nsp, $this->getSid(), $rooms);
         return $this;
     }
 
     /**
-     * 获取连接id
-     * @return int
+     * 获取连接id.
      */
     public function getId(): int
     {
@@ -69,8 +62,7 @@ class Socket
     }
 
     /**
-     * 获取当前命名空间
-     * @return string
+     * 获取当前命名空间.
      */
     public function getNamespace(): string
     {
@@ -78,8 +70,7 @@ class Socket
     }
 
     /**
-     * 获取当前连接
-     * @return ConnectionInterface
+     * 获取当前连接.
      */
     public function getConnection(): ConnectionInterface
     {
@@ -88,7 +79,6 @@ class Socket
 
     /**
      * 获取当前请求
-     * @return ServerRequestInterface
      */
     public function getRequest(): ServerRequestInterface
     {
@@ -101,8 +91,7 @@ class Socket
     }
 
     /**
-     * 是否已关闭连接
-     * @return bool
+     * 是否已关闭连接.
      */
     public function isClosed(): bool
     {
@@ -110,8 +99,7 @@ class Socket
     }
 
     /**
-     * 关闭连接
-     * @return bool
+     * 关闭底层连接（所有命名空间）.
      */
     public function close(): bool
     {

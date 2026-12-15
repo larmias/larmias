@@ -4,12 +4,18 @@ declare(strict_types=1);
 
 namespace LarmiasTest\HttpServer;
 
+use Larmias\Di\Container;
 use Larmias\Http\Message\Response as PsrResponse;
+use Larmias\Http\Message\ServerResponse;
+use Larmias\HttpServer\Exceptions\Handler\ExceptionHandler;
 use Larmias\HttpServer\Exceptions\HttpException;
 use Larmias\HttpServer\Exceptions\HttpResponseException;
 use Larmias\Routing\Exceptions\RouteMethodNotAllowedException;
+use LarmiasTest\HttpServer\Stub\MemoryContext;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ResponseInterface as PsrResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
 use RuntimeException;
 
 /**
@@ -63,5 +69,27 @@ class ExceptionTest extends TestCase
 
         self::assertSame(405, $e->getStatusCode());
         self::assertSame(['GET', 'HEAD'], $e->getAllowedMethods());
+    }
+
+    public function testExceptionHandlerRenders405WithAllowHeader(): void
+    {
+        MemoryContext::reset();
+        $context = new MemoryContext();
+        $context->set(PsrResponseInterface::class, new ServerResponse());
+
+        $handler = new ExceptionHandler(new Container(), $context);
+        $request = $this->createMock(ServerRequestInterface::class);
+        $request->method('getHeaderLine')->with('accept')->willReturn('');
+        $request->method('getQueryParams')->willReturn([]);
+        $request->method('getParsedBody')->willReturn(null);
+        $request->method('getServerParams')->willReturn([]);
+        $request->method('getCookieParams')->willReturn([]);
+        $request->method('getUploadedFiles')->willReturn([]);
+        $request->method('getAttributes')->willReturn([]);
+
+        $response = $handler->render($request, new RouteMethodNotAllowedException('/users', 'POST', ['GET', 'HEAD']));
+
+        self::assertSame(405, $response->getStatusCode());
+        self::assertSame('GET, HEAD', $response->getHeaderLine('Allow'));
     }
 }

@@ -9,12 +9,15 @@ use Larmias\Contracts\Redis\ConnectionInterface;
 use Larmias\Contracts\Redis\RedisFactoryInterface;
 use Larmias\WebSocketServer\Contracts\RoomInterface;
 
+use function array_map;
+use function in_array;
+use function is_string;
+
 class Redis implements RoomInterface
 {
-    /**
-     * @var ConnectionInterface
-     */
     protected ConnectionInterface $redis;
+
+    protected string $nsp;
 
     /**
      * @var string[]
@@ -26,41 +29,37 @@ class Redis implements RoomInterface
         'redis_name' => 'default',
     ];
 
-    /**
-     * @param RedisFactoryInterface $redisFactory
-     */
-    public function __construct(protected RedisFactoryInterface $redisFactory)
+    public function __construct(protected RedisFactoryInterface $redisFactory, string $nsp = '/')
     {
+        $this->nsp = $nsp === '' ? '/' : $nsp;
         $this->redis = $this->redisFactory->get($this->config['redis_name']);
     }
 
     /**
-     * 加入房间
-     * @param string $id
-     * @param array|string $rooms
-     * @return void
+     * 加入房间.
      */
     public function join(string $id, array|string $rooms): void
     {
-        $rooms = (array)$rooms;
+        $rooms = is_string($rooms) ? [$rooms] : $rooms;
         $this->addValue($this->config['descriptors_key'], $id, $rooms);
         foreach ($rooms as $room) {
-            $this->addValue($this->config['rooms_key'], $room, $id);
+            $this->addValue($this->config['rooms_key'], (string) $room, $id);
         }
     }
 
     /**
-     * 离开房间
-     * @param string $id
-     * @param array|string $rooms
-     * @return void
+     * 离开房间.
      */
     public function leave(string $id, array|string $rooms): void
     {
-        $rooms = (array)$rooms;
+        $rooms = is_string($rooms) ? [$rooms] : $rooms;
         if (empty($rooms)) {
             $rooms = $this->getValue($this->config['descriptors_key'], $id);
         }
+        if (empty($rooms)) {
+            return;
+        }
+        $rooms = array_map(static fn ($room): string => (string) $room, $rooms);
         $this->removeValue($this->config['descriptors_key'], $id, $rooms);
 
         foreach ($rooms as $room) {
@@ -69,56 +68,37 @@ class Redis implements RoomInterface
     }
 
     /**
-     * 获取房间的所有客户端
-     * @param string $room
-     * @return array
+     * 获取房间的所有客户端.
      */
     public function getClients(string $room): array
     {
         return $this->getValue($this->config['rooms_key'], $room);
     }
 
-    /**
-     * @param string $table
-     * @param string $key
-     * @param array|string $values
-     * @return void
-     */
     protected function addValue(string $table, string $key, array|string $values): void
     {
         $this->checkTable($table);
         $redisKey = $this->getKey($table, $key);
-        $values = (array)$values;
+        $values = is_string($values) ? [$values] : $values;
         $this->redis->multi();
         foreach ($values as $value) {
-            $this->redis->sAdd($redisKey, $value);
+            $this->redis->sAdd($redisKey, (string) $value);
         }
         $this->redis->exec();
     }
 
-    /**
-     * @param string $table
-     * @param string $key
-     * @param array|string $values
-     * @return void
-     */
     protected function removeValue(string $table, string $key, array|string $values): void
     {
         $this->checkTable($table);
         $redisKey = $this->getKey($table, $key);
-        $values = (array)$values;
+        $values = is_string($values) ? [$values] : $values;
         $this->redis->multi();
         foreach ($values as $value) {
-            $this->redis->sRem($redisKey, $value);
+            $this->redis->sRem($redisKey, (string) $value);
         }
         $this->redis->exec();
     }
 
-    /**
-     * @param string $key
-     * @param string $table
-     * @return array
-     */
     protected function getValue(string $table, string $key): array
     {
         $this->checkTable($table);
@@ -126,25 +106,20 @@ class Redis implements RoomInterface
     }
 
     /**
-     * 检查table key
-     * @param string $table
-     * @return void
+     * 检查table key.
      */
     protected function checkTable(string $table): void
     {
-        if (!in_array($table, [$this->config['rooms_key'], $this->config['descriptors_key']])) {
+        if (! in_array($table, [$this->config['rooms_key'], $this->config['descriptors_key']], true)) {
             throw new InvalidArgumentException("Invalid table name: `{$table}`.");
         }
     }
 
     /**
-     * 获取redis key
-     * @param string $table
-     * @param string $key
-     * @return string
+     * 获取redis key（命名空间隔离）.
      */
     protected function getKey(string $table, string $key): string
     {
-        return "{$this->config['prefix']}:{$table}:{$key}";
+        return "{$this->config['prefix']}:{$this->nsp}:{$table}:{$key}";
     }
 }

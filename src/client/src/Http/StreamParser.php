@@ -11,6 +11,9 @@ class StreamParser
     /** 响应头块大小上限，防止异常服务端让客户端无限缓冲头部 */
     private const MAX_HEADER_SIZE = 65536;
 
+    /** 未完成 SSE 事件缓冲区大小上限 */
+    private const MAX_SSE_EVENT_SIZE = 1048576;
+
     private string $buffer = '';
     private bool $headersParsed = false;
     private bool $chunked = false;
@@ -19,8 +22,17 @@ class StreamParser
     private bool $trailers = false;
     private ?int $chunkSize = null;
     private ?int $remaining = null;
-    private string $sseBuffer = '';
     private ?Response $response = null;
+    private string $sseLine = '';
+    private bool $sseSkipLf = false;
+    private int $sseEventSize = 0;
+    private string $sseLastId = '';
+    private bool $sseBlockHasId = false;
+    private string $sseBlockId = '';
+    private string $sseEventName = 'message';
+    private int $sseRetry = 0;
+    /** @var string[] */
+    private array $sseDataLines = [];
 
     public function __construct(private bool $head = false, private bool $decodeSse = true)
     {
@@ -195,49 +207,146 @@ class StreamParser
             return [$data];
         }
 
-        $this->sseBuffer .= $data;
+        return $this->consumeSse($data);
+    }
+
+    /**
+     * 按行增量解析 SSE，兼容 CR、LF、CRLF 以及跨读取边界的 CRLF
+     * @return array<int, SseEvent>
+     */
+    private function consumeSse(string $data): array
+    {
         $events = [];
-        while (preg_match('/\r\n\r\n|\n\n|\n\r\n/', $this->sseBuffer, $match, PREG_OFFSET_CAPTURE)) {
-            [$delimiter, $end] = $match[0];
-            if (isset($end)) {
-                $end = (int)$end;
-            }
-            $block = substr($this->sseBuffer, 0, $end);
-            $this->sseBuffer = substr($this->sseBuffer, $end + strlen($delimiter));
-            $event = $this->parseSseEvent($block);
-            if ($event !== null) {
-                $events[] = $event;
+        $length = strlen($data);
+        $pos = 0;
+        if ($this->sseSkipLf) {
+            $this->sseSkipLf = false;
+            if ($pos < $length && $data[$pos] === "\n") {
+                ++$pos;
             }
         }
+
+        while ($pos < $length) {
+            $cr = strpos($data, "\r", $pos);
+            $lf = strpos($data, "\n", $pos);
+            if ($cr === false && $lf === false) {
+                $this->appendSseLine(substr($data, $pos));
+                break;
+            }
+
+            if ($cr !== false && ($lf === false || $cr < $lf)) {
+                $delimiter = $cr;
+                $isCr = true;
+            } else {
+                $delimiter = $lf;
+                $isCr = false;
+            }
+
+            $this->appendSseLine(substr($data, $pos, $delimiter - $pos));
+            $line = $this->sseLine;
+            $this->sseLine = '';
+            $this->sseEventSize += strlen($line) + 1;
+            $this->checkSseSize();
+            array_push($events, ...$this->handleSseLine($line));
+
+            if ($isCr) {
+                if ($delimiter + 1 < $length) {
+                    $pos = $data[$delimiter + 1] === "\n" ? $delimiter + 2 : $delimiter + 1;
+                } else {
+                    $pos = $delimiter + 1;
+                    $this->sseSkipLf = true;
+                }
+            } else {
+                $pos = $delimiter + 1;
+            }
+        }
+
+        $this->checkSseSize();
+
         return $events;
     }
 
-    protected function parseSseEvent(string $block): ?SseEvent
+    private function appendSseLine(string $part): void
     {
-        $event = new SseEvent();
-        $lines = [];
-        foreach (preg_split('/\r?\n/', rtrim($block, "\r")) as $line) {
-            [$field, $value] = array_pad(explode(':', $line, 2), 2, '');
-            if (str_starts_with($value, ' ')) {
-                $value = substr($value, 1);
-            }
-            switch ($field) {
-                case 'id':
-                    $event->setId($value);
-                    break;
-                case 'event':
-                    $event->setEvent($value);
-                    break;
-                case 'data':
-                    $lines[] = $value;
-                    break;
-                case 'retry':
-                    if (ctype_digit($value)) {
-                        $event->setRetry((int)$value);
-                    }
-                    break;
+        if ($part === '') {
+            return;
+        }
+        $this->sseLine .= $part;
+        $this->checkSseSize();
+    }
+
+    private function checkSseSize(): void
+    {
+        if ($this->sseEventSize + strlen($this->sseLine) > self::MAX_SSE_EVENT_SIZE) {
+            throw new RuntimeException('SSE event buffer exceeded maximum size');
+        }
+    }
+
+    /**
+     * @return array<int, SseEvent>
+     */
+    private function handleSseLine(string $line): array
+    {
+        if ($line === '') {
+            return $this->dispatchSseEvent();
+        }
+        if (str_starts_with($line, ':')) {
+            return [];
+        }
+
+        [$field, $value] = array_pad(explode(':', $line, 2), 2, '');
+        if (str_starts_with($value, ' ')) {
+            $value = substr($value, 1);
+        }
+
+        switch ($field) {
+            case 'id':
+                $this->sseBlockHasId = true;
+                $this->sseBlockId = $value;
+                break;
+            case 'event':
+                $this->sseEventName = $value;
+                break;
+            case 'data':
+                $this->sseDataLines[] = $value;
+                break;
+            case 'retry':
+                if (ctype_digit($value)) {
+                    $this->sseRetry = (int)$value;
+                }
+                break;
+        }
+
+        return [];
+    }
+
+    /**
+     * @return array<int, SseEvent>
+     */
+    private function dispatchSseEvent(): array
+    {
+        if ($this->sseBlockHasId) {
+            $this->sseLastId = $this->sseBlockId;
+        }
+
+        $event = null;
+        if ($this->sseDataLines !== []) {
+            $event = new SseEvent();
+            $event->setId($this->sseLastId)
+                ->setEvent($this->sseEventName)
+                ->setData(implode("\n", $this->sseDataLines));
+            if ($this->sseRetry !== 0) {
+                $event->setRetry($this->sseRetry);
             }
         }
-        return $lines === [] ? null : $event->setData(implode("\n", $lines));
+
+        $this->sseBlockHasId = false;
+        $this->sseBlockId = '';
+        $this->sseEventName = 'message';
+        $this->sseRetry = 0;
+        $this->sseDataLines = [];
+        $this->sseEventSize = 0;
+
+        return $event === null ? [] : [$event];
     }
 }

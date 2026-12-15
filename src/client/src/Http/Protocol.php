@@ -7,22 +7,11 @@ namespace Larmias\Client\Http;
 use Larmias\Contracts\ProtocolInterface;
 use Larmias\Http\Message\Stream;
 use RuntimeException;
-use function array_keys;
-use function array_reverse;
-use function explode;
+use Throwable;
 use function fwrite;
-use function inflate_add;
-use function inflate_init;
 use function is_resource;
-use function is_string;
 use function strlen;
-use function strtolower;
-use function trim;
-use const ZLIB_ENCODING_DEFLATE;
-use const ZLIB_ENCODING_GZIP;
-use const ZLIB_ENCODING_RAW;
-use const ZLIB_FINISH;
-use const ZLIB_SYNC_FLUSH;
+use function substr;
 
 class Protocol implements ProtocolInterface
 {
@@ -30,11 +19,8 @@ class Protocol implements ProtocolInterface
     private ?Response $response = null;
     private int $received = 0;
 
-    /**
-     * sink 模式的增量解压器链（按解码顺序）
-     * @var array<int, array{context: \InflateContext, encoding: string, resolved: bool, probe: string}>|null
-     */
-    private ?array $inflaters = null;
+    /** sink 模式下的增量解压器 */
+    private ?ContentDecoder $decoder = null;
 
     /** sink 模式的响应体是否已按 Content-Encoding 解码 */
     private bool $sinkDecoded = false;
@@ -61,12 +47,12 @@ class Protocol implements ProtocolInterface
         foreach ($this->parser->push($bytes) as $event) {
             if ($event instanceof Response) {
                 $this->response = $event;
-                $this->initSinkInflaters($event);
+                $this->initSinkDecoder($event);
             } elseif ($this->sinkDecoded) {
                 // 边收边解压边落盘，避免大文件在内存里堆一份完整内容
                 $this->writeSink($event);
             } elseif (is_resource($this->sink)) {
-                fwrite($this->sink, $event);
+                $this->writeAll($this->sink, $event);
             } else {
                 $this->response->getBody()->write($event);
             }
@@ -95,6 +81,7 @@ class Protocol implements ProtocolInterface
         $this->response = null;
         $this->received = 0;
         $this->sinkDecoded = false;
+        $this->decoder = null;
         $this->parser = new StreamParser($this->head, false);
         return $response;
     }
@@ -123,15 +110,8 @@ class Protocol implements ProtocolInterface
             return $response->withoutHeader('Content-Encoding')->withoutHeader('Transfer-Encoding');
         }
 
-        // 多层编码按声明的逆序逐层解码
-        $decoded = $body;
-        foreach (array_reverse(explode(',', $encoding)) as $item) {
-            $item = trim($item);
-            if ($item === '' || $item === 'identity') {
-                continue;
-            }
-            $decoded = $this->inflate($decoded, $item);
-        }
+        $decoder = new ContentDecoder($encoding);
+        $decoded = $decoder->push($body) . $decoder->finish();
 
         return $response->withBody(Stream::create($decoded))
             ->withoutHeader('Content-Encoding')
@@ -139,173 +119,70 @@ class Protocol implements ProtocolInterface
             ->withHeader('Content-Length', (string)strlen($decoded));
     }
 
-    private function inflate(string $body, string $encoding): string
-    {
-        if (!extension_loaded('zlib')) {
-            throw new RuntimeException('ext-zlib is required to decode ' . $encoding);
-        }
-
-        if ($encoding === 'gzip' || $encoding === 'x-gzip') {
-            $decoded = @gzdecode($body);
-        } elseif ($encoding === 'deflate') {
-            // deflate 有 zlib 包装与裸流两种写法
-            $decoded = @gzuncompress($body);
-            if ($decoded === false) {
-                $decoded = @gzinflate($body);
-            }
-        } else {
-            throw new RuntimeException('Unsupported Content-Encoding: ' . $encoding);
-        }
-
-        if ($decoded === false) {
-            throw new RuntimeException('Failed to decode ' . $encoding . ' response body');
-        }
-
-        return $decoded;
-    }
-
     /**
-     * 建立 sink 模式的增量解压器链；不认识的编码直接报错，避免静默落一份压缩数据
+     * 建立 sink 模式的增量解压器；不认识的编码直接报错，避免静默落一份压缩数据
      */
-    private function initSinkInflaters(Response $response): void
+    private function initSinkDecoder(Response $response): void
     {
         if (!is_resource($this->sink)) {
             return;
         }
 
-        $encodings = [];
-        foreach (explode(',', strtolower($response->getHeaderLine('Content-Encoding'))) as $item) {
-            $item = trim($item);
-            if ($item !== '' && $item !== 'identity') {
-                $encodings[] = $item;
-            }
-        }
-
-        if ($encodings === []) {
+        $decoder = new ContentDecoder($response->getHeaderLine('Content-Encoding'));
+        if ($decoder->isEmpty()) {
             return;
         }
 
-        $inflaters = [];
-        foreach (array_reverse($encodings) as $item) {
-            $inflaters[] = [
-                'context' => $this->createInflater($item),
-                'encoding' => $item,
-                // deflate 有 zlib 包装与裸流两种写法，要等攒够 2 字节才能判定
-                'resolved' => $item !== 'deflate',
-                'probe' => '',
-            ];
-        }
-
-        $this->inflaters = $inflaters;
+        $this->decoder = $decoder;
         $this->sinkDecoded = true;
-    }
-
-    private function createInflater(string $encoding): \InflateContext
-    {
-        if (!extension_loaded('zlib')) {
-            throw new RuntimeException('ext-zlib is required to decode ' . $encoding);
-        }
-
-        if ($encoding === 'gzip' || $encoding === 'x-gzip') {
-            $mode = ZLIB_ENCODING_GZIP;
-        } elseif ($encoding === 'deflate') {
-            $mode = ZLIB_ENCODING_DEFLATE;
-        } else {
-            throw new RuntimeException('Unsupported Content-Encoding: ' . $encoding);
-        }
-
-        $context = inflate_init($mode);
-        if ($context === false) {
-            throw new RuntimeException('Failed to initialize ' . $encoding . ' decoder');
-        }
-
-        return $context;
     }
 
     private function writeSink(string $data): void
     {
-        if ($this->inflaters === null || !is_resource($this->sink)) {
+        if ($this->decoder === null || !is_resource($this->sink)) {
             return;
         }
 
-        $chunk = $data;
-        foreach (array_keys($this->inflaters) as $index) {
-            $chunk = $this->inflateSinkChunk($index, $chunk, ZLIB_SYNC_FLUSH);
-        }
-
+        $chunk = $this->decoder->push($data);
         if ($chunk !== '') {
-            fwrite($this->sink, $chunk);
+            $this->writeAll($this->sink, $chunk);
         }
     }
 
     /**
-     * 收尾：让解压器吐出最后一段数据
+     * 收尾：校验压缩流完整并让解压器吐出最后一段数据
      */
     private function finishSink(): void
     {
-        if ($this->inflaters === null) {
+        if ($this->decoder === null) {
             return;
         }
 
-        $chunk = '';
-        foreach (array_keys($this->inflaters) as $index) {
-            // 数据流不完整时返回 false，完整性交给 StreamParser 的截断检查，不在这里误报
-            $decoded = @inflate_add($this->inflaters[$index]['context'], $chunk, ZLIB_FINISH);
-            $chunk = is_string($decoded) ? $decoded : '';
-        }
-
+        $chunk = $this->decoder->finish();
         if ($chunk !== '' && is_resource($this->sink)) {
-            fwrite($this->sink, $chunk);
+            $this->writeAll($this->sink, $chunk);
         }
 
-        $this->inflaters = null;
-    }
-
-    private function inflateSinkChunk(int $index, string $data, int $flush): string
-    {
-        $inflater = $this->inflaters[$index];
-
-        if (!$inflater['resolved']) {
-            return $this->resolveDeflateInflater($index, $data, $flush);
-        }
-
-        $decoded = @inflate_add($inflater['context'], $data, $flush);
-        if ($decoded === false) {
-            throw new RuntimeException('Failed to decode response body while writing to sink');
-        }
-
-        return $decoded;
+        $this->decoder = null;
     }
 
     /**
-     * deflate 需要攒够 2 字节才能区分 zlib 包装与裸流，zlib 上下文失败时降级重建
+     * 写完整段数据：处理短写并拒绝写入失败，避免静默丢掉部分响应体
      */
-    private function resolveDeflateInflater(int $index, string $data, int $flush): string
+    private function writeAll(mixed $stream, string $data): void
     {
-        $this->inflaters[$index]['probe'] .= $data;
-        $probe = $this->inflaters[$index]['probe'];
-        if (strlen($probe) < 2) {
-            return '';
-        }
-
-        $decoded = @inflate_add($this->inflaters[$index]['context'], $probe, $flush);
-        if ($decoded === false) {
-            $raw = inflate_init(ZLIB_ENCODING_RAW);
-            if ($raw !== false) {
-                $decoded = @inflate_add($raw, $probe, $flush);
-                if ($decoded !== false) {
-                    $this->inflaters[$index]['context'] = $raw;
-                }
+        $length = strlen($data);
+        $written = 0;
+        while ($written < $length) {
+            try {
+                $result = @fwrite($stream, $written === 0 ? $data : substr($data, $written));
+            } catch (Throwable $e) {
+                throw new RuntimeException('Failed to write response body', 0, $e);
             }
+            if ($result === false || $result === 0) {
+                throw new RuntimeException('Failed to write response body');
+            }
+            $written += $result;
         }
-
-        $this->inflaters[$index]['resolved'] = true;
-        $this->inflaters[$index]['probe'] = '';
-
-        if ($decoded === false) {
-            throw new RuntimeException('Failed to decode response body while writing to sink');
-        }
-
-        return $decoded;
     }
 }

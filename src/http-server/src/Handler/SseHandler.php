@@ -14,6 +14,8 @@ class SseHandler implements SseHandlerInterface
 {
     protected bool $isEnd = false;
 
+    protected bool $closed = false;
+
     /**
      * @param ResponseInterface $response
      */
@@ -27,13 +29,13 @@ class SseHandler implements SseHandlerInterface
      */
     public function write(string|Stringable $data): bool
     {
-        if ($this->isEnd) {
+        if ($this->isEnd || $this->closed) {
             return false;
         }
 
         $result = $this->response->write((string)$data);
         if (!$result) {
-            $this->isEnd = true;
+            $this->closed = true;
         }
 
         return $result;
@@ -63,6 +65,6 @@ class SseHandler implements SseHandlerInterface
      */
     public function isEnd(): bool
     {
-        return $this->isEnd;
+        return $this->isEnd || $this->closed;
     }
 }

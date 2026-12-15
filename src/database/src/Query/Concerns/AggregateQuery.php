@@ -11,12 +11,20 @@ trait AggregateQuery
      */
     public function count(string $field = '*'): int
     {
-        if (!empty($this->options['group'])) {
-            $groupQuery = $this->cloneQuery();
-            if (empty($this->options['field'])) {
-                $groupQuery->aggregateQuery(__FUNCTION__, $field, 'larmias_count');
+        $options = $this->getOptions();
+        if (!empty($options['group']) || !empty($options['distinct'])) {
+            $countQuery = $this->cloneQuery();
+            if (!empty($options['group'])) {
+                // 统计分组后的行数，子查询不能再对聚合结果套 DISTINCT
+                $countQuery->distinct(false);
+                if (empty($options['field'])) {
+                    $countQuery->aggregateQuery(__FUNCTION__, $field, 'larmias_count');
+                }
+            } elseif ($field !== '*') {
+                // 无分组时 distinct + count(字段) 统计该字段去重后的数量
+                $countQuery->setOptions(['field' => []], true)->field($field);
             }
-            $sub = $groupQuery->buildPrepare();
+            $sub = $countQuery->buildPrepare();
             $result = $this->getConnection()->query(
                 'SELECT COUNT(*) AS larmias_count FROM (' . $sub->getSql() . ') AS _group_count_',
                 $sub->getBindings()

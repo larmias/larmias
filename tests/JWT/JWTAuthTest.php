@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace LarmiasTest\JWT;
 
 use Larmias\Http\Message\ServerRequest;
+use Larmias\JWTAuth\Contracts\JWTFactoryInterface;
+use Larmias\JWTAuth\Contracts\JWTInterface;
 use Larmias\JWTAuth\Exceptions\JWTException;
 use Larmias\JWTAuth\Exceptions\TokenBlacklistException;
 use Larmias\JWTAuth\Exceptions\TokenExpiredException;
@@ -16,6 +18,8 @@ use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Signer\Hmac\Sha256;
 use Lcobucci\JWT\Signer\Key\InMemory;
 use Lcobucci\JWT\Token\Builder;
+use Psr\Http\Message\ServerRequestInterface;
+use RuntimeException;
 
 #[Group('unit')]
 class JWTAuthTest extends TestCase
@@ -127,7 +131,7 @@ class JWTAuthTest extends TestCase
     {
         $this->getConfig()->set('jwt.secret', '');
 
-        $this->expectException(\RuntimeException::class);
+        $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('JWT secret is required');
         $this->getJWT()->buildAccessToken('user-1');
     }
@@ -145,7 +149,7 @@ class JWTAuthTest extends TestCase
     {
         $this->getConfig()->set('jwt.alg', 'none');
 
-        $this->expectException(\RuntimeException::class);
+        $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Unsupported alg');
         $this->getJWT()->buildAccessToken('user-1');
     }
@@ -193,6 +197,43 @@ class JWTAuthTest extends TestCase
         $this->assertSame('query-token', $this->container->get(RequestParser::class)->parse());
     }
 
+    public function testRequestParserRejectsArrayAndEmptyQueryToken(): void
+    {
+        $parser = $this->container->get(RequestParser::class);
+
+        $this->setRequest($this->makeRequest(query: ['token' => ['x']])
+            ->withAttribute('jwt_allow_query_token', true));
+        $this->assertSame('', $parser->parse());
+
+        $this->setRequest($this->makeRequest(query: ['token' => ''])
+            ->withAttribute('jwt_allow_query_token', true));
+        $this->assertSame('', $parser->parse());
+    }
+
+    public function testSceneSwitchReturnsIsolatedInstance(): void
+    {
+        $shared = $this->container->get(JWTInterface::class);
+        $api = $shared->setScene('api');
+
+        $this->assertNotSame($shared, $api);
+        $this->assertSame('default', $shared->getScene());
+        $this->assertSame('api', $api->getScene());
+    }
+
+    public function testFactoryReturnsIndependentSceneInstances(): void
+    {
+        $this->getConfig()->set('jwt.scene.api', ['ttl' => 60]);
+        $factory = $this->container->get(JWTFactoryInterface::class);
+
+        $first = $factory->get('api');
+        $second = $factory->get('api');
+        $this->assertNotSame($first, $second);
+
+        $first->setScene('default');
+        $this->assertSame('api', $second->getScene());
+        $this->assertSame('api', $factory->get('api')->getScene());
+    }
+
     public function testBlackListCanBeAddedAndRemoved(): void
     {
         $jwt = $this->getJWT();
@@ -214,7 +255,7 @@ class JWTAuthTest extends TestCase
         $this->assertSame('fallback', $jwt->getConfig('missing', 'fallback'));
     }
 
-    private function makeRequest(array $headers = [], array $query = []): \Psr\Http\Message\ServerRequestInterface
+    private function makeRequest(array $headers = [], array $query = []): ServerRequestInterface
     {
         return ServerRequest::create([
             'method' => 'GET',

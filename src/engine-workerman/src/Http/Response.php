@@ -114,14 +114,14 @@ class Response implements ResponseInterface
     public function write(string $data): bool
     {
         if ($this->writeMode === self::MODE_SSE) {
-            return (bool)$this->connection->send($data, true);
+            return $this->connection->send($data, true) !== false;
         }
 
         if ($this->writeMode === self::MODE_NONE && $this->hasEventStream()) {
             $this->writeMode = self::MODE_SSE;
             $this->normalizeEventStreamHeader();
             $this->connection->send((string)$this->response, true);
-            return (bool)$this->connection->send($data, true);
+            return $this->connection->send($data, true) !== false;
         }
 
         if ($this->writeMode === self::MODE_NONE) {
@@ -132,7 +132,7 @@ class Response implements ResponseInterface
             $this->writeMode = self::MODE_CHUNK;
         }
 
-        return (bool)$this->connection->send(new Chunk($data));
+        return $this->connection->send(new Chunk($data)) !== false;
     }
 
     public function sendFile(string $file, int $offset = 0, int $length = 0): void

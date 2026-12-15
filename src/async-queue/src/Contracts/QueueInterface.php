@@ -8,13 +8,14 @@ interface QueueInterface
 {
     /**
      * @param string $handler
-     * @param array $data
+     * @param array<array-key, mixed> $data
      * @param int $delay
      * @param string|null $queue
      * @param int $maxAttempts
+     * @param bool $afterCommit
      * @return MessageInterface
      */
-    public function push(string $handler, array $data = [], int $delay = 0, ?string $queue = null, int $maxAttempts = 0): MessageInterface;
+    public function push(string $handler, array $data = [], int $delay = 0, ?string $queue = null, int $maxAttempts = 0, bool $afterCommit = false): MessageInterface;
 
     /**
      * @param string|null $name

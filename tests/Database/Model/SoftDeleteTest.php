@@ -149,13 +149,25 @@ class SoftDeleteTest extends TestCase
         $this->assertSame(1, $model->queryOnlyTrashed()->count());
     }
 
-    public function testDeleteSetsModelNotExists(): void
+    public function testDeleteKeepsModelExists(): void
     {
         $model = SoftDeleteIntModel::first();
 
         $this->assertTrue($model->delete());
-        $this->assertFalse($model->isExists());
+        $this->assertTrue($model->isExists());
         $this->assertTrue($model->trashed());
+    }
+
+    public function testSameInstanceCanRestoreAfterSoftDelete(): void
+    {
+        $model = SoftDeleteIntModel::first();
+
+        $this->assertTrue($model->delete());
+        $this->assertTrue($model->trashed());
+        $this->assertTrue($model->restore());
+        $this->assertFalse($model->trashed());
+        $this->assertTrue($model->isExists());
+        $this->assertSame(2, SoftDeleteIntModel::count());
     }
 
     public function testDeleteReturnsFalseWhenAlreadyTrashed(): void

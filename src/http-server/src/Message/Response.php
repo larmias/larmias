@@ -123,8 +123,10 @@ class Response implements PsrResponseInterface, ResponseInterface, SseResponseIn
         if (!$file->isReadable()) {
             throw new FileException('File must be readable.');
         }
-        $filename = $name ?: $file->getBasename();
-        $filename = preg_replace('/[\r\n]/', '', $filename) ?? $file->getBasename();
+        $filename = preg_replace('/[\r\n]/', '', $name ?: $file->getBasename()) ?? '';
+        if ($filename === '') {
+            $filename = preg_replace('/[\r\n]/', '', $file->getBasename()) ?? '';
+        }
         $quotedFilename = str_replace(['\\', '"'], ['\\\\', '\\"'], $filename);
         $contentType = value(function () use ($file) {
             $mimeType = MimeType::fromExtension($file->getExtension());

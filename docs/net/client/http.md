@@ -64,7 +64,7 @@ $client->get('https://api.example.com/profile', [
 
 ### Cookie
 
-开启 `cookies` 后，响应中的 `Set-Cookie` 按域名、路径、`Secure` 和过期时间保存，后续请求自动携带匹配的 Cookie。Cookie 仅保存在当前实例内存中。
+开启 `cookies` 后，响应中的 `Set-Cookie` 按域名、路径、`Secure` 和过期时间保存，后续请求自动携带匹配的 Cookie。未显式指定 `Domain` 的 Cookie 仅匹配当前主机，显式指定 `Domain` 时按域后缀匹配。Cookie 仅保存在当前实例内存中。
 
 ```php
 $client = new HttpClient(['cookies' => true]);
@@ -99,7 +99,7 @@ $client->getCookieJar()->clear();
 | `max_redirects` | `5` | 最大跟随次数 |
 | `stream` | `false` | 流式回调 `Closure` |
 | `stream_callback` | `null` | 与 `stream` 等价，用于单独指定回调 |
-| `async` | `false` | 设为 `true` 时要求非流式请求运行在协程中；协程环境下自动使用协程读取 |
+| `async` | `false` | 设为 `true` 时要求非流式请求运行在协程中；协程环境下自动使用协程读取；异步模式下 `send()` 返回值表示已入队字节数，实际写失败通过 `error` 事件通知 |
 | `sink` | `null` | 可写资源，响应体连同 gzip/deflate 解压结果直接写入其中 |
 
 也可以通过 `setOptions()` 修改默认值：
@@ -134,7 +134,7 @@ $response = $client->download('https://example.com/file.bin', '/path/to/save/fil
 echo $response->getStatusCode();
 ```
 
-`upload()` 使用 `multipart/form-data`，自动生成 boundary。`download()` 将响应体直接写入文件，不占内存，返回响应对象的 body 为空。通过 `sink` 可写入任意可写流；写入前会按 `Content-Encoding` 边收边解压（支持 gzip / deflate，多层编码按逆序解码），遇到不支持的编码会抛出 `RuntimeException`，不会把压缩数据写进文件。解压完成后响应对象的 `Content-Encoding`、`Transfer-Encoding`、`Content-Length` 会被移除。
+`upload()` 使用 `multipart/form-data`，自动生成 boundary。`download()` 将响应体直接写入文件，不占内存，返回响应对象的 body 为空；每次下载使用独立临时文件，完整成功后替换目标路径，失败只清理本次临时文件。通过 `sink` 可写入任意可写流；写入前会按 `Content-Encoding` 边收边解压（支持 gzip / deflate，多层编码按逆序解码，gzip 支持多成员拼接），遇到不支持的编码会抛出 `RuntimeException`，不会把压缩数据写进文件；压缩流被截断或写入失败时会抛出异常。解压完成后响应对象的 `Content-Encoding`、`Transfer-Encoding`、`Content-Length` 会被移除。
 
 ## 重定向
 
@@ -146,7 +146,7 @@ echo $response->getStatusCode();                  // 302
 echo $response->getHeaderLine('Location');
 ```
 
-开启后自动跟随；301/302/303 会转为 GET 并清理请求体相关头，307/308 保留方法与请求体，超过 `max_redirects` 抛出 `RuntimeException`：
+开启后自动跟随；301/302 仅将 POST 转为 GET 并清理请求体相关头，303 保留 HEAD、其余方法转为 GET，307/308 保留方法与请求体，超过 `max_redirects` 抛出 `RuntimeException`：
 
 ```php
 $response = $client->get('https://example.com/redirect', [
@@ -155,7 +155,7 @@ $response = $client->get('https://example.com/redirect', [
 ]);
 ```
 
-跨源跳转会移除 `Authorization`、`Proxy-Authorization`、`Cookie` 请求头及 `auth` 配置。
+跳转地址按 RFC 3986 解析并消解路径中的 `.` 与 `..`。跨源跳转会移除 `Authorization`、`Proxy-Authorization`、`Cookie` 请求头及 `auth` 配置，启用 `cookies` 时下一跳会按 `CookieJar` 重新计算 `Cookie`。
 
 ## 流式响应（SSE / chunked）
 
@@ -164,7 +164,7 @@ $response = $client->get('https://example.com/redirect', [
 - `Larmias\Client\Http\SseEvent`：SSE 事件（`text/event-stream`）
 - `string`：chunked 响应的数据块
 
-回调第二个参数为当前 `TcpClient`。解析完成后连接自动关闭，也可提前调用 `close()`。连接关闭时若响应解析未完成，会触发 `Constants::EVENT_ERROR`，回调参数为 `Throwable`。
+回调第二个参数为当前 `TcpClient`。流式请求同样在响应头阶段保存 Cookie 并按 `allow_redirects` 跟随重定向，重定向响应体会被丢弃，回调只接收最终响应的响应体数据。解析完成后连接自动关闭，也可提前调用 `close()`。连接关闭时若响应解析未完成，会触发 `Constants::EVENT_ERROR`，回调参数为 `Throwable`。
 
 ```php
 use Larmias\Client\Http\SseEvent;

@@ -9,6 +9,8 @@ use Larmias\WebSocketServer\Contracts\PusherInterface;
 use Larmias\WebSocketServer\Contracts\RoomInterface;
 use Larmias\WebSocketServer\Contracts\SidProviderInterface;
 
+use function method_exists;
+
 trait Emitter
 {
     protected int $id = -1;
@@ -20,9 +22,7 @@ trait Emitter
     protected RoomInterface $room;
 
     /**
-     * 给sid发送数据
-     * @param ...$values
-     * @return PusherInterface
+     * 给sid发送数据.
      */
     public function to(...$values): PusherInterface
     {
@@ -30,9 +30,7 @@ trait Emitter
     }
 
     /**
-     * 给房间内的sid发送数据
-     * @param ...$values
-     * @return PusherInterface
+     * 给房间内的sid发送数据.
      */
     public function in(...$values): PusherInterface
     {
@@ -40,10 +38,7 @@ trait Emitter
     }
 
     /**
-     * 发送事件消息
-     * @param string $event
-     * @param ...$data
-     * @return void
+     * 发送事件消息.
      */
     public function emit(string $event, ...$data): void
     {
@@ -51,21 +46,23 @@ trait Emitter
     }
 
     /**
-     * @return PusherInterface
-     */
-    protected function makePusher(): PusherInterface
-    {
-        /** @var PusherInterface $pusher */
-        $pusher = $this->container->make(PusherInterface::class, ['sidProvider' => $this->sidProvider, 'room' => $this->room], true);
-        return $pusher;
-    }
-
-    /**
-     * 获取SocketIO id
-     * @return string
+     * 获取SocketIO id.
      */
     public function getSid(): string
     {
         return $this->sidProvider->getSid($this->id);
+    }
+
+    protected function makePusher(): PusherInterface
+    {
+        $params = [
+            'sidProvider' => $this->sidProvider,
+            'room' => $this->room,
+        ];
+        if (method_exists($this, 'getNamespace')) {
+            $params['nsp'] = $this->getNamespace();
+        }
+        /* @var PusherInterface $pusher */
+        return $this->container->make(PusherInterface::class, $params, true);
     }
 }

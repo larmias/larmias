@@ -108,4 +108,19 @@ class SseTest extends TestCase
 
         self::assertFalse($handler->write('ignored'));
     }
+
+    public function testEndStillClosesResponseAfterWriteFailure(): void
+    {
+        $httpResponse = $this->createMock(HttpResponseInterface::class);
+        $httpResponse->expects(self::once())->method('write')->with('first')->willReturn(false);
+        $httpResponse->expects(self::once())->method('end')->with('bye');
+        $handler = new SseHandler($httpResponse);
+
+        self::assertFalse($handler->write('first'));
+        self::assertTrue($handler->isEnd());
+        self::assertFalse($handler->write('second'));
+
+        $handler->end('bye');
+        $handler->end('again');
+    }
 }

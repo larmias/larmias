@@ -12,6 +12,7 @@ use Larmias\Contracts\Protocol\ProtocolException;
 use Larmias\Support\Traits\HasEvents;
 use RuntimeException;
 use Throwable;
+use function array_key_exists;
 use function array_merge;
 use function base64_encode;
 use function in_array;
@@ -56,6 +57,7 @@ class WebSocketClient
         'ssl_options' => [],
         'event' => [],
         'max_package_size' => 8 * 1024 * 1024,
+        'max_message_size' => 8 * 1024 * 1024,
     ];
 
     protected ?TcpClient $client = null;
@@ -82,6 +84,15 @@ class WebSocketClient
      */
     protected float $lastPingAt = 0.0;
 
+    /**
+     * 未完成分片消息的状态：操作码、已累计内容与累计字节数
+     */
+    private ?int $messageOpcode = null;
+
+    private string $messagePayload = '';
+
+    private int $messageSize = 0;
+
     public function __construct(array $options = [])
     {
         $this->setOptions($options);
@@ -101,6 +112,8 @@ class WebSocketClient
         if ($this->isConnected()) {
             return true;
         }
+
+        $this->resetMessageState();
 
         if ($this->client !== null && $this->client->isConnected()) {
             $this->client->destroy();
@@ -146,6 +159,7 @@ class WebSocketClient
         } catch (Throwable $e) {
             $this->isHandshake = false;
             $this->stopHeartbeat();
+            $this->resetMessageState();
             if ($this->client !== null) {
                 $this->suppressCloseEvent = true;
                 $this->client->destroy();
@@ -413,12 +427,27 @@ class WebSocketClient
      */
     public function recvMessage(array $options = []): ?Frame
     {
-        $payload = '';
-        $opcode = null;
+        $timeout = array_key_exists('timeout', $options)
+            ? (float)$options['timeout']
+            : (float)$this->options['timeout'];
+        $deadline = $timeout > 0 ? microtime(true) + $timeout : 0.0;
 
         while (true) {
-            $frame = $this->recv($options);
+            $recvOptions = $options;
+            if ($deadline > 0) {
+                $remaining = $deadline - microtime(true);
+                if ($remaining <= 0) {
+                    return null;
+                }
+                $recvOptions['timeout'] = $remaining;
+            }
+
+            $frame = $this->recv($recvOptions);
             if ($frame === null) {
+                // 读取超时时保留未完成的分片状态，下次调用继续组装
+                if (!$this->isHandshake || $this->client === null) {
+                    $this->resetMessageState();
+                }
                 return null;
             }
 
@@ -427,30 +456,54 @@ class WebSocketClient
             }
 
             if ($frame->getOpcode() === Frame::OPCODE_CONTINUATION) {
-                if ($opcode === null) {
-                    $this->fireEvent(
-                        Constants::EVENT_ERROR,
-                        new RuntimeException('Invalid WebSocket frame: unexpected continuation')
-                    );
+                if ($this->messageOpcode === null) {
+                    $this->failProtocol(new ProtocolException('Invalid WebSocket frame: unexpected continuation'));
                     return null;
                 }
-                $payload .= $frame->getPayload();
+                $payload = $frame->getPayload();
+                $this->messageSize += strlen($payload);
+                if ($this->exceedsMaxMessageSize($this->messageSize)) {
+                    $this->failProtocol(new ProtocolException('WebSocket message exceeds maximum size'));
+                    return null;
+                }
+                $this->messagePayload .= $payload;
             } else {
-                if ($opcode !== null) {
+                if ($this->messageOpcode !== null) {
                     // 上一条分片消息尚未收完就出现新的数据帧，字节流已失步
                     $this->failProtocol(new ProtocolException(
                         'Invalid WebSocket frame: unexpected data frame before continuation'
                     ));
                     return null;
                 }
-                $opcode = $frame->getOpcode();
-                $payload = $frame->getPayload();
+                $this->messageOpcode = $frame->getOpcode();
+                $this->messagePayload = $frame->getPayload();
+                $this->messageSize = strlen($this->messagePayload);
+                if ($this->exceedsMaxMessageSize($this->messageSize)) {
+                    $this->failProtocol(new ProtocolException('WebSocket message exceeds maximum size'));
+                    return null;
+                }
             }
 
             if ($frame->isFin()) {
+                $opcode = $this->messageOpcode;
+                $payload = $this->messagePayload;
+                $this->resetMessageState();
                 return Frame::create($payload, $opcode, true, false);
             }
         }
+    }
+
+    private function exceedsMaxMessageSize(int $size): bool
+    {
+        $max = (int)($this->options['max_message_size'] ?? 0);
+        return $max > 0 && $size > $max;
+    }
+
+    private function resetMessageState(): void
+    {
+        $this->messageOpcode = null;
+        $this->messagePayload = '';
+        $this->messageSize = 0;
     }
 
     /**
@@ -612,6 +665,7 @@ class WebSocketClient
     {
         $wasHandshake = $this->isHandshake;
         $client = $this->client;
+        $this->resetMessageState();
 
         $this->stopHeartbeat();
 

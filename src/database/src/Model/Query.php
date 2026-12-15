@@ -171,13 +171,9 @@ class Query extends BaseQuery implements QueryInterface
     public function value(string $name, mixed $default = null): mixed
     {
         $query = $this->cloneQuery();
-
-        if (empty($query->getOptions()['field'])) {
-            $query->field($name);
-        }
-
+        $keys = $this->prepareQueryFields($query, [$name]);
         $data = $query->first();
-        return data_get($data ?: [], $name, $default);
+        return $this->readResultValue($data, $keys[$name], $default);
     }
 
     /**
@@ -189,16 +185,18 @@ class Query extends BaseQuery implements QueryInterface
     public function pluck(?string $value, ?string $key = null): CollectionInterface
     {
         $query = $this->cloneQuery();
-
-        if (empty($query->getOptions()['field'])) {
-            if ($value && $key === null) {
-                $query->field($value);
-            } else if ($value && $key) {
-                $query->field([$key, $value]);
+        $fields = [];
+        if ($value !== null && $value !== '') {
+            $fields[] = $value;
+            if ($key !== null && $key !== '') {
+                $fields[] = $key;
             }
         }
+        $keys = $this->prepareQueryFields($query, $fields);
+        $valueKey = $value !== null && $value !== '' ? ($keys[$value] ?? $value) : $value;
+        $keyKey = $key !== null && $key !== '' ? ($keys[$key] ?? $key) : $key;
 
-        return $query->get()->pluck($value, $key);
+        return $query->get()->pluck($valueKey, $keyKey);
     }
 
     /**

@@ -53,14 +53,15 @@ abstract class AbstractJWT implements JWTInterface
     }
 
     /**
-     * 设置当前场景
+     * 设置当前场景（返回场景隔离的实例，不修改当前共享实例）
      * @param string $scene
      * @return self
      */
     public function setScene(string $scene = 'default'): self
     {
-        $this->scene = $scene;
-        return $this;
+        $instance = clone $this;
+        $instance->scene = $scene;
+        return $instance;
     }
 
     /**

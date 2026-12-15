@@ -94,22 +94,26 @@ class Server implements OnWorkerStartInterface, OnRequestInterface
             } catch (Throwable $exception) {
                 $throwable = $e;
                 $this->logger?->error(format_exception($exception));
-                $psrResponse = $this->makeFallbackResponse();
+                $psrResponse = $this->makeFallbackResponse($response);
             }
         } finally {
-            try {
-                if (isset($psrResponse)) {
-                    if (isset($serverReq)) {
+            if (isset($psrResponse)) {
+                if (isset($serverReq)) {
+                    try {
                         $this->eventDispatcher->dispatch(new HttpRequestEnd($serverReq, $psrResponse, $throwable));
+                    } catch (Throwable $e) {
+                        $this->logger?->error(format_exception($e));
                     }
+                }
+                try {
                     $this->responseEmitter->emit(
                         $psrResponse,
                         $response,
                         !isset($serverReq) || $serverReq->getMethod() !== 'HEAD'
                     );
+                } catch (Throwable $e) {
+                    $this->logger?->error(format_exception($e));
                 }
-            } catch (Throwable $e) {
-                $this->logger?->error(format_exception($e));
             }
         }
     }
@@ -235,12 +239,17 @@ class Server implements OnWorkerStartInterface, OnRequestInterface
     }
 
     /**
+     * @param ResponseInterface $rawResponse
      * @return PsrResponseInterface
      */
-    protected function makeFallbackResponse(): PsrResponseInterface
+    protected function makeFallbackResponse(ResponseInterface $rawResponse): PsrResponseInterface
     {
-        return (new PsrResponse(500))
+        $fallback = new PsrResponse(500);
+        $fallback->setRawResponse($rawResponse);
+        /** @var PsrResponseInterface $response */
+        $response = $fallback
             ->withHeader('content-type', 'text/plain; charset=utf-8')
             ->withBody(Stream::create('Internal Server Error'));
+        return $response;
     }
 }

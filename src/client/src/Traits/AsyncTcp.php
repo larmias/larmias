@@ -34,7 +34,11 @@ trait AsyncTcp
 
     protected bool $suppressCloseEvent = false;
 
+    protected bool $cleaningUpAsync = false;
+
     protected ?int $sendTimerId = null;
+
+    protected bool $asyncSendFailed = false;
 
     protected function asyncSend(string $data, array $options = []): int|false
     {
@@ -42,11 +46,30 @@ trait AsyncTcp
             return false;
         }
 
+        $rawData = (bool)($options['rawData'] ?? false);
+        if (!$rawData && $this->protocol) {
+            try {
+                $data = $this->protocol->pack($data);
+            } catch (Throwable) {
+                return false;
+            }
+            if ($data === '') {
+                return false;
+            }
+        }
+
+        $length = strlen($data);
+        if ($length <= 0) {
+            return false;
+        }
+
+        // 打包在入队前完成，AsyncConnection 只负责把已编码字节写入缓冲
         $options['data'] = $data;
+        $options['rawData'] = true;
         $this->sendQueue->enqueue($options);
         $this->flushSendQueue();
 
-        return strlen($data);
+        return $length;
     }
 
     protected function asyncRecv(array $options = []): mixed
@@ -141,6 +164,7 @@ trait AsyncTcp
         $this->readEof = false;
         $this->eventQueue = [];
         $this->isWait = false;
+        $this->asyncSendFailed = false;
 
         $this->socket->setOptions([
             'blocking' => false,
@@ -222,12 +246,35 @@ trait AsyncTcp
 
             try {
                 $this->asyncConn->send($data, $options);
-            } catch (Throwable) {
+            } catch (Throwable $e) {
                 $this->isWait = false;
+                if ($force || $this->cleaningUpAsync) {
+                    return;
+                }
+                $this->handleAsyncSendFailure($e);
                 return;
             }
 
             $this->isWait = $sync && isset($this->asyncConn) && $this->asyncConn->hasPendingWrites();
+        }
+    }
+
+    /**
+     * 异步发送不可恢复错误：只通知一次、关闭连接并唤醒挂起的接收者
+     */
+    protected function handleAsyncSendFailure(Throwable $e): void
+    {
+        if ($this->asyncSendFailed) {
+            return;
+        }
+        $this->asyncSendFailed = true;
+        $this->isWait = false;
+        if (isset($this->sendQueue)) {
+            $this->sendQueue = new SplQueue();
+        }
+        $this->fireEvent(Constants::EVENT_ERROR, $e);
+        if (isset($this->asyncConn)) {
+            $this->close();
         }
     }
 
@@ -251,33 +298,41 @@ trait AsyncTcp
      */
     protected function cleanupAsyncConnection(bool $keepConnection = false): void
     {
-        $timer = Runtime::getTimer();
-        if ($this->sendTimerId !== null && $timer) {
-            $timer->del($this->sendTimerId);
+        if ($this->cleaningUpAsync) {
+            return;
         }
-        $this->sendTimerId = null;
-        $this->isWait = false;
-
-        if (isset($this->asyncConn)) {
-            // 关闭前把排队的数据全部交给底层连接，否则关闭帧会被丢弃或插到未排空的数据前面
-            $this->flushSendQueue(true);
-            $this->suppressCloseEvent = true;
-            try {
-                if ($keepConnection) {
-                    $this->asyncConn->off();
-                } else {
-                    $this->asyncConn->close();
-                }
-            } finally {
-                $this->suppressCloseEvent = false;
+        $this->cleaningUpAsync = true;
+        try {
+            $timer = Runtime::getTimer();
+            if ($this->sendTimerId !== null && $timer) {
+                $timer->del($this->sendTimerId);
             }
-            unset($this->asyncConn);
-        }
+            $this->sendTimerId = null;
+            $this->isWait = false;
 
-        if (isset($this->sendQueue)) {
-            $this->sendQueue = new SplQueue();
-        }
+            if (isset($this->asyncConn)) {
+                $connection = $this->asyncConn;
+                // 关闭前把排队的数据全部交给底层连接，否则关闭帧会被丢弃或插到未排空的数据前面
+                $this->flushSendQueue(true);
+                $this->suppressCloseEvent = true;
+                try {
+                    if ($keepConnection) {
+                        $connection->off();
+                    } else {
+                        $connection->close();
+                    }
+                } finally {
+                    $this->suppressCloseEvent = false;
+                }
+                unset($this->asyncConn);
+            }
 
+            if (isset($this->sendQueue)) {
+                $this->sendQueue = new SplQueue();
+            }
+        } finally {
+            $this->cleaningUpAsync = false;
+        }
     }
 
     /**

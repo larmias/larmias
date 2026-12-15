@@ -14,6 +14,7 @@ use Larmias\Database\Events\TransactionCommitted;
 use Larmias\Database\Events\TransactionRolledBack;
 use Larmias\Database\Exceptions\BindParamException;
 use Larmias\Database\Exceptions\PDOException;
+use Larmias\Database\Exceptions\PostCommitException;
 use Larmias\Database\Exceptions\StatementOutcomeUnknownException;
 use Larmias\Database\Exceptions\TransactionException;
 use PDO;
@@ -22,6 +23,8 @@ use Stringable;
 use Throwable;
 use Closure;
 use function array_key_exists;
+use function array_keys;
+use function spl_object_id;
 use function is_numeric;
 use function Larmias\Support\throw_unless;
 use function strlen;
@@ -151,6 +154,12 @@ abstract class PDOConnection extends Connection
      * @var string
      */
     protected string $savepointPrefix = 'savepoint_';
+
+    /**
+     * 当前连接使用过的表结构缓存键，用于关闭/重连时清理
+     * @var array<string, bool>
+     */
+    protected array $usedSchemaCacheKeys = [];
 
     /**
      * 执行语句
@@ -478,6 +487,7 @@ abstract class PDOConnection extends Connection
         }
 
         $cacheKey = $this->getSchemaCacheKey($schema);
+        $this->usedSchemaCacheKeys[$cacheKey] = true;
         if ($force || !isset(Schema::$cache[$cacheKey])) {
             Schema::$cache[$cacheKey] = $this->getTableColumnInfo($table);
         }
@@ -511,8 +521,45 @@ abstract class PDOConnection extends Connection
      */
     protected function getSchemaCacheKey(string $schema): string
     {
-        return static::class . '@' . $this->getConfig('host') . ':' . $this->getConfig('port')
+        $key = static::class . '@' . $this->getConfig('host') . ':' . $this->getConfig('port')
             . '@' . $this->getConfig('username') . '@' . $schema;
+        if ($this->shouldScopeSchemaCacheToConnection()) {
+            $key .= '@connection:' . $this->getSchemaCacheConnectionId();
+        }
+        return $key;
+    }
+
+    /**
+     * 表结构缓存是否需要绑定到当前连接（例如 SQLite 私有内存库）
+     * @return bool
+     */
+    protected function shouldScopeSchemaCacheToConnection(): bool
+    {
+        return false;
+    }
+
+    /**
+     * 当前连接的表结构缓存作用域标识
+     * @return string
+     */
+    protected function getSchemaCacheConnectionId(): string
+    {
+        return (string)spl_object_id($this);
+    }
+
+    /**
+     * 清理当前连接使用过的表结构缓存
+     * @return void
+     */
+    protected function flushSchemaCache(): void
+    {
+        if (!$this->shouldScopeSchemaCacheToConnection()) {
+            return;
+        }
+        foreach (array_keys($this->usedSchemaCacheKeys) as $key) {
+            Schema::flush($key);
+        }
+        $this->usedSchemaCacheKeys = [];
     }
 
     /**
@@ -585,7 +632,12 @@ abstract class PDOConnection extends Connection
 
             throw_unless($this->pdo->commit(), TransactionException::class, 'Transaction commit failed.');
             $this->transactionLevel = 0;
-            $this->dispatch(new TransactionCommitted($this));
+            $this->transactionRollbackOnly = false;
+            try {
+                $this->dispatch(new TransactionCommitted($this));
+            } catch (Throwable $e) {
+                throw new PostCommitException($e);
+            }
             return;
         }
 
@@ -702,6 +754,7 @@ abstract class PDOConnection extends Connection
      */
     public function connect(): bool
     {
+        $this->flushSchemaCache();
         $this->pdo = new PDO($this->parseDsn($this->config), $this->config['username'], $this->config['password'], $this->getOptions());
         return true;
     }
@@ -754,6 +807,7 @@ abstract class PDOConnection extends Connection
      */
     public function close(): bool
     {
+        $this->flushSchemaCache();
         unset($this->pdo);
         $this->transactionLevel = 0;
         $this->transactionRollbackOnly = false;

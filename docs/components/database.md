@@ -1633,6 +1633,8 @@ $user->restore();                 // 恢复，派发 restoring/restored
 $user->forceDelete(true)->delete(); // 先标记强制删除，再执行物理删除
 ```
 
+软删除只写入软删除标记字段，不会清除模型的持久化状态：软删除后同一实例的 `isExists()` 仍为 `true`，因此可以直接调用 `restore()` 恢复或继续 `save()` 更新；只有物理删除（`forceDelete(true)->delete()`）才会将 `isExists()` 置为 `false`。
+
 ::: warning 软删除值类型由时间判定与 $cast 决定
 `getSoftDeleteFieldType()` 先走时间字段判定（`$cast` / schema / 字段名通配），再回退到 `$cast`，最后默认 `integer`：
 

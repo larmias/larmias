@@ -18,6 +18,7 @@ use Larmias\Database\Contracts\BuilderInterface;
 use Larmias\Database\Contracts\ConnectionInterface;
 use Larmias\Database\Contracts\DbManagerInterface;
 use Larmias\Database\Pool\DbProxy;
+use Closure;
 use RuntimeException;
 use Throwable;
 use function class_exists;
@@ -71,6 +72,47 @@ class DbManager implements DbManagerInterface
         }
 
         return $this->proxies[$name];
+    }
+
+    /**
+     * Register a callback after all active database transactions commit.
+     *
+     * @param Closure $callback
+     * @return bool
+     */
+    public function afterCommit(Closure $callback): bool
+    {
+        $transactions = [];
+        foreach ($this->proxies as $proxy) {
+            if ($proxy instanceof DbProxy && $proxy->hasActiveTransaction()) {
+                $transactions[] = $proxy;
+            }
+        }
+
+        if ($transactions === []) {
+            return false;
+        }
+
+        $remaining = count($transactions);
+        $afterCommit = static function () use (&$remaining, $callback): void {
+            if ($remaining <= 0) {
+                return;
+            }
+
+            $remaining--;
+            if ($remaining === 0) {
+                $callback();
+            }
+        };
+        $onRollback = static function () use (&$remaining): void {
+            $remaining = -1;
+        };
+
+        foreach ($transactions as $transaction) {
+            $transaction->afterCommit($afterCommit, $onRollback);
+        }
+
+        return true;
     }
 
     /**
@@ -164,9 +206,9 @@ class DbManager implements DbManagerInterface
      * 获取数据库配置
      * @param string|null $name
      * @param mixed|null $default
-     * @return array
+     * @return mixed
      */
-    public function getConfig(?string $name = null, mixed $default = null): array
+    public function getConfig(?string $name = null, mixed $default = null): mixed
     {
         return data_get($this->config, $name, $default);
     }

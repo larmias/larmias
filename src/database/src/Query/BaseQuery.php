@@ -15,6 +15,7 @@ use Larmias\Database\Contracts\SequenceInterface;
 use Larmias\Database\Contracts\SqlPrepareInterface;
 use Larmias\Database\Entity\Expression;
 use Larmias\Database\Exceptions\QueryException;
+use Larmias\Database\Model;
 use Larmias\Database\Query\Concerns\AggregateQuery;
 use Larmias\Database\Query\Concerns\Transaction;
 use Larmias\Database\Query\Concerns\WhereQuery;
@@ -24,18 +25,30 @@ use Larmias\Collection\Arr;
 use Larmias\Collection\Collection;
 use Closure;
 use RuntimeException;
+use Throwable;
 use Larmias\Stringable\Str;
+use function array_filter;
+use function array_key_exists;
+use function array_key_first;
 use function array_map;
 use function array_merge;
 use function array_unique;
+use function array_values;
+use function end;
 use function explode;
 use function implode;
+use function in_array;
 use function is_array;
 use function is_string;
 use function Larmias\Support\value;
 use function preg_match;
+use function preg_replace;
 use function call_user_func;
 use function count;
+use function str_contains;
+use function strrpos;
+use function substr;
+use function trim;
 use const SORT_REGULAR;
 
 abstract class BaseQuery implements QueryInterface
@@ -936,24 +949,21 @@ abstract class BaseQuery implements QueryInterface
         $total = (int)$config['total'];
 
         if (!$total && !$config['simple']) {
-            $options = $this->getOptions();
-            $this->removeOptions('order')
+            $countQuery = $this->cloneQuery();
+            $countQuery->removeOptions('order')
                 ->removeOptions('limit')
                 ->removeOptions('offset')
-                ->removeOptions('field')
                 // 统计总数不需要加锁，PostgreSQL 也不允许行锁与聚合同用
                 ->removeOptions('lock')
                 ->removeOptions('with');
 
-            try {
-                $total = $this->count();
-            } finally {
-                $this->setOptions($options);
-            }
+            $total = $countQuery->count();
+        }
 
-            $results = $total > 0 ? $this->page($page, $perPage)->get() : $this->newCollection();
+        if (!$config['simple'] && $total <= 0) {
+            $results = $this->newCollection();
         } else {
-            $results = $this->page($page, $perPage)->get();
+            $results = $this->cloneQuery()->page($page, $perPage)->get();
         }
 
         return Paginator::make($results, $perPage, $page, $total, (bool)$config['simple'], $config);
@@ -970,17 +980,17 @@ abstract class BaseQuery implements QueryInterface
     public function chunk(int $count, callable $callback, string $column = 'id', string $order = 'asc'): bool
     {
         $order = $this->assertChunkParams($count, $order);
-        $key = $this->chunkKey($column);
-        $lastId = null;
+        $keys = $this->resolveChunkKeys($column);
+        $cursor = null;
 
         do {
-            $resultSet = $this->chunkQuery($column, $order, $count, $lastId)->get();
+            $resultSet = $this->chunkQueryByKeys($keys, $order, $count, $cursor)->get();
 
             if ($resultSet->isEmpty()) {
                 break;
             }
 
-            $lastId = $this->nextChunkKey($resultSet, $key, $lastId);
+            $cursor = $this->nextChunkCursor($resultSet, $keys, $cursor);
 
             if (call_user_func($callback, $resultSet) === false) {
                 return false;
@@ -1000,17 +1010,17 @@ abstract class BaseQuery implements QueryInterface
     public function lazy(int $count = 1000, string $column = 'id', string $order = 'asc'): \Generator
     {
         $order = $this->assertChunkParams($count, $order);
-        $key = $this->chunkKey($column);
-        $lastId = null;
+        $keys = $this->resolveChunkKeys($column);
+        $cursor = null;
 
         do {
-            $resultSet = $this->chunkQuery($column, $order, $count, $lastId)->get();
+            $resultSet = $this->chunkQueryByKeys($keys, $order, $count, $cursor)->get();
 
             if ($resultSet->isEmpty()) {
                 return;
             }
 
-            $lastId = $this->nextChunkKey($resultSet, $key, $lastId);
+            $cursor = $this->nextChunkCursor($resultSet, $keys, $cursor);
             foreach ($resultSet as $model) {
                 yield $model;
             }
@@ -1090,14 +1100,98 @@ abstract class BaseQuery implements QueryInterface
         return end($parts);
     }
 
-    private function nextChunkKey(CollectionInterface $rows, string $key, mixed $previous): mixed
+    private function nextChunkCursor(CollectionInterface $rows, array $keys, ?array $previous): array
     {
         $row = $rows->last();
-        $value = $row[$key] ?? null;
-        if ($value === null || ($previous !== null && (string)$value === (string)$previous)) {
-            throw new QueryException('Missing or non-advancing chunk key: ' . $key);
+        $values = [];
+        foreach ($keys as $key) {
+            $lookup = $this->normalizeResultFieldKey($key);
+            $value = $this->readResultValue($row, $lookup);
+            if ($value === null) {
+                throw new QueryException('Missing or null chunk key: ' . $lookup);
+            }
+            $values[] = $value;
         }
-        return $value;
+
+        if ($previous !== null && array_map('strval', $values) === array_map('strval', $previous)) {
+            throw new QueryException('Missing or non-advancing chunk key');
+        }
+
+        return $values;
+    }
+
+    /**
+     * 解析游标列与唯一键列，用于稳定分批
+     * @param string $column
+     * @return array<int, string>
+     */
+    protected function resolveChunkKeys(string $column): array
+    {
+        $column = trim($column);
+        if ($column === '') {
+            throw new QueryException('Chunk column cannot be empty');
+        }
+
+        $base = $this->normalizeResultFieldKey($column);
+        if ($base === $this->getPrimaryKey()) {
+            return [$column];
+        }
+
+        $table = $this->resolveChunkTable();
+        try {
+            $schema = $this->connection->getSchemaInfo($table);
+        } catch (Throwable $e) {
+            throw new QueryException('Unable to determine unique key for chunk query: ' . $e->getMessage());
+        }
+
+        $primaryKey = $schema['primaryKey'] ?? [];
+        if (!is_array($primaryKey) || $primaryKey === []) {
+            throw new QueryException('Unable to determine unique key for chunk query');
+        }
+
+        $keys = [$column];
+        $prefix = $this->chunkColumnPrefix($column);
+        foreach ($primaryKey as $pkColumn) {
+            $pkColumn = (string)$pkColumn;
+            $qualified = $prefix !== '' ? $prefix . '.' . $pkColumn : $pkColumn;
+            if ($this->normalizeResultFieldKey($qualified) === $base) {
+                continue;
+            }
+            $keys[] = $qualified;
+        }
+
+        return $keys;
+    }
+
+    /**
+     * @return string
+     */
+    protected function resolveChunkTable(): string
+    {
+        $table = $this->getTable();
+        if (is_array($table)) {
+            if (count($table) !== 1) {
+                throw new QueryException('Unable to determine unique key for chunk query');
+            }
+            $key = array_key_first($table);
+            $table = is_string($key) ? $key : (string)array_values($table)[0];
+        }
+
+        if (!is_string($table) || $table === '' || str_contains($table, '(') || str_contains($table, ',') || str_contains($table, ' ')) {
+            throw new QueryException('Unable to determine unique key for chunk query');
+        }
+
+        return $table;
+    }
+
+    /**
+     * @param string $column
+     * @return string
+     */
+    protected function chunkColumnPrefix(string $column): string
+    {
+        $pos = strrpos($column, '.');
+        return $pos === false ? '' : trim(substr($column, 0, $pos), '`"\'');
     }
 
     /**
@@ -1110,18 +1204,79 @@ abstract class BaseQuery implements QueryInterface
      */
     protected function chunkQuery(string $column, string $order, int $count, mixed $lastId): static
     {
-        $query = $this->cloneQuery();
-        $query->removeOptions('order')->orderBy($column, $order)->limit($count);
+        return $this->chunkQueryByKeys([$column], $order, $count, $lastId === null ? null : [$lastId]);
+    }
 
-        if ($lastId !== null) {
+    /**
+     * @param array<int, string> $keys
+     * @param string $order
+     * @param int $count
+     * @param array<int, mixed>|null $lastValues
+     * @return static
+     */
+    protected function chunkQueryByKeys(array $keys, string $order, int $count, ?array $lastValues): static
+    {
+        $query = $this->cloneQuery();
+        $query->removeOptions('order');
+        foreach ($keys as $key) {
+            $query->orderBy($key, $order);
+        }
+        $query->limit($count);
+
+        if ($lastValues !== null) {
+            // 初始 offset 只应用于第一批，后续批次改为游标推进
+            $query->removeOptions('offset');
             $where = $this->options['where'] ?? [];
             if ($where) {
                 $query->removeOptions('where')->where(fn($group) => $group->setOptions(['where' => $where], true));
             }
-            $query->where($column, $order === 'asc' ? '>' : '<', $lastId);
+            $query->where(function ($group) use ($keys, $lastValues, $order): void {
+                foreach ($keys as $index => $key) {
+                    $condition = function ($sub) use ($keys, $lastValues, $index, $order): void {
+                        for ($i = 0; $i < $index; $i++) {
+                            $sub->where($keys[$i], '=', $lastValues[$i]);
+                        }
+                        $sub->where($keys[$index], $order === 'asc' ? '>' : '<', $lastValues[$index]);
+                    };
+                    if ($index === 0) {
+                        $group->where($condition);
+                    } else {
+                        $group->orWhere($condition);
+                    }
+                }
+            });
         }
 
+        $this->ensureChunkProjection($query, $keys);
+
         return $query;
+    }
+
+    /**
+     * @param self $query
+     * @param array<int, string> $keys
+     * @return void
+     */
+    protected function ensureChunkProjection(self $query, array $keys): void
+    {
+        if (empty($query->getOptions()['field'])) {
+            return;
+        }
+
+        $existing = [];
+        foreach ($query->getOptions()['field'] as $field) {
+            if (is_string($field)) {
+                $existing[$this->normalizeResultFieldKey($field)] = true;
+            }
+        }
+
+        foreach ($keys as $key) {
+            $normalized = $this->normalizeResultFieldKey($key);
+            if (!isset($existing[$normalized])) {
+                $query->field($key);
+                $existing[$normalized] = true;
+            }
+        }
     }
 
     abstract public function get(): mixed;
@@ -1129,6 +1284,116 @@ abstract class BaseQuery implements QueryInterface
     abstract public function first(): mixed;
 
     abstract public function value(string $name, mixed $default = null): mixed;
+
+    /**
+     * 将查询字段名/别名归一化为结果集键名
+     * @param string $field
+     * @return string
+     */
+    protected function normalizeResultFieldKey(string $field): string
+    {
+        $field = trim($field);
+        if (preg_match('/\s+as\s+[`"\']?([A-Za-z_][A-Za-z0-9_]*)[`"\']?$/i', $field, $match) === 1) {
+            return $match[1];
+        }
+        if (preg_match('/^[`"\']?[A-Za-z_][A-Za-z0-9_`"\']*(?:\.[`"\']?[A-Za-z_][A-Za-z0-9_`"\']*)*\s+(?:as\s+)?[`"\']?([A-Za-z_][A-Za-z0-9_]*)[`"\']?$/i', $field, $match) === 1) {
+            return $match[1];
+        }
+        $field = trim($field, "`\"'");
+        $parts = explode('.', $field);
+        return trim((string)end($parts), "`\"'");
+    }
+
+    /**
+     * @param string $field
+     * @return bool
+     */
+    protected function fieldHasExplicitAlias(string $field): bool
+    {
+        $field = trim($field);
+        return preg_match('/\s+as\s+/i', $field) === 1
+            || preg_match('/^[`"\']?[A-Za-z_][A-Za-z0-9_`"\']*(?:\.[`"\']?[A-Za-z_][A-Za-z0-9_`"\']*)*\s+[`"\']?[A-Za-z_][A-Za-z0-9_]*[`"\']?$/i', $field) === 1;
+    }
+
+    /**
+     * @param string $field
+     * @return string
+     */
+    protected function fieldTablePrefix(string $field): string
+    {
+        $pos = strrpos(trim($field), '.');
+        return $pos === false ? '' : trim(substr(trim($field), 0, $pos), '`"\'');
+    }
+
+    /**
+     * 为取值查询准备投影字段，返回 原始字段 => 结果键 映射
+     * @param self $query
+     * @param array<int, string> $fields
+     * @return array<string, string>
+     */
+    protected function prepareQueryFields(self $query, array $fields): array
+    {
+        $fields = array_values(array_filter($fields, fn ($field) => is_string($field) && trim($field) !== ''));
+        $keys = [];
+        foreach ($fields as $field) {
+            $keys[$field] = $this->normalizeResultFieldKey($field);
+        }
+
+        if (empty($query->getOptions()['field'])) {
+            $uniqueFields = array_values(array_unique($fields));
+            $baseCounts = [];
+            foreach ($uniqueFields as $field) {
+                $base = $keys[$field];
+                $baseCounts[$base] = ($baseCounts[$base] ?? 0) + 1;
+            }
+
+            $used = [];
+            $allKeys = array_values($keys);
+            $projection = [];
+            foreach ($uniqueFields as $field) {
+                $key = $keys[$field];
+                if (!$this->fieldHasExplicitAlias($field) && ($baseCounts[$key] > 1 || isset($used[$key]))) {
+                    $prefix = $this->fieldTablePrefix($field);
+                    $candidate = $prefix !== '' ? $prefix . '_' . $key : $key . '_col';
+                    $unique = $candidate;
+                    $suffix = 2;
+                    while (isset($used[$unique]) || in_array($unique, $allKeys, true)) {
+                        $unique = $candidate . '_' . $suffix++;
+                    }
+                    $projection[] = [$field => $unique];
+                    $keys[$field] = $unique;
+                    $key = $unique;
+                } else {
+                    $projection[] = $field;
+                }
+                $used[$key] = true;
+            }
+            $query->field($projection);
+        }
+
+        return $keys;
+    }
+
+    /**
+     * @param mixed $data
+     * @param string $key
+     * @param mixed $default
+     * @return mixed
+     */
+    protected function readResultValue(mixed $data, string $key, mixed $default = null): mixed
+    {
+        if ($data instanceof Model) {
+            $raw = $data->getData();
+            return array_key_exists($key, $raw) ? $data->getAttribute($key) : $default;
+        }
+        if (is_array($data)) {
+            return array_key_exists($key, $data) ? $data[$key] : $default;
+        }
+        if (is_object($data) && isset($data->{$key})) {
+            return $data->{$key};
+        }
+        return $default;
+    }
 
     /**
      * BaseQuery __call.

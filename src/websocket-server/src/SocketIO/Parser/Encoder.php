@@ -7,13 +7,17 @@ namespace Larmias\WebSocketServer\SocketIO\Parser;
 use Larmias\WebSocketServer\Contracts\EncoderInterface;
 use Larmias\WebSocketServer\Message\Event;
 
+use function array_merge;
+use function array_values;
+
 class Encoder implements EncoderInterface
 {
     public function encode(mixed $message): string
     {
         if ($message instanceof Event) {
             $message = Packet::create(Packet::EVENT, [
-                'data' => array_merge([$message->type], $message->data),
+                'nsp' => $message->nsp,
+                'data' => array_merge([$message->type], array_values((array) $message->data)),
             ]);
         }
 
