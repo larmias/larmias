@@ -5,6 +5,12 @@ declare(strict_types=1);
 namespace Larmias\HttpServer\Message;
 
 use Stringable;
+use function is_array;
+use function json_encode;
+use function preg_split;
+use function str_replace;
+use const JSON_UNESCAPED_SLASHES;
+use const JSON_UNESCAPED_UNICODE;
 
 class ServerSentEvents implements Stringable
 {
@@ -27,7 +33,7 @@ class ServerSentEvents implements Stringable
     /**
      * @return string
      */
-    public function __toString()
+    public function __toString(): string
     {
         return $this->toString();
     }
@@ -40,7 +46,9 @@ class ServerSentEvents implements Stringable
         $buffer = '';
         $data = $this->data;
         if (isset($data['comment'])) {
-            $buffer = ": {$data['comment']}\n";
+            foreach ($this->getLines($data['comment']) as $line) {
+                $buffer .= ': ' . $line . "\n";
+            }
         }
         if (isset($data['event'])) {
             $buffer .= "event: {$data['event']}\n";
@@ -52,8 +60,24 @@ class ServerSentEvents implements Stringable
             $buffer .= "retry: {$data['retry']}\n";
         }
         if (isset($data['data'])) {
-            $buffer .= 'data: ' . $data['data'] . "\n";
+            foreach ($this->getLines($data['data']) as $line) {
+                $buffer .= 'data: ' . $line . "\n";
+            }
         }
         return $buffer . "\n";
+    }
+
+    /**
+     * @param mixed $value
+     * @return string[]
+     */
+    protected function getLines(mixed $value): array
+    {
+        if (is_array($value)) {
+            $value = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        }
+
+        $value = str_replace(["\r\n", "\r"], "\n", (string)$value);
+        return preg_split('/\n/', $value) ?: [''];
     }
 }

@@ -37,11 +37,6 @@ class ResponseEmitter implements ResponseEmitterInterface
         $response = $response->withHeaders($psrResponse->getHeaders())
             ->status($psrResponse->getStatusCode(), $psrResponse->getReasonPhrase());
 
-        if ($content instanceof FileInterface) {
-            $response->sendFile($content->getFilename());
-            return;
-        }
-
         if (method_exists($psrResponse, 'getCookies')) {
             foreach ($psrResponse->getCookies() as $paths) {
                 foreach ($paths ?? [] as $items) {
@@ -58,6 +53,15 @@ class ResponseEmitter implements ResponseEmitterInterface
                     }
                 }
             }
+        }
+
+        if ($content instanceof FileInterface) {
+            if ($withContent) {
+                $response->sendFile($content->getFilename());
+            } else {
+                $response->end();
+            }
+            return;
         }
 
         if ($withContent) {

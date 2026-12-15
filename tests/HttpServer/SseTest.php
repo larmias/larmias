@@ -69,11 +69,18 @@ class SseTest extends TestCase
     public function testEmitterInitSetsHeaders(): void
     {
         $httpResponse = $this->createMock(HttpResponseInterface::class);
-        $httpResponse->expects(self::exactly(4))->method('header')->willReturnSelf();
+        $headers = [];
+        $httpResponse->expects(self::exactly(4))->method('header')->willReturnCallback(
+            function (string $name, mixed $value) use (&$headers, $httpResponse): HttpResponseInterface {
+                $headers[$name] = $value;
+                return $httpResponse;
+            }
+        );
 
         $emitter = new SseEmitter(function ($handler) {
         });
         $emitter->init($httpResponse);
+        self::assertSame('no-cache', $headers['Cache-Control']);
     }
 
     public function testEmitterEmitInvokesCallbackWithHandler(): void
@@ -89,5 +96,16 @@ class SseTest extends TestCase
         $emitter->emit($httpResponse);
 
         self::assertInstanceOf(SseHandler::class, $received);
+    }
+
+    public function testHandlerStopsWritingAfterEnd(): void
+    {
+        $httpResponse = $this->createMock(HttpResponseInterface::class);
+        $httpResponse->expects(self::once())->method('end')->with('');
+        $handler = new SseHandler($httpResponse);
+
+        $handler->end();
+
+        self::assertFalse($handler->write('ignored'));
     }
 }

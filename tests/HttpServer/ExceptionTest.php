@@ -7,6 +7,7 @@ namespace LarmiasTest\HttpServer;
 use Larmias\Http\Message\Response as PsrResponse;
 use Larmias\HttpServer\Exceptions\HttpException;
 use Larmias\HttpServer\Exceptions\HttpResponseException;
+use Larmias\Routing\Exceptions\RouteMethodNotAllowedException;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -54,5 +55,13 @@ class ExceptionTest extends TestCase
         self::assertSame('http response exception.', $e->getMessage());
         self::assertSame(0, $e->getCode());
         self::assertNull($e->getPrevious());
+    }
+
+    public function testMethodNotAllowedExceptionUses405AndAllowedMethods(): void
+    {
+        $e = new RouteMethodNotAllowedException('/users', 'POST', ['GET', 'HEAD']);
+
+        self::assertSame(405, $e->getStatusCode());
+        self::assertSame(['GET', 'HEAD'], $e->getAllowedMethods());
     }
 }

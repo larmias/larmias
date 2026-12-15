@@ -92,13 +92,21 @@ class Server implements OnWorkerStartInterface, OnRequestInterface
                 $psrResponse = $this->getExceptionResponse($serverReq, $e);
                 $throwable = $e;
             } catch (Throwable $exception) {
+                $throwable = $e;
                 $this->logger?->error(format_exception($exception));
+                $psrResponse = $this->makeFallbackResponse();
             }
         } finally {
             try {
-                if (isset($serverReq) && isset($psrResponse)) {
-                    $this->eventDispatcher->dispatch(new HttpRequestEnd($serverReq, $psrResponse, $throwable));
-                    $this->responseEmitter->emit($psrResponse, $response, $serverReq->getMethod() !== 'HEAD');
+                if (isset($psrResponse)) {
+                    if (isset($serverReq)) {
+                        $this->eventDispatcher->dispatch(new HttpRequestEnd($serverReq, $psrResponse, $throwable));
+                    }
+                    $this->responseEmitter->emit(
+                        $psrResponse,
+                        $response,
+                        !isset($serverReq) || $serverReq->getMethod() !== 'HEAD'
+                    );
                 }
             } catch (Throwable $e) {
                 $this->logger?->error(format_exception($e));
@@ -134,7 +142,11 @@ class Server implements OnWorkerStartInterface, OnRequestInterface
         if ($dispatched->status !== Dispatcher::FOUND) {
             match ($dispatched->status) {
                 Dispatcher::NOT_FOUND => throw new RouteNotFoundException($request->getUri()->getPath()),
-                default => throw new RouteMethodNotAllowedException($request->getUri()->getPath(), $request->getMethod())
+                default => throw new RouteMethodNotAllowedException(
+                    $request->getUri()->getPath(),
+                    $request->getMethod(),
+                    $dispatched->allowedMethods
+                )
             };
         }
         $option = $dispatched->rule->getOption();
@@ -220,5 +232,15 @@ class Server implements OnWorkerStartInterface, OnRequestInterface
         $this->context->set(ServerRequestInterface::class, $serverReq);
         $this->context->set(PsrResponseInterface::class, $psrResponse);
         return $serverReq;
+    }
+
+    /**
+     * @return PsrResponseInterface
+     */
+    protected function makeFallbackResponse(): PsrResponseInterface
+    {
+        return (new PsrResponse(500))
+            ->withHeader('content-type', 'text/plain; charset=utf-8')
+            ->withBody(Stream::create('Internal Server Error'));
     }
 }

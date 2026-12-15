@@ -21,6 +21,7 @@ use Psr\Http\Message\ResponseInterface as PsrResponseInterface;
 use Larmias\ExceptionHandler\Contracts\RenderInterface;
 use Throwable;
 use Closure;
+use function implode;
 use function str_contains;
 
 class ExceptionHandler extends BaseExceptionHandler implements ExceptionHandlerInterface
@@ -81,7 +82,7 @@ class ExceptionHandler extends BaseExceptionHandler implements ExceptionHandlerI
         if ($e instanceof RouteNotFoundException) {
             $code = 404;
         } else if ($e instanceof RouteMethodNotAllowedException) {
-            $code = 403;
+            $code = 405;
         }
         return $code;
     }
@@ -98,6 +99,9 @@ class ExceptionHandler extends BaseExceptionHandler implements ExceptionHandlerI
         $response = $this->context->get(PsrResponseInterface::class);
         $render = $this->getRender($request);
         $headers = $e instanceof HttpException ? $e->getHeaders() : [];
+        if ($e instanceof RouteMethodNotAllowedException && $e->getAllowedMethods() !== []) {
+            $headers['Allow'] = implode(', ', $e->getAllowedMethods());
+        }
         $contents = $render->render($e);
 
         if (!empty($headers) && method_exists($response, 'withHeaders')) {

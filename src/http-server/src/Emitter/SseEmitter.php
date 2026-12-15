@@ -25,7 +25,7 @@ class SseEmitter implements SseEmitterInterface
     public function init(ResponseInterface $response): void
     {
         $response->header('Content-Type', 'text/event-stream')
-            ->header('Cache-Control', 'no')
+            ->header('Cache-Control', 'no-cache')
             ->header('Connection', 'keep-alive')
             ->header('X-Accel-Buffering', 'no');
     }

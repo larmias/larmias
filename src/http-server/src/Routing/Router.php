@@ -53,8 +53,11 @@ class Router
     public static function addServer(string $serverName, callable $callback): void
     {
         static::$serverName = $serverName;
-        $callback();
-        static::$serverName = 'http';
+        try {
+            $callback();
+        } finally {
+            static::$serverName = 'http';
+        }
     }
 
     /**

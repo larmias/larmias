@@ -88,9 +88,35 @@ class RouterTest extends TestCase
         self::assertCount(1, Router::getRouter('http')->getRules());
     }
 
+    public function testAddServerRestoresDefaultServerAfterException(): void
+    {
+        try {
+            Router::addServer('ws', function () {
+                throw new \RuntimeException('failed');
+            });
+        } catch (\RuntimeException) {
+        }
+
+        Router::get('/http', 'http-handler');
+
+        self::assertCount(1, Router::getRouter('http')->getRules());
+        self::assertCount(0, Router::getRouter('ws')->getRules());
+    }
+
     public function testStaticCallIsForwarded(): void
     {
         Router::get('/x', 'handler')->name('named.route');
         self::assertNotNull(Router::getRule('named.route'));
+    }
+
+    public function testMethodNotAllowedDispatchIncludesAllowedMethods(): void
+    {
+        Router::get('/allowed', 'handler');
+        Router::head('/allowed', 'head-handler');
+
+        $dispatched = Router::dispatch('POST', '/allowed');
+
+        self::assertSame(2, $dispatched->status);
+        self::assertSame(['GET', 'HEAD'], $dispatched->allowedMethods);
     }
 }

@@ -24,4 +24,12 @@ class RouteException extends RuntimeException
         $this->statusCode = $statusCode;
         parent::__construct($message, $code, $previous);
     }
+
+    /**
+     * @return int
+     */
+    public function getStatusCode(): int
+    {
+        return $this->statusCode;
+    }
 }

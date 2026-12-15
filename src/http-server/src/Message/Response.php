@@ -30,8 +30,10 @@ use function get_class;
 use function is_string;
 use function Larmias\Support\value;
 use function method_exists;
+use function preg_replace;
 use function rawurlencode;
 use function sprintf;
+use function str_replace;
 
 class Response implements PsrResponseInterface, ResponseInterface, SseResponseInterface
 {
@@ -122,13 +124,18 @@ class Response implements PsrResponseInterface, ResponseInterface, SseResponseIn
             throw new FileException('File must be readable.');
         }
         $filename = $name ?: $file->getBasename();
+        $filename = preg_replace('/[\r\n]/', '', $filename) ?? $file->getBasename();
+        $quotedFilename = str_replace(['\\', '"'], ['\\\\', '\\"'], $filename);
         $contentType = value(function () use ($file) {
             $mimeType = MimeType::fromExtension($file->getExtension());
             return $mimeType ?? 'application/octet-stream';
         });
         return $this->withHeader('content-description', 'File Transfer')
             ->withHeader('content-type', $contentType)
-            ->withHeader('content-disposition', "attachment; filename=" . $filename . "; filename*=UTF-8''" . rawurlencode($filename))
+            ->withHeader(
+                'content-disposition',
+                'attachment; filename="' . $quotedFilename . '"; filename*=UTF-8\'\'' . rawurlencode($filename)
+            )
             ->withHeader('content-transfer-encoding', 'binary')
             ->withHeader('pragma', 'public')
             ->withBody(new FileStream($file));

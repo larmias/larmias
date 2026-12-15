@@ -48,6 +48,14 @@ class ServerSentEventsTest extends TestCase
         self::assertSame("\n", ServerSentEvents::make()->toString());
     }
 
+    public function testDataLinesArePrefixedIndividually(): void
+    {
+        self::assertSame(
+            "data: first\ndata: second\n\n",
+            ServerSentEvents::make(['data' => "first\nsecond"])->toString()
+        );
+    }
+
     public function testArrayDataIsConvertedToJsonLikeString(): void
     {
         // 当前实现直接拼接，数组会被转换为 "Array" 并产生 PHP 警告；

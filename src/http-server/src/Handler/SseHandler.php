@@ -8,6 +8,7 @@ use Larmias\Contracts\Http\ResponseInterface;
 use Larmias\HttpServer\Contracts\SseHandlerInterface;
 use Larmias\HttpServer\Message\ServerSentEvents;
 use Stringable;
+use function is_array;
 
 class SseHandler implements SseHandlerInterface
 {
@@ -26,7 +27,16 @@ class SseHandler implements SseHandlerInterface
      */
     public function write(string|Stringable $data): bool
     {
-        return $this->response->write((string)$data);
+        if ($this->isEnd) {
+            return false;
+        }
+
+        $result = $this->response->write((string)$data);
+        if (!$result) {
+            $this->isEnd = true;
+        }
+
+        return $result;
     }
 
     public function send(string|Stringable|array $data): bool
@@ -40,6 +50,10 @@ class SseHandler implements SseHandlerInterface
      */
     public function end(string|Stringable $data = ''): void
     {
+        if ($this->isEnd) {
+            return;
+        }
+
         $this->isEnd = true;
         $this->response->end((string)$data);
     }

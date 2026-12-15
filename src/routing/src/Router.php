@@ -200,7 +200,12 @@ class Router implements RouterInterface
         if ($rule && !($rule instanceof Rule)) {
             $rule = null;
         }
-        return new Dispatched($routeInfo[0], $rule, $routeInfo[2] ?? []);
+        return new Dispatched(
+            $routeInfo[0],
+            $rule,
+            $routeInfo[2] ?? [],
+            $routeInfo[0] === FastRouteDispatcher::METHOD_NOT_ALLOWED ? ($routeInfo[1] ?? []) : []
+        );
     }
 
     /**

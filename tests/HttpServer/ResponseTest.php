@@ -89,6 +89,16 @@ class ResponseTest extends TestCase
         self::assertSame(302, $response->getStatusCode());
     }
 
+    public function testDownloadEscapesHeaderFilename(): void
+    {
+        $response = $this->makeResponse()->download(__FILE__, "report\".txt\r\nignored");
+
+        self::assertSame(
+            'attachment; filename="report\\".txtignored"; filename*=UTF-8\'\'report%22.txtignored',
+            $response->getHeaderLine('content-disposition')
+        );
+    }
+
     public function testWithStatusAndHeadersAreImmutable(): void
     {
         $original = $this->makeResponse();
