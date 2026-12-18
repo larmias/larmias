@@ -230,6 +230,37 @@ class PgsqlBuilderTest extends TestCase
         $this->assertSame([1, 0, 10], $prepare->getBindings());
     }
 
+    public function testUpdateWithLimitZeroUsesCtid(): void
+    {
+        $prepare = (new PgsqlBuilder())->update([
+            'table' => 'users',
+            'data' => ['status' => 1],
+            'where' => ['AND' => [['status', '=', 0]]],
+            'limit' => 0,
+        ]);
+
+        $this->assertSame(
+            'UPDATE "users" SET "status" = ? WHERE "ctid" IN ( SELECT "users"."ctid" FROM "users" WHERE "status" = ? LIMIT ? )',
+            $this->normalize($prepare->getSql())
+        );
+        $this->assertSame([1, 0, 0], $prepare->getBindings());
+    }
+
+    public function testDeleteWithLimitZeroUsesCtid(): void
+    {
+        $prepare = (new PgsqlBuilder())->delete([
+            'table' => 'users',
+            'where' => ['AND' => [['status', '=', 0]]],
+            'limit' => 0,
+        ]);
+
+        $this->assertSame(
+            'DELETE FROM "users" WHERE "ctid" IN ( SELECT "users"."ctid" FROM "users" WHERE "status" = ? LIMIT ? )',
+            $this->normalize($prepare->getSql())
+        );
+        $this->assertSame([0, 0], $prepare->getBindings());
+    }
+
     public function testUpdateWithAliasUsesCtid(): void
     {
         $prepare = (new PgsqlBuilder())->update([

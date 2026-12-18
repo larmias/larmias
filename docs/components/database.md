@@ -271,9 +271,14 @@ Db::table('users')->whereNotLike('name', '%test%');
 Db::table('users')->whereColumn('updated_at', '>', 'created_at');
 Db::table('users')->whereColumn('users.id', 'posts.user_id');
 
-// EXISTS 建议直接用 whereRaw，避免字段前缀问题
-Db::table('users')->whereRaw('EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id)');
-Db::table('users')->whereRaw('NOT EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id)');
+// EXISTS 支持 SQL 字符串或查询闭包，不再需要无意义的前置字段参数
+Db::table('users')->whereExists('SELECT 1 FROM orders WHERE orders.user_id = users.id');
+Db::table('users')->whereNotExists(function ($q) {
+    $q->table('orders')->whereColumn('orders.user_id', 'users.id');
+});
+Db::table('users')->whereExists(function ($q) {
+    $q->table('orders')->whereColumn('orders.user_id', 'users.id');
+}, 'OR');
 
 // 嵌套条件（自动加括号）
 Db::table('users')->whereClosure(function ($q) {
@@ -285,14 +290,19 @@ Db::table('users')->when($onlyVip, fn ($q) => $q->where('vip', 1));
 Db::table('users')->when($onlyVip, fn ($q) => $q->where('vip', 1), fn ($q) => $q->where('vip', 0));
 ```
 
-::: warning whereExists() 当前会拼出字段前缀
-`whereExists(string $field, mixed $value)` 会把 `$field` 原样放在 `EXISTS` 前面，生成 `` `field` EXISTS ( ... ) ``，不符合 SQL 语法。需要 EXISTS 条件时请使用 `whereRaw('EXISTS (...)')`，不要用 `whereExists()` / `whereNotExists()`。
+::: tip whereExists() 签名
+`whereExists(mixed $value, string $logic = 'AND')` / `whereNotExists(mixed $value, string $logic = 'AND')`：`$value` 为 SQL 字符串或查询闭包，闭包的绑定参数会按顺序保留。空字符串、非法子查询和无效 logic 会提前抛 `QueryException`。旧的双参数字段写法已移除，升级时去掉无意义的字段参数。
 :::
 
 `whereNull()`、`whereNotNull()`、`whereIn()`、`whereNotIn()`、`whereBetween()`、`whereLike()` 等系列方法末尾都带 `$logic` 参数（`whereNull` 为第二个参数）；`whereColumn()` 的 `$logic` 是第四个参数。
 
-::: warning 判空不要传 null 作为第二个参数
-`where('field', null)` 会被当成**字符串原生条件**，而 `where('field', '=', null)` 会把 `null` 与操作符互换，生成错误条件。判空请使用 `whereNull()` / `whereNotNull()`，或 `where('field', 'NULL')`。
+::: tip 显式 null 与等值简写
+- `where('id = 1')`：单参数原生条件
+- `where('status', 1)`：等值简写
+- `where('deleted', null)` / `where('deleted', '=', null)`：生成 `IS NULL`
+- `where('deleted', '!=', null)` / `where('deleted', '<>', null)`：生成 `IS NOT NULL`
+- `where(['deleted' => null])`：同样生成 `IS NULL`
+- `whereNull()` / `whereNotNull()`：行为不变
 :::
 
 操作符白名单：`=`、`!=`、`<>`、`<`、`>`、`<=`、`>=`、`<=>`、`LIKE`、`NOT LIKE`、`IN`、`NOT IN`、`BETWEEN`、`NOT BETWEEN`、`NULL`、`IS NULL`、`NOT NULL`、`IS NOT NULL`、`EXISTS`、`NOT EXISTS`、`COLUMN`，非法操作符抛 `QueryException`。
@@ -329,7 +339,7 @@ Db::table('users')->groupBy('status')->orHaving('SUM(amount) > ?', [100]);
 ```
 
 ::: warning having() 签名与 where() 不同
-`having(string $expression, array $bindings = [])`。不要写成 `having('count >', 1)`——第二个参数必须是数组。
+`having(string $expression, array $bindings = [])`。不要写成 `having('count >', 1)`——第二个参数必须是数组。`having()` 与 `orHaving()` 按调用顺序保存条件并据此输出，混合 AND / OR 时顺序不会改变。
 :::
 
 排序方向只接受 `ASC` / `DESC`（大小写不敏感），否则抛 `QueryException`。
@@ -354,10 +364,14 @@ Db::table('users')->chunk(100, function ($rows) {
 });
 ```
 
-`offset()` / `limit()` 负数会抛 `QueryException`；`page()` 要求页码与每页数量均大于 0。
+`offset()` / `limit()` 负数会抛 `QueryException`；`page()` 要求页码与每页数量均大于 0。`limit(0)` 在读写操作中都表示读取或影响 0 行，未设置限制使用 `null`（不传 `limit()`），任何驱动都不会把 `LIMIT 0` 静默变成无限制。
 
 ::: tip 只传 offset 也能正确执行
 `offset(10)` 不配 `limit()` 时，各驱动都会生成合法语句并保持绑定顺序：PostgreSQL 用 `LIMIT ALL OFFSET ?`，SQLite 用 `LIMIT -1 OFFSET ?`，MySQL 用官方推荐的超大行数 `LIMIT ?,18446744073709551615`。
+:::
+
+::: tip 带 limit / offset 的写入
+PostgreSQL 使用 `ctid` 子查询、SQLite 使用 `rowid` 子查询实现带 `orderBy()` / `limit()` / `offset()` 的 `UPDATE` / `DELETE`；MySQL 单表写入直接使用 `ORDER BY` / `LIMIT` 语法（由数据库支持情况决定）。`limit(0)` 在三种驱动上都只影响 0 行。
 :::
 
 `paginate()` 签名：
@@ -503,7 +517,7 @@ Db::table('users')->whereIn('id', [1, 2])->delete();
 Builder 按解析后的 WHERE 判断，为空时抛 `QueryException('Update condition cannot be empty')` 或 `Delete condition cannot be empty`，避免误伤全表。即使传了 `where` 结构、但其中条件解析后为空（例如闭包内没有任何条件），同样会抛；三种方言行为一致。
 :::
 
-`insertAll()` 以第一行的键作为列集合，后续行必须是相同的列顺序，空数据会抛 `QueryException`；`incr()` / `decr()` 的步长支持浮点数。
+`insertAll()` 以第一行的键作为列集合，后续行按键名对齐取值（键顺序可以不同），但字段集合必须完全一致；缺失字段、多余字段、空行、非数组行以及空数据会在执行 SQL 前抛 `QueryException`，消息包含行号；`incr()` / `decr()` 的步长支持浮点数。
 
 ::: tip PostgreSQL：insertGetId() 走 RETURNING
 `PgsqlConnection` 不使用 `lastInsertId()`，而是给 `INSERT` 追加 `RETURNING <primary_key>`，因此返回值一定是本次写入的主键。`primary_key` 默认是 `id`，主键列名不同时必须显式指定：
@@ -532,6 +546,11 @@ Db::table('users')->insertGetId(['name' => 'generated']);             // 501
 - 不能与 `lock()` 同用，会抛 `QueryException`。
 - 不支持多表 `UPDATE` / `DELETE`，会抛 `QueryException`。
 - `orderBy()` 在走 `ctid` 子查询时生效（排序作用在子查询上）；不带 `join` / `limit` / `offset` 的普通 `UPDATE` / `DELETE` 没有 `ORDER BY` 语法，`orderBy()` 会被忽略且不报错，需要有序处理时请显式加 `limit` 或改用主键列表。
+:::
+
+::: warning MySQL / SQLite：带 JOIN 的写入
+- MySQL 多表更新生成 `UPDATE table JOIN ... SET ... WHERE ...`，多表删除生成 `DELETE target FROM table JOIN ... WHERE ...`（`target` 为主表别名或表名），参数绑定顺序与占位符顺序一致；多表写入不支持 `ORDER BY` / `LIMIT`。
+- SQLite 不支持带 JOIN 的 `UPDATE` / `DELETE`，会直接抛 `QueryException`；单表带 `ORDER BY` / `LIMIT` / `OFFSET` 的写入通过 `rowid` 子查询实现。
 :::
 
 ### 原生 SQL、表达式与游标
@@ -1646,8 +1665,8 @@ $user->forceDelete(true)->delete(); // 先标记强制删除，再执行物理�
 默认的 `deleted`（`boolean` / `int`）写入 `1`；若软删除字段是 `DATETIME`，表结构可推导或列名形如 `deleted_at` 时会自动按时间写入，无需声明 `$cast`。
 :::
 
-::: warning 不建议把 $softDeleteDefaultValue 设为 null
-`withNoTrashed()` / `withInTrashed()` 在 `$softDeleteDefaultValue === null` 时传入的是小写的 `'null'` / `'not null'`，会被 `where()` 当成普通值绑定，生成 `= 'null'` 而不是 `IS NULL`。请使用默认的 `0` / `1` 等非 NULL 标记值。
+::: tip $softDeleteDefaultValue 可以为 null
+`withNoTrashed()` / `withInTrashed()` 在 `$softDeleteDefaultValue === null` 时分别生成 `IS NULL` / `IS NOT NULL`（当前实现已正确处理，不会绑定字符串 `'null'`）。查询条件使用表限定字段（支持 `{table}` 模板与别名），软删除写入的 `UPDATE ... SET` 只使用真实列名，不带表名或别名。
 :::
 
 `forceDelete()` 只是设置标记并返回模型，**必须再调用 `delete()`** 才会真正删除。
@@ -1736,6 +1755,12 @@ $schema = $connection->getSchemaInfo('users');
 
 `getSchemaInfo(string $table, bool $force = false)` 会缓存列信息，`$force = true` 可强制刷新。MySQL 通过 `SHOW FULL COLUMNS`、SQLite 通过 `PRAGMA table_info`、PostgreSQL 通过 `information_schema.columns` 读取。模型 schema 自动注入依赖此方法。
 
+SQLite 说明：
+
+- 附加数据库使用限定名读取，如 `getSchemaInfo('aux.users')`；`main.users` 与 `aux.users` 的缓存互相独立。
+- `autoIncr` 只对真正的单列 `INTEGER PRIMARY KEY` rowid 别名生效，`WITHOUT ROWID`、复合主键、`INTEGER PRIMARY KEY DESC` 不会报告为自增。
+- 私有内存库（`:memory:`、`file::memory:`、`file::memory:?cache=private`、`file:name?mode=memory&cache=private`）的表结构缓存按连接实例隔离，关闭或重连时清理；`cache=shared` 共享库正常共享缓存。
+
 PostgreSQL 的 `autoIncr` 通过 `is_identity` 或 `nextval(...)` 默认值判断，列类型映射如下（模型类型转换会使用）：
 
 | PostgreSQL 列类型 | 映射 |
@@ -1759,7 +1784,7 @@ PostgreSQL 的 `autoIncr` 通过 `is_identity` 或 `nextval(...)` 默认值判�
 - 模型查询的软删除条件不会重复累积；`count()` / `value()` / `first()` 等不会改变原查询状态。
 - `update()` 执行后会清空 `incr()` 指令与写入数据，同一查询二次调用会报错。
 - `find()` 不改动原查询；`paginate()` 统计失败也不会破坏原查询的 `order / limit / offset / field / with`。
-- 判空用 `whereNull()` / `whereNotNull()`，不要把 `null` 作为 `where` 第二参。
+- 判空可以直接写 `where('field', null)` / `where('field', '=', null)`（生成 `IS NULL`），也可以继续使用 `whereNull()` / `whereNotNull()`。
 - 软删除默认字段是 `deleted`、默认未删除值是 `0`，不是 `deleted_at` 时间戳；`DATETIME` 类型会自动识别，表结构无法推导时再声明 `$cast`。
 - `forceDelete()` 只设置标记，必须链式调用 `delete()`。
 - `Model::make()` 原样填充，`create()` / `save()` 才执行修改器和模型事件。
@@ -1770,3 +1795,5 @@ PostgreSQL 的 `autoIncr` 通过 `is_identity` 或 `nextval(...)` 默认值判�
 - 只传 `offset()` 时三种方言都会生成合法 SQL（`LIMIT ALL` / `LIMIT -1` / 超大行数），无需手动补 `limit()`。
 - 事务保存点默认开启，可用连接配置 `savepoints => false` 关闭；关闭后嵌套回滚会让最外层提交整体回滚并抛 `TransactionException`。
 - `DbManager` 手动实例化后必须 `setEventDispatcher()`。
+- 关联查询水合 `Pivot` 时会保留自定义子类以及表名、连接、管理器上下文；模型查询契约已声明 `setModel()`，自定义 `model_query_class` 实现需要提供该方法。
+- 需要从非框架环境使用数据库组件时，不要依赖 `DatabaseServiceProvider` 的自动注册，直接实例化 `DbManager` 即可。

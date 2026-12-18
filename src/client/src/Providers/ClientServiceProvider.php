@@ -6,18 +6,17 @@ namespace Larmias\Client\Providers;
 
 use Larmias\Client\Runtime;
 use Larmias\Contracts\Coroutine\CoroutineInterface;
-use Larmias\Framework\ServiceProvider;
-use Larmias\Contracts\TimerInterface;
 use Larmias\Contracts\EventLoopInterface;
-use Throwable;
+use Larmias\Contracts\TimerInterface;
+use Larmias\Framework\ServiceProvider;
 
 class ClientServiceProvider extends ServiceProvider
 {
-    /**
-     * @return void
-     * @throws Throwable
-     */
     public function register(): void
+    {
+    }
+
+    public function boot(): void
     {
         if ($this->container->has(TimerInterface::class)) {
             Runtime::setTimer($this->container->get(TimerInterface::class));

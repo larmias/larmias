@@ -82,11 +82,11 @@ class QueryTest extends TestCase
             ->whereNotBetween('id', [4, 5])
             ->whereLike('name', '%test%')
             ->whereNotLike('name', '%test%')
-            ->whereExists('id', 'test')
-            ->whereNotExists('id', 'test')
+            ->whereExists('test')
+            ->whereNotExists('test')
             ->whereColumn('create_time', '>', 'update_time')
             ->buildSql();
-        $this->assertSame("SELECT * FROM `t_user` WHERE id = 1 AND `info` IS NULL AND `update_time` IS NOT NULL AND `id` IN (1,2,3) AND `id` NOT IN ('4','5') AND `id` BETWEEN 1 AND 2 AND `id` NOT BETWEEN 4 AND 5 AND `name` LIKE '%test%' AND `name` NOT LIKE '%test%' AND `id` EXISTS ( test ) AND `id` NOT EXISTS ( test ) AND (`create_time` > `update_time`)", $result);
+        $this->assertSame("SELECT * FROM `t_user` WHERE id = 1 AND `info` IS NULL AND `update_time` IS NOT NULL AND `id` IN (1,2,3) AND `id` NOT IN ('4','5') AND `id` BETWEEN 1 AND 2 AND `id` NOT BETWEEN 4 AND 5 AND `name` LIKE '%test%' AND `name` NOT LIKE '%test%' AND EXISTS ( test ) AND NOT EXISTS ( test ) AND (`create_time` > `update_time`)", $result);
     }
 
     public function testGet(): void

@@ -14,7 +14,7 @@ use PHPUnit\Framework\TestCase;
  * @internal
  * @coversNothing
  */
-#[Group('integration')]
+#[Group('unit')]
 class BuilderTest extends TestCase
 {
     private TestBuilder $builder;
@@ -68,6 +68,40 @@ class BuilderTest extends TestCase
         $this->assertStringContainsString('(?,?)', $sql);
         $this->assertStringContainsString('/* Batch insert test */', $sql);
         $this->assertEquals(['John Doe', 'john@example.com', 'Jane Smith', 'jane@example.com'], $sqlPrepare->getBindings());
+    }
+
+    public function testInsertAllAlignsValuesByFieldOrder(): void
+    {
+        $sqlPrepare = $this->builder->insertAll([
+            'table' => 'users',
+            'data' => [
+                ['name' => 'a', 'score' => 10],
+                ['score' => 20, 'name' => 'b'],
+            ],
+        ]);
+
+        $this->assertStringContainsString('INSERT INTO users(name,score)', $sqlPrepare->getSql());
+        $this->assertEquals(['a', 10, 'b', 20], $sqlPrepare->getBindings());
+    }
+
+    public function testInsertAllRejectsMismatchedRowsBeforeBinding(): void
+    {
+        $cases = [
+            [[['name' => 'a', 'score' => 1], ['name' => 'b']], 'row 2 field mismatch'],
+            [[['name' => 'a', 'score' => 1], ['name' => 'b', 'score' => 2, 'extra' => 3]], 'row 2 field mismatch'],
+            [[['name' => 'a'], []], 'row 2 cannot be empty'],
+            [[['name' => 'a'], 'bad'], 'row 2 must be an array'],
+        ];
+
+        foreach ($cases as [$rows, $message]) {
+            try {
+                $this->builder->insertAll(['table' => 'users', 'data' => $rows]);
+                $this->fail('expected QueryException');
+            } catch (QueryException $e) {
+                $this->assertStringContainsString($message, $e->getMessage());
+            }
+            $this->assertSame([], $this->builder->getBindings());
+        }
     }
 
     public function testUpdate(): void
@@ -446,6 +480,43 @@ class BuilderTest extends TestCase
         $this->builder->parseLimit(-1);
     }
 
+    public function testParseLimitZeroKeepsLimitSemantics(): void
+    {
+        $result = $this->builder->parseLimit(0);
+        $this->assertEquals(' LIMIT ?', $result);
+        $this->assertEquals([0], $this->builder->getBindings());
+
+        $this->builder->setBindings([]);
+        $result = $this->builder->parseLimit(0, 5);
+        $this->assertEquals(' LIMIT ?,?', $result);
+        $this->assertEquals([5, 0], $this->builder->getBindings());
+
+        $this->builder->setBindings([]);
+        $this->assertEquals('', $this->builder->parseLimit(null, 0));
+    }
+
+    public function testParseHavingKeepsCallOrder(): void
+    {
+        $result = $this->builder->parseHaving([
+            ['logic' => 'AND', 'condition' => new Expression('a > ?', [1])],
+            ['logic' => 'OR', 'condition' => new Expression('b > ?', [2])],
+            ['logic' => 'AND', 'condition' => new Expression('c > ?', [3])],
+        ]);
+
+        $this->assertEquals(' Having a > ? OR b > ? AND c > ?', $result);
+        $this->assertEquals([1, 2, 3], $this->builder->getBindings());
+    }
+
+    public function testParseHavingSupportsLegacyGroupedStructure(): void
+    {
+        $result = $this->builder->parseHaving([
+            'AND' => ['COUNT(*) > 1'],
+            'OR' => ['SUM(amount) > 10'],
+        ]);
+
+        $this->assertEquals(' Having COUNT(*) > 1 OR SUM(amount) > 10', $result);
+    }
+
     public function testParseWhereItem(): void
     {
         // 测试字符串
@@ -614,8 +685,8 @@ class BuilderTest extends TestCase
         $this->assertEquals('name LIKE ?', $result);
 
         // 测试 buildWhereExists
-        $result = $this->builder->buildWhereExists('id', 'SELECT 1 FROM posts WHERE user_id = users.id');
-        $this->assertEquals('id EXISTS ( SELECT 1 FROM posts WHERE user_id = users.id )', $result);
+        $result = $this->builder->buildWhereExists('SELECT 1 FROM posts WHERE user_id = users.id');
+        $this->assertEquals('EXISTS ( SELECT 1 FROM posts WHERE user_id = users.id )', $result);
 
         // 测试 buildWhereColumn
         $result = $this->builder->buildWhereColumn('users.id', '=', 'posts.user_id');
@@ -880,9 +951,16 @@ class BuilderTest extends TestCase
             []
         ));
 
-        $result = $this->builder->parseWhereOp(['id', 'EXISTS', fn () => $query]);
+        $result = $this->builder->parseWhereOp(['EXISTS', fn () => $query]);
 
-        $this->assertEquals('id EXISTS ( SELECT 1 FROM posts WHERE user_id = users.id )', $result);
+        $this->assertEquals('EXISTS ( SELECT 1 FROM posts WHERE user_id = users.id )', $result);
+    }
+
+    public function testParseWhereExistsWithLegacyFieldStillGeneratesValidSql(): void
+    {
+        $result = $this->builder->parseWhereOp(['id', 'EXISTS', 'SELECT 1 FROM posts']);
+
+        $this->assertEquals('EXISTS ( SELECT 1 FROM posts )', $result);
     }
 
     public function testParseWhereExistsRejectsEmptyValue(): void
@@ -890,7 +968,7 @@ class BuilderTest extends TestCase
         $this->expectException(QueryException::class);
         $this->expectExceptionMessage('Exists value must be a non-empty SQL string or query closure');
 
-        $this->builder->parseWhereOp(['id', 'EXISTS', '']);
+        $this->builder->parseWhereOp(['EXISTS', '']);
     }
 
     public function testParseWhereItemWithClosure(): void

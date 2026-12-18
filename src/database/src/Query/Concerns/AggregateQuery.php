@@ -7,14 +7,14 @@ namespace Larmias\Database\Query\Concerns;
 trait AggregateQuery
 {
     /**
-     * 聚合查询条数
+     * 聚合查询条数.
      */
     public function count(string $field = '*'): int
     {
         $options = $this->getOptions();
-        if (!empty($options['group']) || !empty($options['distinct'])) {
+        if (! empty($options['group']) || ! empty($options['distinct'])) {
             $countQuery = $this->cloneQuery();
-            if (!empty($options['group'])) {
+            if (! empty($options['group'])) {
                 // 统计分组后的行数，子查询不能再对聚合结果套 DISTINCT
                 $countQuery->distinct(false);
                 if (empty($options['field'])) {
@@ -35,15 +35,15 @@ trait AggregateQuery
             $count = $this->aggregate(__FUNCTION__, $field);
         }
 
-        return (int)$count;
+        return (int) $count;
     }
 
     /**
-     * 聚合查询求和
+     * 聚合查询求和.
      */
     public function sum(string $field): float
     {
-        return (float)$this->aggregate(__FUNCTION__, $field);
+        return (float) $this->aggregate(__FUNCTION__, $field);
     }
 
     /**
@@ -67,11 +67,11 @@ trait AggregateQuery
      */
     public function avg(string $field): float
     {
-        return (float)$this->aggregate(__FUNCTION__, $field);
+        return (float) $this->aggregate(__FUNCTION__, $field);
     }
 
     /**
-     * 聚合查询
+     * 聚合查询.
      */
     protected function aggregate(string $type, string $field): mixed
     {
@@ -81,7 +81,7 @@ trait AggregateQuery
     }
 
     /**
-     * 聚合查询Query
+     * 聚合查询Query.
      */
     protected function aggregateQuery(string $type, string $field, string $name): self
     {

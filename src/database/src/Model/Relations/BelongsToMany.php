@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Larmias\Database\Model\Relations;
 
-use Closure;
 use Larmias\Collection\Arr;
 use Larmias\Database\Model;
 use Larmias\Database\Model\Contracts\CollectionInterface;
@@ -25,42 +24,32 @@ use function sprintf;
 class BelongsToMany extends Relation
 {
     /**
-     * 需要额外读取的中间表字段
-     * @var array
+     * 需要额外读取的中间表字段.
+     * @var array<mixed>
      */
     protected array $pivotColumns = [];
 
     /**
-     * 中间表查询条件
-     * @var array
+     * 中间表查询条件.
+     * @var array<mixed>
      */
     protected array $pivotWheres = [];
 
     /**
-     * 中间表关联名（as() 自定义）
-     * @var string|null
+     * 中间表关联名（as() 自定义）.
      */
     protected ?string $pivotRelation = null;
 
     /**
-     * 中间表 SQL 别名（每个关联实例唯一，避免嵌套遮蔽）
-     * @var string
+     * 中间表 SQL 别名（每个关联实例唯一，避免嵌套遮蔽）.
      */
     protected string $pivotAlias;
 
     /**
-     * 中间表别名序号
-     * @var int
+     * 中间表别名序号.
      */
     protected static int $pivotAliasSequence = 0;
 
-    /**
-     * @param Model $parent
-     * @param string $modelClass
-     * @param string $middleClass
-     * @param string $foreignKey
-     * @param string $localKey
-     */
     public function __construct(
         Model $parent,
         string $modelClass,
@@ -75,7 +64,6 @@ class BelongsToMany extends Relation
 
     /**
      * 获取父模型关联键值
-     * @return mixed
      */
     public function getParentKeyValue(): mixed
     {
@@ -83,28 +71,14 @@ class BelongsToMany extends Relation
     }
 
     /**
-     * 初始化关联查询（与父模型无关的 join / field）
-     * @return void
+     * 指定要读取的中间表字段.
+     * @param array<mixed>|string ...$columns
      */
-    protected function initQuery(): void
-    {
-        $this->query = $this->belongsToManyQuery();
-
-        foreach ($this->pivotWheres as $where) {
-            $this->query->where($this->pivotAlias . '.' . $where[0], $where[1]);
-        }
-    }
-
-    /**
-     * 指定要读取的中间表字段
-     * @param string|array ...$columns
-     * @return BelongsToMany
-     */
-    public function withPivot(string|array ...$columns): self
+    public function withPivot(array|string ...$columns): self
     {
         foreach ($columns as $column) {
-            foreach ((array)$column as $item) {
-                if (!in_array($item, $this->pivotColumns, true)) {
+            foreach ((array) $column as $item) {
+                if (! in_array($item, $this->pivotColumns, true)) {
                     $this->pivotColumns[] = $item;
                 }
             }
@@ -114,12 +88,10 @@ class BelongsToMany extends Relation
     }
 
     /**
-     * 中间表查询条件
-     * @param string|array $column
-     * @param mixed $value
-     * @return BelongsToMany
+     * 中间表查询条件.
+     * @param array<mixed>|string $column
      */
-    public function wherePivot(string|array $column, mixed $value = null): self
+    public function wherePivot(array|string $column, mixed $value = null): self
     {
         $conditions = is_array($column) ? $column : [$column => $value];
 
@@ -135,9 +107,7 @@ class BelongsToMany extends Relation
     }
 
     /**
-     * 自定义中间表关联名
-     * @param string $name
-     * @return BelongsToMany
+     * 自定义中间表关联名.
      */
     public function as(string $name): self
     {
@@ -147,25 +117,7 @@ class BelongsToMany extends Relation
     }
 
     /**
-     * 父键约束
-     * @return void
-     */
-    protected function addConstraints(): void
-    {
-        $value = $this->getParentKeyValue();
-
-        if ($value === null) {
-            $this->query->setOptions(['empty_relation' => true], true);
-            return;
-        }
-
-        $this->query->where($this->pivotAlias . '.' . $this->localKey, $value);
-    }
-
-    /**
      * 预载入约束
-     * @param CollectionInterface $models
-     * @return void
      */
     public function addEagerConstraints(CollectionInterface $models): void
     {
@@ -174,7 +126,7 @@ class BelongsToMany extends Relation
         foreach ($models as $model) {
             $value = $model->getPrimaryValue();
 
-            if ($value !== null && !in_array($value, $values, true)) {
+            if ($value !== null && ! in_array($value, $values, true)) {
                 $values[] = $value;
             }
         }
@@ -188,11 +140,8 @@ class BelongsToMany extends Relation
     }
 
     /**
-     * 回填预载入结果
-     * @param array $models
-     * @param CollectionInterface $results
-     * @param string $relation
-     * @return void
+     * 回填预载入结果.
+     * @param array<mixed> $models
      */
     public function match(array $models, CollectionInterface $results, string $relation): void
     {
@@ -212,18 +161,7 @@ class BelongsToMany extends Relation
     }
 
     /**
-     * 存在性查询列
-     * @param string $outerTable
-     * @return array
-     */
-    protected function getExistenceColumns(string $outerTable): array
-    {
-        return [$this->pivotAlias . '.' . $this->localKey, $outerTable . '.' . $this->parent->getPrimaryKey()];
-    }
-
-    /**
-     * 获取关联数据
-     * @return CollectionInterface
+     * 获取关联数据.
      */
     public function getRelation(): CollectionInterface
     {
@@ -235,34 +173,31 @@ class BelongsToMany extends Relation
     }
 
     /**
-     * 查询关联数据（中间表字段自动挂载）
-     * @return CollectionInterface
+     * 查询关联数据（中间表字段自动挂载）.
      */
     public function get(): CollectionInterface
     {
         $collect = $this->query()->get();
-        $collect->each(fn(Model $model) => $this->hydratePivot($model));
+        $collect->each(fn (Model $model) => $this->hydratePivot($model));
 
         return $collect;
     }
 
     /**
-     * 查询单条关联数据（中间表字段自动挂载）
-     * @return Model|null
+     * 查询单条关联数据（中间表字段自动挂载）.
      */
     public function first(): ?Model
     {
-        /** @var Model|null $model */
+        /** @var null|Model $model */
         $model = $this->query()->first();
 
         return $model === null ? null : $this->hydratePivot($model);
     }
 
     /**
-     * 向中间表中附加数据
-     * @param mixed $data
-     * @param array $pivot
-     * @return array|Pivot
+     * 向中间表中附加数据.
+     * @param array<mixed> $pivot
+     * @return array<mixed>|Pivot
      */
     public function save(mixed $data, array $pivot = []): array|Pivot
     {
@@ -270,10 +205,9 @@ class BelongsToMany extends Relation
     }
 
     /**
-     * 向中间表中附加数据
-     * @param mixed $data
-     * @param array $pivot
-     * @return Pivot[]|Pivot
+     * 向中间表中附加数据.
+     * @param array<mixed> $pivot
+     * @return Pivot|Pivot[]
      */
     public function attach(mixed $data, array $pivot = []): array|Pivot
     {
@@ -286,9 +220,9 @@ class BelongsToMany extends Relation
                 $model->save();
                 $id = $model->getPrimaryValue();
             }
-        } else if (is_numeric($data) || is_string($data)) {
+        } elseif (is_numeric($data) || is_string($data)) {
             $id = $data;
-        } else if ($data instanceof Model) {
+        } elseif ($data instanceof Model) {
             $id = $data->getPrimaryValue();
         }
 
@@ -298,7 +232,7 @@ class BelongsToMany extends Relation
 
         $pivot = array_merge($pivot, $this->pivotValues());
         $pivot[$this->localKey] = $this->parent->getPrimaryValue();
-        $ids = (array)$id;
+        $ids = (array) $id;
         $result = [];
         foreach ($ids as $id) {
             $pivot[$this->foreignKey] = $id;
@@ -316,10 +250,9 @@ class BelongsToMany extends Relation
     }
 
     /**
-     * 仅当中间表不存在记录时才附加
-     * @param mixed $data
-     * @param array $pivot
-     * @return Pivot[]|Pivot
+     * 仅当中间表不存在记录时才附加.
+     * @param array<mixed> $pivot
+     * @return Pivot|Pivot[]
      */
     public function attachIfNotExists(mixed $data, array $pivot = []): array|Pivot
     {
@@ -344,9 +277,7 @@ class BelongsToMany extends Relation
     }
 
     /**
-     * 是否存在关联数据
-     * @param mixed $data
-     * @return Pivot|null
+     * 是否存在关联数据.
      */
     public function attached(mixed $data): ?Pivot
     {
@@ -356,37 +287,34 @@ class BelongsToMany extends Relation
             $id = $data;
         }
 
-        /** @var Pivot|null $pivot */
         $pivot = $this->newPivotQuery()->where($this->foreignKey, $id)->first();
 
-        return $pivot;
+        return $pivot instanceof Pivot ? $pivot : null;
     }
 
     /**
-     * 解除关联中间表的数据
-     * @param mixed|null $data
+     * 解除关联中间表的数据.
      * @param bool $relationDel 是否同时删除关联表数据
-     * @return int
      */
     public function detach(mixed $data = null, bool $relationDel = false): int
     {
         $id = null;
         if (is_array($data) || is_string($data) || is_numeric($data)) {
             $id = $data;
-        } else if ($data instanceof Model) {
+        } elseif ($data instanceof Model) {
             $id = $data->getPrimaryValue();
         }
 
         $emptyId = empty($id);
         $query = $this->newPivotQuery();
 
-        if (!$emptyId) {
+        if (! $emptyId) {
             is_array($id) ? $query->whereIn($this->foreignKey, $id) : $query->where($this->foreignKey, $id);
         }
 
         $result = $query->delete();
 
-        if (!$emptyId && $relationDel && method_exists($this->modelClass, 'destroy')) {
+        if (! $emptyId && $relationDel && method_exists($this->modelClass, 'destroy')) {
             $this->modelClass::destroy($id);
         }
 
@@ -394,8 +322,7 @@ class BelongsToMany extends Relation
     }
 
     /**
-     * @param array $where
-     * @return QueryInterface
+     * @param array<mixed> $where
      */
     public function belongsToManyQuery(array $where = []): QueryInterface
     {
@@ -423,7 +350,7 @@ class BelongsToMany extends Relation
             ->field($field)
             ->join([$pivot->getTable() => $this->pivotAlias], [$this->pivotAlias . '.' . $this->foreignKey, $alias . '.' . $model->getPrimaryKey()]);
 
-        if (!empty($where)) {
+        if (! empty($where)) {
             $query->where($where);
         }
 
@@ -431,9 +358,7 @@ class BelongsToMany extends Relation
     }
 
     /**
-     * 设置关联表别名（自关联存在性查询）
-     * @param string $alias
-     * @return static
+     * 设置关联表别名（自关联存在性查询）.
      */
     public function setRelatedAlias(string $alias): static
     {
@@ -451,17 +376,147 @@ class BelongsToMany extends Relation
     }
 
     /**
-     * 别名已在 join 与字段中应用，这里不需要重复处理
-     * @param QueryInterface $query
-     * @return void
+     * 数据同步.
+     * @param array<mixed> $ids
+     * @return array<mixed>
+     */
+    public function sync(array $ids, bool $detaching = true): array
+    {
+        $changes = [
+            'attached' => [],
+            'detached' => [],
+            'updated' => [],
+        ];
+
+        $current = $this->newPivotQuery()
+            ->pluck($this->foreignKey)
+            ->toArray();
+        $records = [];
+
+        foreach ($ids as $key => $value) {
+            if (! is_array($value)) {
+                $records[$value] = [];
+            } else {
+                $records[$key] = $value;
+            }
+        }
+
+        $detach = array_diff($current, array_keys($records));
+
+        if ($detaching && count($detach) > 0) {
+            $this->detach($detach);
+            $changes['detached'] = $detach;
+        }
+
+        foreach ($records as $id => $attributes) {
+            if (! in_array($id, $current)) {
+                $this->attach($id, $attributes);
+                $changes['attached'][] = $id;
+            } elseif (count($attributes) > 0) {
+                $this->newPivotQuery()
+                    ->where($this->foreignKey, $id)
+                    ->update($attributes);
+                $changes['updated'][] = $id;
+            }
+        }
+
+        return $changes;
+    }
+
+    /**
+     * 同步但不解除已有数据.
+     * @param array<mixed> $ids
+     * @return array<mixed>
+     */
+    public function syncWithoutDetaching(array $ids): array
+    {
+        return $this->sync($ids, false);
+    }
+
+    /**
+     * 切换关联（存在则解除，不存在则附加）.
+     * @return array<mixed>
+     */
+    public function toggle(mixed $ids): array
+    {
+        $ids = is_array($ids) ? array_values($ids) : [$ids];
+
+        $current = $this->newPivotQuery()
+            ->pluck($this->foreignKey)
+            ->toArray();
+
+        $attached = array_values(array_diff($ids, $current));
+        $detached = array_values(array_intersect($ids, $current));
+
+        if (! empty($attached)) {
+            $this->attach($attached);
+        }
+
+        if (! empty($detached)) {
+            $this->detach($detached);
+        }
+
+        return ['attached' => $attached, 'detached' => $detached];
+    }
+
+    /**
+     * 实例化中间模型.
+     * @param array<mixed> $data
+     */
+    public function newPivot(array $data = []): Pivot
+    {
+        if (! class_exists($this->middleClass)) {
+            return new Pivot($data, $this->middleClass);
+        }
+
+        return new $this->middleClass($data);
+    }
+
+    /**
+     * 初始化关联查询（与父模型无关的 join / field）.
+     */
+    protected function initQuery(): void
+    {
+        $this->query = $this->belongsToManyQuery();
+
+        foreach ($this->pivotWheres as $where) {
+            $this->query->where($this->pivotAlias . '.' . $where[0], $where[1]);
+        }
+    }
+
+    /**
+     * 父键约束
+     */
+    protected function addConstraints(): void
+    {
+        $value = $this->getParentKeyValue();
+
+        if ($value === null) {
+            $this->query->setOptions(['empty_relation' => true], true);
+            return;
+        }
+
+        $this->query->where($this->pivotAlias . '.' . $this->localKey, $value);
+    }
+
+    /**
+     * 存在性查询列.
+     * @return array<mixed>
+     */
+    protected function getExistenceColumns(string $outerTable): array
+    {
+        return [$this->pivotAlias . '.' . $this->localKey, $outerTable . '.' . $this->parent->getPrimaryKey()];
+    }
+
+    /**
+     * 别名已在 join 与字段中应用，这里不需要重复处理.
      */
     protected function applyRelatedAlias(QueryInterface $query): void
     {
     }
 
     /**
-     * 使用新别名重建查询（保留已应用的查询条件）
-     * @return void
+     * 使用新别名重建查询（保留已应用的查询条件）.
      */
     protected function rebuildQuery(): void
     {
@@ -470,23 +525,21 @@ class BelongsToMany extends Relation
         $this->query = $this->belongsToManyQuery();
 
         foreach (['where', 'having', 'group', 'order', 'limit', 'offset', 'union'] as $key) {
-            if (!empty($options[$key])) {
+            if (! empty($options[$key])) {
                 $this->query->setOptions([$key => $options[$key]], true);
             }
         }
     }
 
     /**
-     * 把中间表字段挂到模型上
-     * @param Model $model
-     * @return Model
+     * 把中间表字段挂到模型上.
      */
     protected function hydratePivot(Model $model): Model
     {
         $pivot = [];
 
         foreach ($model->getData() as $field => $value) {
-            if (!str_contains($field, '__')) {
+            if (! str_contains($field, '__')) {
                 continue;
             }
 
@@ -505,94 +558,8 @@ class BelongsToMany extends Relation
     }
 
     /**
-     * 数据同步
-     * @param array $ids
-     * @param bool $detaching
-     * @return array
-     */
-    public function sync(array $ids, bool $detaching = true): array
-    {
-        $changes = [
-            'attached' => [],
-            'detached' => [],
-            'updated' => [],
-        ];
-
-        $current = $this->newPivotQuery()
-            ->pluck($this->foreignKey)
-            ->toArray();
-        $records = [];
-
-        foreach ($ids as $key => $value) {
-            if (!is_array($value)) {
-                $records[$value] = [];
-            } else {
-                $records[$key] = $value;
-            }
-        }
-
-        $detach = array_diff($current, array_keys($records));
-
-        if ($detaching && count($detach) > 0) {
-            $this->detach($detach);
-            $changes['detached'] = $detach;
-        }
-
-        foreach ($records as $id => $attributes) {
-            if (!in_array($id, $current)) {
-                $this->attach($id, $attributes);
-                $changes['attached'][] = $id;
-            } elseif (count($attributes) > 0) {
-                $this->newPivotQuery()
-                    ->where($this->foreignKey, $id)
-                    ->update($attributes);
-                $changes['updated'][] = $id;
-            }
-        }
-
-        return $changes;
-    }
-
-    /**
-     * 同步但不解除已有数据
-     * @param array $ids
-     * @return array
-     */
-    public function syncWithoutDetaching(array $ids): array
-    {
-        return $this->sync($ids, false);
-    }
-
-    /**
-     * 切换关联（存在则解除，不存在则附加）
-     * @param mixed $ids
-     * @return array
-     */
-    public function toggle(mixed $ids): array
-    {
-        $ids = is_array($ids) ? array_values($ids) : [$ids];
-
-        $current = $this->newPivotQuery()
-            ->pluck($this->foreignKey)
-            ->toArray();
-
-        $attached = array_values(array_diff($ids, $current));
-        $detached = array_values(array_intersect($ids, $current));
-
-        if (!empty($attached)) {
-            $this->attach($attached);
-        }
-
-        if (!empty($detached)) {
-            $this->detach($detached);
-        }
-
-        return ['attached' => $attached, 'detached' => $detached];
-    }
-
-    /**
-     * 中间表固定查询条件（多态等场景覆写）
-     * @return array
+     * 中间表固定查询条件（多态等场景覆写）.
+     * @return array<mixed>
      */
     protected function pivotConditions(): array
     {
@@ -600,8 +567,8 @@ class BelongsToMany extends Relation
     }
 
     /**
-     * 中间表固定写入字段（多态等场景覆写）
-     * @return array
+     * 中间表固定写入字段（多态等场景覆写）.
+     * @return array<mixed>
      */
     protected function pivotValues(): array
     {
@@ -609,8 +576,7 @@ class BelongsToMany extends Relation
     }
 
     /**
-     * 新建带父级条件的中间表查询
-     * @return QueryInterface
+     * 新建带父级条件的中间表查询.
      */
     protected function newPivotQuery(): QueryInterface
     {
@@ -626,23 +592,8 @@ class BelongsToMany extends Relation
     }
 
     /**
-     * 实例化中间模型
-     * @param array $data
-     * @return Pivot
-     */
-    public function newPivot(array $data = []): Pivot
-    {
-        if (!class_exists($this->middleClass)) {
-            return new Pivot($data, $this->middleClass);
-        }
-
-        return new $this->middleClass($data);
-    }
-
-    /**
-     * 提取 id 集合
-     * @param mixed $data
-     * @return array|null
+     * 提取 id 集合.
+     * @return null|array<mixed>
      */
     protected function normalizeIds(mixed $data): ?array
     {

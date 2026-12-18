@@ -7,44 +7,35 @@ namespace Larmias\Database\Connections;
 use Larmias\Database\Contracts\ConnectionInterface;
 use Larmias\Pool\Connection as PoolConnection;
 use Psr\EventDispatcher\EventDispatcherInterface;
+
 use function array_merge;
 use function Larmias\Collection\data_get;
 
 abstract class Connection extends PoolConnection implements ConnectionInterface
 {
     /**
-     * @var array
+     * @var array<mixed>
      */
     protected array $config = [];
 
     /**
-     * 是否支持事务保存点
-     * @var bool
+     * 是否支持事务保存点.
      */
     protected bool $supportsSavepoints = false;
 
-    /**
-     * @var string
-     */
     protected string $executeSql = '';
 
     /**
-     * @var array
+     * @var array<mixed>
      */
     protected array $executeBindings = [];
 
-    /**
-     * @var float
-     */
     protected float $executeTime = 0.0;
 
-    /**
-     * @var EventDispatcherInterface|null
-     */
     protected ?EventDispatcherInterface $eventDispatcher = null;
 
     /**
-     * @param array $config
+     * @param array<mixed> $config
      */
     public function __construct(array $config = [])
     {
@@ -52,10 +43,7 @@ abstract class Connection extends PoolConnection implements ConnectionInterface
     }
 
     /**
-     * 获取配置
-     * @param string|null $name
-     * @param mixed|null $default
-     * @return mixed
+     * 获取配置.
      */
     public function getConfig(?string $name = null, mixed $default = null): mixed
     {
@@ -66,35 +54,25 @@ abstract class Connection extends PoolConnection implements ConnectionInterface
     }
 
     /**
-     * 是否支持事务保存点
-     * @return bool
+     * 是否支持事务保存点.
      */
     public function supportsSavepoints(): bool
     {
-        return (bool)($this->config['savepoints'] ?? $this->supportsSavepoints);
+        return (bool) ($this->config['savepoints'] ?? $this->supportsSavepoints);
     }
 
-    /**
-     * @return EventDispatcherInterface|null
-     */
     public function getEventDispatcher(): ?EventDispatcherInterface
     {
         return $this->eventDispatcher;
     }
 
-    /**
-     * @param EventDispatcherInterface $eventDispatcher
-     * @return void
-     */
     public function setEventDispatcher(EventDispatcherInterface $eventDispatcher): void
     {
         $this->eventDispatcher = $eventDispatcher;
     }
 
     /**
-     * 派发事件，未设置事件分发器时忽略
-     * @param object $event
-     * @return void
+     * 派发事件，未设置事件分发器时忽略.
      */
     protected function dispatch(object $event): void
     {

@@ -11,7 +11,6 @@ use Larmias\Database\Model;
 use Larmias\Database\Model\Contracts\CollectionInterface;
 use Larmias\Database\Model\Contracts\QueryInterface;
 use Larmias\Database\Model\Relations\Relation;
-use Larmias\Database\Query\BaseQuery;
 use Larmias\Stringable\Str;
 
 use function array_key_first;
@@ -24,25 +23,19 @@ use function is_string;
 
 trait ModelRelationQuery
 {
-    /**
-     * @var Model
-     */
     protected Model $model;
 
     /**
-     * 设置查询模型
-     * @param Model $model
-     * @return static
+     * 设置查询模型.
      */
-    public function setModel(Model $model): self
+    public function setModel(Model $model): static
     {
         $this->model = $model;
         return $this;
     }
 
     /**
-     * 获取查询模型
-     * @return Model
+     * 获取查询模型.
      */
     public function getModel(): Model
     {
@@ -50,8 +43,8 @@ trait ModelRelationQuery
     }
 
     /**
-     * 关联预载入
-     * @param array|string $with
+     * 关联预载入.
+     * @param array<mixed>|string $with
      * @return static
      */
     public function with(array|string $with): self
@@ -61,12 +54,8 @@ trait ModelRelationQuery
     }
 
     /**
-     * 是否存在关联（EXISTS 子查询）
-     * @param array|string $relation
-     * @param string $operator
-     * @param int $count
-     * @param string $logic
-     * @return static
+     * 是否存在关联（EXISTS 子查询）.
+     * @param array<mixed>|string $relation
      */
     public function has(array|string $relation, string $operator = '>=', int $count = 1, string $logic = 'AND'): static
     {
@@ -78,10 +67,7 @@ trait ModelRelationQuery
     }
 
     /**
-     * @param array|string $relation
-     * @param string $operator
-     * @param int $count
-     * @return static
+     * @param array<mixed>|string $relation
      */
     public function orHas(array|string $relation, string $operator = '>=', int $count = 1): static
     {
@@ -89,10 +75,8 @@ trait ModelRelationQuery
     }
 
     /**
-     * 是否不存在关联（NOT EXISTS 子查询）
-     * @param array|string $relation
-     * @param string $logic
-     * @return static
+     * 是否不存在关联（NOT EXISTS 子查询）.
+     * @param array<mixed>|string $relation
      */
     public function doesntHave(array|string $relation, string $logic = 'AND'): static
     {
@@ -104,8 +88,7 @@ trait ModelRelationQuery
     }
 
     /**
-     * @param array|string $relation
-     * @return static
+     * @param array<mixed>|string $relation
      */
     public function orDoesntHave(array|string $relation): static
     {
@@ -113,13 +96,8 @@ trait ModelRelationQuery
     }
 
     /**
-     * 带条件的关联存在性查询
-     * @param array|string $relation
-     * @param Closure|null $callback
-     * @param string $operator
-     * @param int $count
-     * @param string $logic
-     * @return static
+     * 带条件的关联存在性查询.
+     * @param array<mixed>|string $relation
      */
     public function whereHas(array|string $relation, ?Closure $callback = null, string $operator = '>=', int $count = 1, string $logic = 'AND'): static
     {
@@ -131,11 +109,7 @@ trait ModelRelationQuery
     }
 
     /**
-     * @param array|string $relation
-     * @param Closure|null $callback
-     * @param string $operator
-     * @param int $count
-     * @return static
+     * @param array<mixed>|string $relation
      */
     public function orWhereHas(array|string $relation, ?Closure $callback = null, string $operator = '>=', int $count = 1): static
     {
@@ -143,11 +117,8 @@ trait ModelRelationQuery
     }
 
     /**
-     * 带条件的关联不存在查询
-     * @param array|string $relation
-     * @param Closure|null $callback
-     * @param string $logic
-     * @return static
+     * 带条件的关联不存在查询.
+     * @param array<mixed>|string $relation
      */
     public function whereDoesntHave(array|string $relation, ?Closure $callback = null, string $logic = 'AND'): static
     {
@@ -159,9 +130,7 @@ trait ModelRelationQuery
     }
 
     /**
-     * @param array|string $relation
-     * @param Closure|null $callback
-     * @return static
+     * @param array<mixed>|string $relation
      */
     public function orWhereDoesntHave(array|string $relation, ?Closure $callback = null): static
     {
@@ -169,9 +138,8 @@ trait ModelRelationQuery
     }
 
     /**
-     * 统计关联数量（子查询字段）
-     * @param array|string $relations
-     * @return static
+     * 统计关联数量（子查询字段）.
+     * @param array<mixed>|string $relations
      */
     public function withCount(array|string $relations): static
     {
@@ -198,9 +166,34 @@ trait ModelRelationQuery
     }
 
     /**
-     * 构建关联计数查询（支持 a.b 嵌套，统计最深一层）
-     * @param string $path
-     * @return QueryInterface
+     * 返回模型集合.
+     * @param array<mixed> $items
+     */
+    public function toModelCollection(array $items): CollectionInterface
+    {
+        $resultSet = $this->model->newCollection($items);
+        $resultSet = $resultSet->map(function ($item) {
+            if ($item instanceof $this->model) {
+                return $item;
+            }
+
+            $model = $this->model->newInstance((array) $item);
+            if (! $model instanceof Model\Pivot) {
+                $model->fireEvent('retrieved');
+            }
+
+            return $model;
+        });
+
+        if ($this->isModelWithSet()) {
+            return $this->modelWithQuery($resultSet);
+        }
+
+        return $resultSet;
+    }
+
+    /**
+     * 构建关联计数查询（支持 a.b 嵌套，统计最深一层）.
      */
     protected function buildRelationCountQuery(string $path): QueryInterface
     {
@@ -224,11 +217,8 @@ trait ModelRelationQuery
     }
 
     /**
-     * 构建计数查询的上级 EXISTS 子查询
-     * @param array $levels
-     * @param int $index
-     * @param string $outerRef
-     * @return QueryInterface
+     * 构建计数查询的上级 EXISTS 子查询.
+     * @param array<mixed> $levels
      */
     protected function buildRelationCountAncestor(array $levels, int $index, string $outerRef): QueryInterface
     {
@@ -253,9 +243,8 @@ trait ModelRelationQuery
     }
 
     /**
-     * 解析关联链（含自关联别名处理）
-     * @param string $path
-     * @return array
+     * 解析关联链（含自关联别名处理）.
+     * @return array<mixed>
      */
     protected function buildRelationChain(string $path): array
     {
@@ -267,7 +256,7 @@ trait ModelRelationQuery
         foreach ($segments as $name) {
             $relation = $model->{$name}();
 
-            if (!$relation instanceof Relation) {
+            if (! $relation instanceof Relation) {
                 throw new InvalidArgumentException('relation not exists: ' . $name);
             }
 
@@ -288,30 +277,25 @@ trait ModelRelationQuery
     }
 
     /**
-     * 取关联路径最后一段
-     * @param string $path
-     * @return string
+     * 取关联路径最后一段.
      */
     protected function lastRelationSegment(string $path): string
     {
         $segments = explode('.', $path);
 
-        return (string)end($segments);
+        return (string) end($segments);
     }
 
     /**
-     * 是否设置了关联预载入
-     * @return bool
+     * 是否设置了关联预载入.
      */
     protected function isModelWithSet(): bool
     {
-        return !empty($this->getOptions()['with']);
+        return ! empty($this->getOptions()['with']);
     }
 
     /**
-     * 预载入查询
-     * @param CollectionInterface $resultSet
-     * @return CollectionInterface
+     * 预载入查询.
      */
     protected function modelWithQuery(CollectionInterface $resultSet): CollectionInterface
     {
@@ -319,14 +303,7 @@ trait ModelRelationQuery
     }
 
     /**
-     * 添加关联存在性条件
-     * @param string $path
-     * @param Closure|null $callback
-     * @param string $logic
-     * @param string $operator
-     * @param int $count
-     * @param bool $not
-     * @return void
+     * 添加关联存在性条件.
      */
     protected function addRelationExistence(string $path, ?Closure $callback, string $logic, string $operator, int $count, bool $not): void
     {
@@ -357,10 +334,7 @@ trait ModelRelationQuery
     }
 
     /**
-     * 构建关联存在性查询
-     * @param string $path
-     * @param Closure|null $callback
-     * @return QueryInterface
+     * 构建关联存在性查询.
      */
     protected function buildRelationExistenceQuery(string $path, ?Closure $callback = null): QueryInterface
     {
@@ -372,19 +346,14 @@ trait ModelRelationQuery
     }
 
     /**
-     * @param Model $model
-     * @param string $name
-     * @param array $rest
-     * @param string $outerRef
-     * @param array $usedRefs
-     * @param Closure|null $callback
-     * @return QueryInterface
+     * @param array<mixed> $rest
+     * @param array<mixed> $usedRefs
      */
     protected function buildRelationExistenceLevel(Model $model, string $name, array $rest, string $outerRef, array $usedRefs, ?Closure $callback): QueryInterface
     {
         $relation = $model->{$name}();
 
-        if (!$relation instanceof Relation) {
+        if (! $relation instanceof Relation) {
             throw new InvalidArgumentException('relation not exists: ' . $name);
         }
 
@@ -423,9 +392,7 @@ trait ModelRelationQuery
     }
 
     /**
-     * 把子查询转为保留占位符的表达式（绑定按序合并）
-     * @param QueryInterface $query
-     * @return Expression
+     * 把子查询转为保留占位符的表达式（绑定按序合并）.
      */
     protected function buildSubQueryExpression(QueryInterface $query): Expression
     {
@@ -435,15 +402,14 @@ trait ModelRelationQuery
     }
 
     /**
-     * 获取外层表引用（有别名时用别名）
-     * @return string
+     * 获取外层表引用（有别名时用别名）.
      */
     protected function getOuterTableReference(): string
     {
         $table = $this->getTable();
 
         if (is_array($table)) {
-            $table = (string)array_key_first($table);
+            $table = (string) array_key_first($table);
         }
 
         $alias = $this->getOptions()['alias'][$table] ?? null;
@@ -452,10 +418,8 @@ trait ModelRelationQuery
     }
 
     /**
-     * 生成不冲突的关联表别名
-     * @param string $table
-     * @param array $usedRefs
-     * @return string
+     * 生成不冲突的关联表别名.
+     * @param array<mixed> $usedRefs
      */
     protected function makeRelationAlias(string $table, array $usedRefs): string
     {
@@ -469,52 +433,18 @@ trait ModelRelationQuery
     }
 
     /**
-     * @param array|string $relation
-     * @return array
+     * @param array<mixed>|string $relation
+     * @return array<mixed>
      */
     protected function normalizeRelationNames(array|string $relation): array
     {
         return is_string($relation) ? explode(',', $relation) : $relation;
     }
 
-    /**
-     * @param string $operator
-     * @return void
-     */
     protected function assertRelationOperator(string $operator): void
     {
-        if (!in_array($operator, ['>=', '>', '=', '<', '<=', '<>', '!='], true)) {
+        if (! in_array($operator, ['>=', '>', '=', '<', '<=', '<>', '!='], true)) {
             throw new InvalidArgumentException('invalid relation count operator: ' . $operator);
         }
-    }
-
-    /**
-     * 返回模型集合
-     * @param array $items
-     * @return CollectionInterface
-     */
-    public function toModelCollection(array $items): CollectionInterface
-    {
-        $resultSet = $this->model->newCollection($items);
-        $resultSet = $resultSet->map(function ($item) {
-            if ($item instanceof $this->model) {
-                return $item;
-            }
-
-            if ($this->model instanceof Model\Pivot) {
-                return new Model\Pivot($item, $this->model->newQuery()->getName());
-            }
-
-            $model = $this->model::make($item);
-            $model->fireEvent('retrieved');
-
-            return $model;
-        });
-
-        if ($this->isModelWithSet()) {
-            return $this->modelWithQuery($resultSet);
-        }
-
-        return $resultSet;
     }
 }

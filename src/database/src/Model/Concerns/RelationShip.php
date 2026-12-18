@@ -18,6 +18,7 @@ use Larmias\Database\Model\Relations\MorphTo;
 use Larmias\Database\Model\Relations\MorphToMany;
 use Larmias\Database\Model\Relations\Relation;
 use Larmias\Stringable\Str;
+
 use function array_key_exists;
 use function Larmias\Support\class_basename;
 use function str_contains;
@@ -28,17 +29,13 @@ use function str_contains;
 trait RelationShip
 {
     /**
-     * 关联方法名缓存
-     * @var array
+     * 关联方法名缓存.
+     * @var array<mixed>
      */
     protected array $relationAttrCache = [];
 
     /**
-     * 一对一关联
-     * @param string $modelClass
-     * @param string $foreignKey
-     * @param string $localKey
-     * @return HasOne
+     * 一对一关联.
      */
     public function hasOne(string $modelClass, string $foreignKey = '', string $localKey = ''): HasOne
     {
@@ -48,25 +45,17 @@ trait RelationShip
     }
 
     /**
-     * 反向一对一关联
-     * @param string $modelClass
-     * @param string $foreignKey
-     * @param string $localKey
-     * @return BelongsTo
+     * 反向一对一关联.
      */
     public function belongsTo(string $modelClass, string $foreignKey = '', string $localKey = ''): BelongsTo
     {
         $foreignKey = $foreignKey ?: $this->getForeignKey($modelClass);
-        $localKey = $localKey ?: (new $modelClass)->getPrimaryKey();
+        $localKey = $localKey ?: (new $modelClass())->getPrimaryKey();
         return new BelongsTo($this, $modelClass, $foreignKey, $localKey);
     }
 
     /**
-     * 一对多关联
-     * @param string $modelClass
-     * @param string $foreignKey
-     * @param string $localKey
-     * @return HasMany
+     * 一对多关联.
      */
     public function hasMany(string $modelClass, string $foreignKey = '', string $localKey = ''): HasMany
     {
@@ -76,12 +65,7 @@ trait RelationShip
     }
 
     /**
-     * 多对多关联
-     * @param string $modelClass
-     * @param string $middleClass
-     * @param string $foreignKey
-     * @param string $localKey
-     * @return BelongsToMany
+     * 多对多关联.
      */
     public function belongsToMany(string $modelClass, string $middleClass, string $foreignKey = '', string $localKey = ''): BelongsToMany
     {
@@ -91,9 +75,7 @@ trait RelationShip
     }
 
     /**
-     * 多态反向关联（父模型持有类型 + 主键）
-     * @param string $name
-     * @return MorphTo
+     * 多态反向关联（父模型持有类型 + 主键）.
      */
     public function morphTo(string $name = ''): MorphTo
     {
@@ -108,12 +90,6 @@ trait RelationShip
 
     /**
      * 多态一对一
-     * @param string $modelClass
-     * @param string $name
-     * @param string $typeField
-     * @param string $idField
-     * @param string $localKey
-     * @return MorphOne
      */
     public function morphOne(
         string $modelClass,
@@ -133,13 +109,7 @@ trait RelationShip
     }
 
     /**
-     * 多态一对多
-     * @param string $modelClass
-     * @param string $name
-     * @param string $typeField
-     * @param string $idField
-     * @param string $localKey
-     * @return MorphMany
+     * 多态一对多.
      */
     public function morphMany(
         string $modelClass,
@@ -159,13 +129,9 @@ trait RelationShip
     }
 
     /**
-     * 多态多对多
-     * @param string $modelClass
-     * @param string $name
-     * @param string $middleClass
+     * 多态多对多.
      * @param string $foreignPivotKey 中间表父模型侧字段
      * @param string $relatedPivotKey 中间表关联模型侧字段
-     * @return MorphToMany
      */
     public function morphToMany(
         string $modelClass,
@@ -186,13 +152,9 @@ trait RelationShip
     }
 
     /**
-     * 多态多对多（反向：被哪些模型关联）
-     * @param string $modelClass
-     * @param string $name
-     * @param string $middleClass
+     * 多态多对多（反向：被哪些模型关联）.
      * @param string $foreignPivotKey 中间表父模型侧字段
      * @param string $relatedPivotKey 中间表关联模型侧字段
-     * @return MorphToMany
      */
     public function morphedByMany(
         string $modelClass,
@@ -213,25 +175,7 @@ trait RelationShip
     }
 
     /**
-     * 推断关联方法名（morphTo 未显式指定时）
-     * @return string
-     */
-    protected function guessRelationName(): string
-    {
-        $trace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 4);
-
-        return (string)($trace[2]['function'] ?? '');
-    }
-
-    /**
-     * 远程一对一关联
-     * @param string $modelClass
-     * @param string $throughClass
-     * @param string $firstKey
-     * @param string $secondKey
-     * @param string $localKey
-     * @param string $secondLocalKey
-     * @return HasOneThrough
+     * 远程一对一关联.
      */
     public function hasOneThrough(
         string $modelClass,
@@ -250,14 +194,7 @@ trait RelationShip
     }
 
     /**
-     * 远程一对多关联
-     * @param string $modelClass
-     * @param string $throughClass
-     * @param string $firstKey
-     * @param string $secondKey
-     * @param string $localKey
-     * @param string $secondLocalKey
-     * @return HasManyThrough
+     * 远程一对多关联.
      */
     public function hasManyThrough(
         string $modelClass,
@@ -276,13 +213,82 @@ trait RelationShip
     }
 
     /**
-     * 解析远程关联键
-     * @param string $throughClass
-     * @param string $firstKey
-     * @param string $secondKey
-     * @param string $localKey
-     * @param string $secondLocalKey
-     * @return array
+     * 设置关联.
+     * @return static
+     */
+    public function setRelation(string $name, mixed $relation): self
+    {
+        $this->relations[$name] = $relation;
+        unset($this->get[$name]);
+
+        return $this;
+    }
+
+    /**
+     * 获取关联（未加载返回默认值）.
+     */
+    public function getRelation(string $name, mixed $default = null): mixed
+    {
+        return array_key_exists($name, $this->relations) ? $this->relations[$name] : $default;
+    }
+
+    /**
+     * 关联是否已加载.
+     */
+    public function isRelationLoaded(string $name): bool
+    {
+        return array_key_exists($name, $this->relations);
+    }
+
+    /**
+     * 移除已加载的关联.
+     * @return static
+     */
+    public function unsetRelation(string $name): self
+    {
+        unset($this->relations[$name], $this->get[$name]);
+
+        return $this;
+    }
+
+    /**
+     * 获取全部已加载关联.
+     * @return array<mixed>
+     */
+    public function getRelations(): array
+    {
+        return $this->relations;
+    }
+
+    /**
+     * 获取关联属性.
+     */
+    public function getRelationAttr(string $name): ?string
+    {
+        $name = Str::camel($name);
+
+        if (array_key_exists($name, $this->relationAttrCache)) {
+            return $this->relationAttrCache[$name];
+        }
+
+        $result = method_exists($this, $name) && ! method_exists(Model::class, $name) ? $name : null;
+
+        return $this->relationAttrCache[$name] = $result;
+    }
+
+    /**
+     * 推断关联方法名（morphTo 未显式指定时）.
+     */
+    protected function guessRelationName(): string
+    {
+        $trace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 4);
+
+        return (string) ($trace[2]['function'] ?? '');
+    }
+
+    /**
+     * 解析远程关联键.
+     * @return array<mixed>
      */
     protected function throughKeys(
         string $throughClass,
@@ -300,65 +306,7 @@ trait RelationShip
     }
 
     /**
-     * 设置关联
-     * @param string $name
-     * @param mixed $relation
-     * @return Model|RelationShip
-     */
-    public function setRelation(string $name, mixed $relation): self
-    {
-        $this->relations[$name] = $relation;
-        unset($this->get[$name]);
-
-        return $this;
-    }
-
-    /**
-     * 获取关联（未加载返回默认值）
-     * @param string $name
-     * @param mixed $default
-     * @return mixed
-     */
-    public function getRelation(string $name, mixed $default = null): mixed
-    {
-        return array_key_exists($name, $this->relations) ? $this->relations[$name] : $default;
-    }
-
-    /**
-     * 关联是否已加载
-     * @param string $name
-     * @return bool
-     */
-    public function isRelationLoaded(string $name): bool
-    {
-        return array_key_exists($name, $this->relations);
-    }
-
-    /**
-     * 移除已加载的关联
-     * @param string $name
-     * @return Model|RelationShip
-     */
-    public function unsetRelation(string $name): self
-    {
-        unset($this->relations[$name], $this->get[$name]);
-
-        return $this;
-    }
-
-    /**
-     * 获取全部已加载关联
-     * @return array
-     */
-    public function getRelations(): array
-    {
-        return $this->relations;
-    }
-
-    /**
-     * 获取关联数据
-     * @param string $name
-     * @return mixed
+     * 获取关联数据.
      */
     protected function getRelationData(string $name): mixed
     {
@@ -367,27 +315,7 @@ trait RelationShip
     }
 
     /**
-     * 获取关联属性
-     * @param string $name
-     * @return string|null
-     */
-    public function getRelationAttr(string $name): ?string
-    {
-        $name = Str::camel($name);
-
-        if (array_key_exists($name, $this->relationAttrCache)) {
-            return $this->relationAttrCache[$name];
-        }
-
-        $result = method_exists($this, $name) && !method_exists(Model::class, $name) ? $name : null;
-
-        return $this->relationAttrCache[$name] = $result;
-    }
-
-    /**
-     * 获取外键key
-     * @param string $name
-     * @return string
+     * 获取外键key.
      */
     protected function getForeignKey(string $name): string
     {

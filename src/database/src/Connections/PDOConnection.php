@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larmias\Database\Connections;
 
+use Closure;
 use Generator;
 use Larmias\Database\Contracts\ExecuteResultInterface;
 use Larmias\Database\Entity\ExecuteResult;
@@ -19,39 +20,39 @@ use Larmias\Database\Exceptions\StatementOutcomeUnknownException;
 use Larmias\Database\Exceptions\TransactionException;
 use PDO;
 use PDOStatement;
-use Stringable;
 use Throwable;
-use Closure;
+
 use function array_key_exists;
 use function array_keys;
-use function spl_object_id;
-use function is_numeric;
-use function Larmias\Support\throw_unless;
-use function strlen;
-use function microtime;
-use function str_starts_with;
-use function round;
+use function get_debug_type;
 use function gettype;
 use function is_array;
 use function is_bool;
 use function is_float;
 use function is_int;
+use function is_numeric;
 use function is_object;
 use function is_string;
 use function json_encode;
+use function Larmias\Support\throw_unless;
+use function microtime;
 use function preg_match;
-use function get_debug_type;
+use function round;
+use function spl_object_id;
 use function str_replace;
+use function str_starts_with;
 use function stripos;
+use function strlen;
 use function trim;
+
 use const JSON_UNESCAPED_SLASHES;
 use const JSON_UNESCAPED_UNICODE;
 
 abstract class PDOConnection extends Connection
 {
     /**
-     * 连接配置
-     * @var array
+     * 连接配置.
+     * @var array<mixed>
      */
     protected array $config = [
         'host' => '127.0.0.1',
@@ -68,14 +69,11 @@ abstract class PDOConnection extends Connection
         'savepoints' => true,
     ];
 
-    /**
-     * @var PDO
-     */
     protected PDO $pdo;
 
     /**
-     * PDO选项
-     * @var array
+     * PDO选项.
+     * @var array<mixed>
      */
     protected array $options = [
         PDO::ATTR_CASE => PDO::CASE_NATURAL,
@@ -132,40 +130,34 @@ abstract class PDOConnection extends Connection
     ];
 
     /**
-     * 是否支持事务保存点
-     * @var bool
+     * 是否支持事务保存点.
      */
     protected bool $supportsSavepoints = true;
 
     /**
-     * 当前事务层级
-     * @var int
+     * 当前事务层级.
      */
     protected int $transactionLevel = 0;
 
     /**
-     * 关闭保存点时嵌套层已回滚：整体事务不能再提交
-     * @var bool
+     * 关闭保存点时嵌套层已回滚：整体事务不能再提交.
      */
     protected bool $transactionRollbackOnly = false;
 
     /**
      * 保存点名称前缀
-     * @var string
      */
     protected string $savepointPrefix = 'savepoint_';
 
     /**
-     * 当前连接使用过的表结构缓存键，用于关闭/重连时清理
+     * 当前连接使用过的表结构缓存键，用于关闭/重连时清理.
      * @var array<string, bool>
      */
     protected array $usedSchemaCacheKeys = [];
 
     /**
-     * 执行语句
-     * @param string $sql
-     * @param array $bindings
-     * @return ExecuteResultInterface
+     * 执行语句.
+     * @param array<mixed> $bindings
      * @throws Throwable
      */
     public function execute(string $sql, array $bindings = []): ExecuteResultInterface
@@ -182,21 +174,8 @@ abstract class PDOConnection extends Connection
     }
 
     /**
-     * 获取插入语句的返回值
-     * @param PDOStatement $statement
-     * @param string $sql
-     * @return string|null
-     */
-    protected function extractInsertId(PDOStatement $statement, string $sql): ?string
-    {
-        return $this->isInsertSql($sql) ? $this->getLastInsertId() : null;
-    }
-
-    /**
-     * 查询结果集
-     * @param string $sql
-     * @param array $bindings
-     * @return ExecuteResultInterface
+     * 查询结果集.
+     * @param array<mixed> $bindings
      * @throws Throwable
      */
     public function query(string $sql, array $bindings = []): ExecuteResultInterface
@@ -211,11 +190,9 @@ abstract class PDOConnection extends Connection
     }
 
     /**
-     * 游标查询
-     * @param string $sql
-     * @param array $bindings
-     * @param array $options
-     * @return Generator
+     * 游标查询.
+     * @param array<mixed> $bindings
+     * @param array<mixed> $options
      * @throws Throwable
      */
     public function cursor(string $sql, array $bindings = [], array $options = []): Generator
@@ -224,6 +201,7 @@ abstract class PDOConnection extends Connection
     }
 
     /**
+     * @param array<mixed> $bindings
      * @throws Throwable
      */
     public function getCursor(string $sql, array $bindings = []): Generator
@@ -244,10 +222,8 @@ abstract class PDOConnection extends Connection
     }
 
     /**
-     * 执行预处理
-     * @param string $sql
-     * @param array $bindings
-     * @return PDOStatement
+     * 执行预处理.
+     * @param array<mixed> $bindings
      * @throws Throwable
      */
     public function executeStatement(string $sql, array $bindings = []): PDOStatement
@@ -255,9 +231,10 @@ abstract class PDOConnection extends Connection
         $this->executeSql = $sql;
         $this->executeBindings = $bindings;
 
-        $retryTimes = (int)$this->getConfig('retry_times', 1);
+        $retryTimes = (int) $this->getConfig('retry_times', 1);
         $inTransaction = $this->inTransaction();
         $attempt = 0;
+        $prepare = null;
 
         while (true) {
             $started = false;
@@ -274,54 +251,33 @@ abstract class PDOConnection extends Connection
                     $this->close();
                     if ($started) {
                         throw new StatementOutcomeUnknownException(
-                            $e, $this->config, $this->buildSql($sql, $bindings), 10500, $e
+                            $e,
+                            $this->config,
+                            $this->buildSql($sql, $bindings),
+                            10500,
+                            $e
                         );
                     }
                 }
 
                 // 事务中的语句不可重试：断线后事务已丢失，重试会造成部分提交
-                if ($attempt >= $retryTimes || $inTransaction || !($isBreak || $this->isRetryable($e))) {
+                if ($attempt >= $retryTimes || $inTransaction || ! ($isBreak || $this->isRetryable($e))) {
                     throw new PDOException($e, $this->config, $this->buildSql($sql, $bindings), 10500, $e);
                 }
 
-                $attempt++;
+                ++$attempt;
             }
         }
 
         $this->executeTime = round(microtime(true) - $beginTime, 6);
         $this->dispatch(new QueryExecuted($this, $sql, $bindings, $this->executeTime));
+        /* @var PDOStatement $prepare */
         return $prepare;
     }
 
     /**
-     * 准备语句并绑定参数
-     * @param string $sql
-     * @param array $bindings
-     * @return PDOStatement
-     * @throws Throwable
-     */
-    protected function prepareStatement(string $sql, array $bindings = []): PDOStatement
-    {
-        if (!$this->isConnected()) {
-            $this->connect();
-        }
-
-        $prepare = $this->pdo->prepare($sql);
-
-        if (!empty($bindings)) {
-            $prepare = $this->bindValue($prepare, $bindings);
-        }
-
-        $this->dispatch(new StatementPrepared($this, $prepare));
-
-        return $prepare;
-    }
-
-    /**
-     * 绑定参数
-     * @param PDOStatement $statement
-     * @param array $bindings
-     * @return PDOStatement
+     * 绑定参数.
+     * @param array<mixed> $bindings
      */
     public function bindValue(PDOStatement $statement, array $bindings = []): PDOStatement
     {
@@ -329,9 +285,12 @@ abstract class PDOConnection extends Connection
             $param = is_numeric($key) ? $key + 1 : ':' . $key;
             $type = $this->getBindType($value);
             $result = $statement->bindValue($param, $value, $type);
-            if (!$result) {
+            if (! $result) {
                 throw new BindParamException(sprintf(
-                    'Error occurred when binding parameters type: %d,param:%s,value:%s', $type, $param, $value
+                    'Error occurred when binding parameters type: %d,param:%s,value:%s',
+                    $type,
+                    $param,
+                    $value
                 ), $this->config, $this->executeSql, $bindings);
             }
         }
@@ -340,10 +299,8 @@ abstract class PDOConnection extends Connection
     }
 
     /**
-     * 构建SQL语句
-     * @param string $sql
-     * @param array $bindings
-     * @return string
+     * 构建SQL语句.
+     * @param array<mixed> $bindings
      */
     public function buildSql(string $sql, array $bindings = []): string
     {
@@ -376,21 +333,21 @@ abstract class PDOConnection extends Connection
                 if ($char === $quote) {
                     $quote = null;
                 }
-                $index++;
+                ++$index;
                 continue;
             }
 
             if ($char === "'" || $char === '"' || $char === '`') {
                 $quote = $char;
                 $result .= $char;
-                $index++;
+                ++$index;
                 continue;
             }
 
             if ($char === '?' && array_key_exists($position, $positional)) {
                 $result .= $this->quoteValue($positional[$position]);
-                $position++;
-                $index++;
+                ++$position;
+                ++$index;
                 continue;
             }
 
@@ -403,80 +360,27 @@ abstract class PDOConnection extends Connection
             }
 
             $result .= $char;
-            $index++;
+            ++$index;
         }
 
         return trim($result);
     }
 
     /**
-     * 转义绑定值，仅用于日志与异常信息
-     * @param mixed $value
-     * @return string
-     */
-    protected function quoteValue(mixed $value): string
-    {
-        return match (true) {
-            $value === null => 'NULL',
-            is_bool($value) => $value ? '1' : '0',
-            is_int($value), is_float($value) => (string)$value,
-            is_string($value) => $this->quoteString($value),
-            is_array($value) => $this->quoteString((string)json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)),
-            is_object($value) => $this->quoteString(get_debug_type($value)),
-            default => $this->quoteString((string)$value),
-        };
-    }
-
-    /**
-     * @param string $value
-     * @return string
-     */
-    protected function quoteString(string $value): string
-    {
-        if ($this->isConnected()) {
-            $quoted = $this->pdo->quote($value);
-            if (is_string($quoted)) {
-                return $quoted;
-            }
-        }
-
-        return "'" . str_replace(['\\', "'"], ['\\\\', "\\'"], $value) . "'";
-    }
-
-    /**
-     * 获取绑定类型
-     * @param mixed $value
-     * @return int
-     */
-    protected function getBindType(mixed $value): int
-    {
-        return match (gettype($value)) {
-            'integer' => PDO::PARAM_INT,
-            'boolean' => PDO::PARAM_BOOL,
-            'NULL' => PDO::PARAM_NULL,
-            default => PDO::PARAM_STR
-        };
-    }
-
-    /**
-     * 解析连接信息
-     * @param array $config
-     * @return string
+     * 解析连接信息.
+     * @param array<mixed> $config
      */
     abstract public function parseDsn(array $config): string;
 
     /**
-     * 获取表列信息
-     * @param string $table
-     * @return array
+     * 获取表列信息.
+     * @return array<mixed>
      */
     abstract public function getTableColumnInfo(string $table): array;
 
     /**
-     * 获取数据表信息
-     * @param string $table
-     * @param bool $force
-     * @return array
+     * 获取数据表信息.
+     * @return array<mixed>
      */
     public function getSchemaInfo(string $table, bool $force = false): array
     {
@@ -488,7 +392,7 @@ abstract class PDOConnection extends Connection
 
         $cacheKey = $this->getSchemaCacheKey($schema);
         $this->usedSchemaCacheKeys[$cacheKey] = true;
-        if ($force || !isset(Schema::$cache[$cacheKey])) {
+        if ($force || ! isset(Schema::$cache[$cacheKey])) {
             Schema::$cache[$cacheKey] = $this->getTableColumnInfo($table);
         }
         $columnInfo = Schema::$cache[$cacheKey];
@@ -514,68 +418,12 @@ abstract class PDOConnection extends Connection
         ];
     }
 
-    /**
-     * 获取缓存key
-     * @param string $schema
-     * @return string
-     */
-    protected function getSchemaCacheKey(string $schema): string
-    {
-        $key = static::class . '@' . $this->getConfig('host') . ':' . $this->getConfig('port')
-            . '@' . $this->getConfig('username') . '@' . $schema;
-        if ($this->shouldScopeSchemaCacheToConnection()) {
-            $key .= '@connection:' . $this->getSchemaCacheConnectionId();
-        }
-        return $key;
-    }
-
-    /**
-     * 表结构缓存是否需要绑定到当前连接（例如 SQLite 私有内存库）
-     * @return bool
-     */
-    protected function shouldScopeSchemaCacheToConnection(): bool
-    {
-        return false;
-    }
-
-    /**
-     * 当前连接的表结构缓存作用域标识
-     * @return string
-     */
-    protected function getSchemaCacheConnectionId(): string
-    {
-        return (string)spl_object_id($this);
-    }
-
-    /**
-     * 清理当前连接使用过的表结构缓存
-     * @return void
-     */
-    protected function flushSchemaCache(): void
-    {
-        if (!$this->shouldScopeSchemaCacheToConnection()) {
-            return;
-        }
-        foreach (array_keys($this->usedSchemaCacheKeys) as $key) {
-            Schema::flush($key);
-        }
-        $this->usedSchemaCacheKeys = [];
-    }
-
-    /**
-     * @param string|null $name
-     * @return string|null
-     */
     public function getLastInsertId(?string $name = null): ?string
     {
         $insertId = $this->pdo->lastInsertId($name);
         return $insertId === false ? null : $insertId;
     }
 
-    /**
-     * @param string $sql
-     * @return bool
-     */
     public function isInsertSql(string $sql): bool
     {
         $sql = strtoupper($sql);
@@ -583,8 +431,7 @@ abstract class PDOConnection extends Connection
     }
 
     /**
-     * 开启事务，嵌套时使用保存点
-     * @return void
+     * 开启事务，嵌套时使用保存点.
      * @throws Throwable
      */
     public function beginTransaction(): void
@@ -603,12 +450,11 @@ abstract class PDOConnection extends Connection
             $this->execSavepoint('SAVEPOINT ' . $this->getSavepointName($this->transactionLevel));
         }
 
-        $this->transactionLevel++;
+        ++$this->transactionLevel;
     }
 
     /**
-     * 提交事务，嵌套时释放保存点
-     * @return void
+     * 提交事务，嵌套时释放保存点.
      * @throws Throwable
      */
     public function commit(): void
@@ -645,12 +491,11 @@ abstract class PDOConnection extends Connection
             $this->execSavepoint('RELEASE SAVEPOINT ' . $this->getSavepointName($this->transactionLevel - 1));
         }
 
-        $this->transactionLevel--;
+        --$this->transactionLevel;
     }
 
     /**
-     * 回滚事务，嵌套时回滚到保存点
-     * @return void
+     * 回滚事务，嵌套时回滚到保存点.
      * @throws Throwable
      */
     public function rollback(): void
@@ -678,48 +523,11 @@ abstract class PDOConnection extends Connection
             $this->transactionRollbackOnly = true;
         }
 
-        $this->transactionLevel--;
+        --$this->transactionLevel;
     }
 
     /**
-     * 同步事务层级，处理隐式提交导致的层级失效
-     * @return void
-     */
-    protected function syncTransactionLevel(): void
-    {
-        if ($this->transactionLevel > 0 && $this->isConnected() && !$this->pdo->inTransaction()) {
-            $this->transactionLevel = 0;
-            $this->transactionRollbackOnly = false;
-        }
-    }
-
-    /**
-     * 获取保存点名称
-     * @param int $level
-     * @return string
-     */
-    protected function getSavepointName(int $level): string
-    {
-        return $this->savepointPrefix . $level;
-    }
-
-    /**
-     * 执行保存点语句
-     * @param string $sql
-     * @return void
-     * @throws Throwable
-     */
-    protected function execSavepoint(string $sql): void
-    {
-        if ($this->pdo->exec($sql) === false) {
-            throw new TransactionException('Transaction savepoint failed: ' . $sql);
-        }
-    }
-
-    /**
-     * 事务闭包
-     * @param Closure $callback
-     * @return mixed
+     * 事务闭包.
      * @throws Throwable
      */
     public function transaction(Closure $callback): mixed
@@ -741,17 +549,11 @@ abstract class PDOConnection extends Connection
         }
     }
 
-    /**
-     * @return bool
-     */
     public function inTransaction(): bool
     {
         return $this->isConnected() && $this->pdo->inTransaction();
     }
 
-    /**
-     * @return bool
-     */
     public function connect(): bool
     {
         $this->flushSchemaCache();
@@ -759,21 +561,15 @@ abstract class PDOConnection extends Connection
         return true;
     }
 
-    /**
-     * @return bool
-     */
     public function isConnected(): bool
     {
         return isset($this->pdo);
     }
 
-    /**
-     * @return bool
-     */
     public function ping(): bool
     {
         try {
-            if (!$this->isConnected()) {
+            if (! $this->isConnected()) {
                 return false;
             }
 
@@ -784,9 +580,6 @@ abstract class PDOConnection extends Connection
         }
     }
 
-    /**
-     * @return bool
-     */
     public function reset(): bool
     {
         if ($this->inTransaction()) {
@@ -802,9 +595,6 @@ abstract class PDOConnection extends Connection
         return true;
     }
 
-    /**
-     * @return bool
-     */
     public function close(): bool
     {
         $this->flushSchemaCache();
@@ -814,16 +604,157 @@ abstract class PDOConnection extends Connection
         return true;
     }
 
-    /**
-     * @return PDO
-     */
     public function getPdo(): PDO
     {
         return $this->pdo;
     }
 
     /**
-     * @return array
+     * 获取插入语句的返回值
+     */
+    protected function extractInsertId(PDOStatement $statement, string $sql): ?string
+    {
+        return $this->isInsertSql($sql) ? $this->getLastInsertId() : null;
+    }
+
+    /**
+     * 准备语句并绑定参数.
+     * @param array<mixed> $bindings
+     * @throws Throwable
+     */
+    protected function prepareStatement(string $sql, array $bindings = []): PDOStatement
+    {
+        if (! $this->isConnected()) {
+            $this->connect();
+        }
+
+        $prepare = $this->pdo->prepare($sql);
+
+        if (! empty($bindings)) {
+            $prepare = $this->bindValue($prepare, $bindings);
+        }
+
+        $this->dispatch(new StatementPrepared($this, $prepare));
+
+        return $prepare;
+    }
+
+    /**
+     * 转义绑定值，仅用于日志与异常信息.
+     */
+    protected function quoteValue(mixed $value): string
+    {
+        return match (true) {
+            $value === null => 'NULL',
+            is_bool($value) => $value ? '1' : '0',
+            is_int($value), is_float($value) => (string) $value,
+            is_string($value) => $this->quoteString($value),
+            is_array($value) => $this->quoteString((string) json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)),
+            is_object($value) => $this->quoteString(get_debug_type($value)),
+            default => $this->quoteString((string) $value),
+        };
+    }
+
+    protected function quoteString(string $value): string
+    {
+        if ($this->isConnected()) {
+            $quoted = $this->pdo->quote($value);
+            if (is_string($quoted)) {
+                return $quoted;
+            }
+        }
+
+        return "'" . str_replace(['\\', "'"], ['\\\\', "\\'"], $value) . "'";
+    }
+
+    /**
+     * 获取绑定类型.
+     */
+    protected function getBindType(mixed $value): int
+    {
+        return match (gettype($value)) {
+            'integer' => PDO::PARAM_INT,
+            'boolean' => PDO::PARAM_BOOL,
+            'NULL' => PDO::PARAM_NULL,
+            default => PDO::PARAM_STR
+        };
+    }
+
+    /**
+     * 获取缓存key.
+     */
+    protected function getSchemaCacheKey(string $schema): string
+    {
+        $key = static::class . '@' . $this->getConfig('host') . ':' . $this->getConfig('port')
+            . '@' . $this->getConfig('username') . '@' . $schema;
+        if ($this->shouldScopeSchemaCacheToConnection()) {
+            $key .= '@connection:' . $this->getSchemaCacheConnectionId();
+        }
+        return $key;
+    }
+
+    /**
+     * 表结构缓存是否需要绑定到当前连接（例如 SQLite 私有内存库）.
+     */
+    protected function shouldScopeSchemaCacheToConnection(): bool
+    {
+        return false;
+    }
+
+    /**
+     * 当前连接的表结构缓存作用域标识.
+     */
+    protected function getSchemaCacheConnectionId(): string
+    {
+        return (string) spl_object_id($this);
+    }
+
+    /**
+     * 清理当前连接使用过的表结构缓存.
+     */
+    protected function flushSchemaCache(): void
+    {
+        if (! $this->shouldScopeSchemaCacheToConnection()) {
+            return;
+        }
+        foreach (array_keys($this->usedSchemaCacheKeys) as $key) {
+            Schema::flush($key);
+        }
+        $this->usedSchemaCacheKeys = [];
+    }
+
+    /**
+     * 同步事务层级，处理隐式提交导致的层级失效.
+     */
+    protected function syncTransactionLevel(): void
+    {
+        if ($this->transactionLevel > 0 && $this->isConnected() && ! $this->pdo->inTransaction()) {
+            $this->transactionLevel = 0;
+            $this->transactionRollbackOnly = false;
+        }
+    }
+
+    /**
+     * 获取保存点名称.
+     */
+    protected function getSavepointName(int $level): string
+    {
+        return $this->savepointPrefix . $level;
+    }
+
+    /**
+     * 执行保存点语句.
+     * @throws Throwable
+     */
+    protected function execSavepoint(string $sql): void
+    {
+        if ($this->pdo->exec($sql) === false) {
+            throw new TransactionException('Transaction savepoint failed: ' . $sql);
+        }
+    }
+
+    /**
+     * @return array<mixed>
      */
     protected function getOptions(): array
     {
@@ -833,8 +764,6 @@ abstract class PDOConnection extends Connection
 
     /**
      * 是否断线
-     * @param Throwable $e
-     * @return bool
      */
     protected function isBreak(Throwable $e): bool
     {
@@ -842,9 +771,7 @@ abstract class PDOConnection extends Connection
     }
 
     /**
-     * 是否为可重试的错误
-     * @param Throwable $e
-     * @return bool
+     * 是否为可重试的错误.
      */
     protected function isRetryable(Throwable $e): bool
     {
@@ -852,15 +779,13 @@ abstract class PDOConnection extends Connection
     }
 
     /**
-     * @param Throwable $e
      * @param string[] $matchStr
-     * @return bool
      */
     protected function matchError(Throwable $e, array $matchStr): bool
     {
         $error = $e->getMessage();
         foreach ($matchStr as $msg) {
-            if (false !== stripos($error, $msg)) {
+            if (stripos($error, $msg) !== false) {
                 return true;
             }
         }

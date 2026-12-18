@@ -311,6 +311,15 @@ class RelationExtendTest extends TestCase
         $this->assertSame(1, RelPostModel::find(2)->tags()->count());
     }
 
+    public function testAttachedPreservesCustomPivotClass(): void
+    {
+        $post = RelPostModel::find(1);
+        $pivot = $post->tags()->attached(1);
+
+        self::assertInstanceOf(RelTaggableModel::class, $pivot);
+        self::assertSame('t_rel_taggable', $pivot->getTable());
+    }
+
     public function testMorphedByMany(): void
     {
         $tag = RelTagModel::find(1);

@@ -6,23 +6,17 @@ namespace Larmias\Database\Contracts;
 
 interface ExpressionInterface
 {
-    /**
-     * @return string
-     */
     public function getValue(): string;
 
-    /**
-     * @param string $value
-     */
     public function setValue(string $value): ExpressionInterface;
 
     /**
-     * @return array
+     * @return array<mixed>
      */
     public function getBindings(): array;
 
     /**
-     * @param array $bindings
+     * @param array<mixed> $bindings
      */
     public function setBindings(array $bindings): ExpressionInterface;
 }

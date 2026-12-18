@@ -10,7 +10,7 @@ return [
         'mysql' => [
             'type' => env('DB_CONNECTION', 'mysql'),
             'host' => env('DB_HOST', '127.0.0.1'),
-            'port' => (int)env('DB_PORT', 3306),
+            'port' => (int) env('DB_PORT', 3306),
             'username' => env('DB_USERNAME', 'root'),
             'password' => env('DB_PASSWORD', 'root'),
             'database' => env('DB_DATABASE', 'test'),
@@ -26,7 +26,7 @@ return [
                 'heartbeat' => 60.0,
                 'max_idle_time' => 60.0,
                 'max_lifetime' => 0.0,
-            ]
+            ],
         ],
         'sqlite' => [
             'type' => env('DB_CONNECTION', 'sqlite'),
@@ -42,12 +42,12 @@ return [
                 'heartbeat' => 0.0,
                 'max_idle_time' => 60.0,
                 'max_lifetime' => 0.0,
-            ]
+            ],
         ],
         'pgsql' => [
             'type' => env('DB_PGSQL_CONNECTION', 'pgsql'),
             'host' => env('DB_PGSQL_HOST', '127.0.0.1'),
-            'port' => (int)env('DB_PGSQL_PORT', 5432),
+            'port' => (int) env('DB_PGSQL_PORT', 5432),
             'username' => env('DB_PGSQL_USERNAME', 'postgres'),
             'password' => env('DB_PGSQL_PASSWORD', ''),
             'database' => env('DB_PGSQL_DATABASE', 'postgres'),
@@ -64,7 +64,7 @@ return [
                 'heartbeat' => 60.0,
                 'max_idle_time' => 60.0,
                 'max_lifetime' => 0.0,
-            ]
-        ]
-    ]
+            ],
+        ],
+    ],
 ];

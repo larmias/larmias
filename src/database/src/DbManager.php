@@ -4,23 +4,24 @@ declare(strict_types=1);
 
 namespace Larmias\Database;
 
+use Closure;
+use Larmias\Contracts\ContainerInterface;
+use Larmias\Database\Contracts\BuilderInterface;
+use Larmias\Database\Contracts\ConnectionInterface;
+use Larmias\Database\Contracts\DbManagerInterface;
+use Larmias\Database\Contracts\QueryInterface as BaseQueryInterface;
+use Larmias\Database\Model\Contracts\QueryInterface as ModelQueryInterface;
+use Larmias\Database\Model\Query as ModelQuery;
+use Larmias\Database\Pool\DbProxy;
+use Larmias\Database\Query\Builder\MysqlBuilder;
 use Larmias\Database\Query\Builder\PgsqlBuilder;
 use Larmias\Database\Query\Builder\SqliteBuilder;
 use Larmias\Database\Query\Contracts\QueryInterface;
 use Larmias\Database\Query\Query;
-use Larmias\Database\Contracts\QueryInterface as BaseQueryInterface;
-use Larmias\Database\Model\Contracts\QueryInterface as ModelQueryInterface;
-use Larmias\Database\Model\Query as ModelQuery;
 use Psr\EventDispatcher\EventDispatcherInterface;
-use Larmias\Contracts\ContainerInterface;
-use Larmias\Database\Query\Builder\MysqlBuilder;
-use Larmias\Database\Contracts\BuilderInterface;
-use Larmias\Database\Contracts\ConnectionInterface;
-use Larmias\Database\Contracts\DbManagerInterface;
-use Larmias\Database\Pool\DbProxy;
-use Closure;
 use RuntimeException;
 use Throwable;
+
 use function class_exists;
 use function Larmias\Collection\data_get;
 use function Larmias\Support\throw_unless;
@@ -28,8 +29,8 @@ use function Larmias\Support\throw_unless;
 class DbManager implements DbManagerInterface
 {
     /**
-     * 数据库配置
-     * @var array
+     * 数据库配置.
+     * @var array<mixed>
      */
     protected array $config = [];
 
@@ -38,14 +39,10 @@ class DbManager implements DbManagerInterface
      */
     protected array $proxies = [];
 
-    /**
-     * @var EventDispatcherInterface
-     */
     protected EventDispatcherInterface $eventDispatcher;
 
     /**
-     * @param ContainerInterface $container
-     * @param array $config
+     * @param array<mixed> $config
      */
     public function __construct(protected ContainerInterface $container, array $config = [])
     {
@@ -53,9 +50,17 @@ class DbManager implements DbManagerInterface
     }
 
     /**
-     * 获取数据库连接
-     * @param string|null $name
-     * @return ConnectionInterface
+     * Manager __call.
+     * @param array<mixed> $args
+     * @throws Throwable
+     */
+    public function __call(string $name, array $args): mixed
+    {
+        return call_user_func_array([$this->newQuery($this->connection()), $name], $args);
+    }
+
+    /**
+     * 获取数据库连接.
      * @throws Throwable
      */
     public function connection(?string $name = null): ConnectionInterface
@@ -63,7 +68,7 @@ class DbManager implements DbManagerInterface
         $connections = $this->config['connections'] ?? [];
         $name = $name ?: ($this->config['default'] ?? 'default');
 
-        if (!isset($this->proxies[$name])) {
+        if (! isset($this->proxies[$name])) {
             throw_unless(isset($connections[$name]), RuntimeException::class, 'config not set:' . $name);
             $connections[$name]['name'] = $name;
             $proxy = new DbProxy($this->container, $connections[$name]);
@@ -76,9 +81,6 @@ class DbManager implements DbManagerInterface
 
     /**
      * Register a callback after all active database transactions commit.
-     *
-     * @param Closure $callback
-     * @return bool
      */
     public function afterCommit(Closure $callback): bool
     {
@@ -99,7 +101,7 @@ class DbManager implements DbManagerInterface
                 return;
             }
 
-            $remaining--;
+            --$remaining;
             if ($remaining === 0) {
                 $callback();
             }
@@ -116,59 +118,38 @@ class DbManager implements DbManagerInterface
     }
 
     /**
-     * 实例化查询
-     * @param ConnectionInterface $connection
-     * @return QueryInterface
+     * 实例化查询.
      */
     public function newQuery(ConnectionInterface $connection): QueryInterface
     {
-        /** @var QueryInterface $query */
         $query = $this->newQueryByName($connection, 'query_class', Query::class);
+        if (! $query instanceof QueryInterface) {
+            throw new RuntimeException('query class must implement ' . QueryInterface::class);
+        }
+
         return $query;
     }
 
     /**
-     * 实例化模型查询
-     * @param ConnectionInterface $connection
-     * @return ModelQueryInterface
+     * 实例化模型查询.
      */
     public function newModelQuery(ConnectionInterface $connection): ModelQueryInterface
     {
-        /** @var ModelQueryInterface $query */
         $query = $this->newQueryByName($connection, 'model_query_class', ModelQuery::class);
-        return $query;
-    }
-
-    /**
-     * 实例化基础查询
-     * @param ConnectionInterface $connection
-     * @param string $name
-     * @param string $defaultQueryClass
-     * @return BaseQueryInterface
-     */
-    protected function newQueryByName(ConnectionInterface $connection, string $name, string $defaultQueryClass): BaseQueryInterface
-    {
-        $queryClass = $connection->getConfig($name, $defaultQueryClass);
-        if (!class_exists($queryClass)) {
-            throw new RuntimeException('query class not exists:' . $queryClass);
+        if (! $query instanceof ModelQueryInterface) {
+            throw new RuntimeException('model query class must implement ' . ModelQueryInterface::class);
         }
 
-        /** @var BaseQueryInterface $query */
-        $query = new $queryClass();
-        $query->setConnection($connection);
-        $query->setBuilder($this->newBuilder($connection));
         return $query;
     }
 
     /**
-     * 实例化构造器
-     * @param ConnectionInterface $connection
-     * @return BuilderInterface
+     * 实例化构造器.
      */
     public function newBuilder(ConnectionInterface $connection): BuilderInterface
     {
         $builderClass = $connection->getConfig('builder_class', '');
-        if (!$builderClass) {
+        if (! $builderClass) {
             $builderClass = match ($connection->getConfig('type')) {
                 'mysql' => MysqlBuilder::class,
                 'sqlite' => SqliteBuilder::class,
@@ -177,25 +158,18 @@ class DbManager implements DbManagerInterface
             };
         }
 
-        if (!$builderClass || !class_exists($builderClass)) {
+        if (! $builderClass || ! class_exists($builderClass)) {
             throw new RuntimeException('builder class not exists:' . $builderClass);
         }
 
         return new $builderClass();
     }
 
-    /**
-     * @return EventDispatcherInterface
-     */
     public function getEventDispatcher(): EventDispatcherInterface
     {
         return $this->eventDispatcher;
     }
 
-    /**
-     * @param EventDispatcherInterface $eventDispatcher
-     * @return DbManagerInterface
-     */
     public function setEventDispatcher(EventDispatcherInterface $eventDispatcher): DbManagerInterface
     {
         $this->eventDispatcher = $eventDispatcher;
@@ -203,10 +177,7 @@ class DbManager implements DbManagerInterface
     }
 
     /**
-     * 获取数据库配置
-     * @param string|null $name
-     * @param mixed|null $default
-     * @return mixed
+     * 获取数据库配置.
      */
     public function getConfig(?string $name = null, mixed $default = null): mixed
     {
@@ -214,9 +185,8 @@ class DbManager implements DbManagerInterface
     }
 
     /**
-     * 设置数据库配置
-     * @param array $config
-     * @return DbManagerInterface
+     * 设置数据库配置.
+     * @param array<mixed> $config
      */
     public function setConfig(array $config): DbManagerInterface
     {
@@ -225,14 +195,19 @@ class DbManager implements DbManagerInterface
     }
 
     /**
-     * Manager __call.
-     * @param string $name
-     * @param array $args
-     * @return mixed
-     * @throws Throwable
+     * 实例化基础查询.
      */
-    public function __call(string $name, array $args): mixed
+    protected function newQueryByName(ConnectionInterface $connection, string $name, string $defaultQueryClass): BaseQueryInterface
     {
-        return call_user_func_array([$this->newQuery($this->connection()), $name], $args);
+        $queryClass = $connection->getConfig($name, $defaultQueryClass);
+        if (! class_exists($queryClass)) {
+            throw new RuntimeException('query class not exists:' . $queryClass);
+        }
+
+        /** @var BaseQueryInterface $query */
+        $query = new $queryClass();
+        $query->setConnection($connection);
+        $query->setBuilder($this->newBuilder($connection));
+        return $query;
     }
 }

@@ -163,10 +163,10 @@ class ClientBehaviorTest extends TestCase
             'expired=1; Path=/; Max-Age=-1',
         ], 'example.com', '/');
 
-        self::assertSame('host=1; host=2; admin=1; secure=1', $jar->headerFor('example.com', '/admin', true));
-        self::assertSame('host=1; host=2; secure=1', $jar->headerFor('example.com', '/other', true));
+        self::assertSame('admin=1; host=2; secure=1', $jar->headerFor('example.com', '/admin', true));
+        self::assertSame('host=2; secure=1', $jar->headerFor('example.com', '/other', true));
         self::assertSame('host=2', $jar->headerFor('sub.example.com', '/', true));
-        self::assertSame('host=1; host=2', $jar->headerFor('example.com', '/', false));
+        self::assertSame('host=2', $jar->headerFor('example.com', '/', false));
         $jar->clear();
         self::assertSame('', $jar->headerFor('example.com', '/', true));
     }

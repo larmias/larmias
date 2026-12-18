@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Larmias\Client;
 
+use InvalidArgumentException;
 use Larmias\Contracts\Client\ClientException;
 use Larmias\Contracts\Client\SocketInterface;
+
 use function in_array;
+use function is_array;
 use function str_contains;
 
 class Socket implements SocketInterface
@@ -25,17 +28,14 @@ class Socket implements SocketInterface
     ];
 
     /**
-     * @var resource
+     * @var null|resource
      */
     protected mixed $socket = null;
 
-    /**
-     * @var bool
-     */
     protected bool $connected = false;
 
     /**
-     * @var array
+     * @var array<string, mixed>
      */
     protected array $options = [
         'rw_timeout' => 0,
@@ -47,22 +47,16 @@ class Socket implements SocketInterface
     ];
 
     /**
-     * @param array $options
+     * @param array<string, mixed> $options
      */
     public function __construct(array $options = [])
     {
         $this->setOptions($options);
     }
 
-    /**
-     * @param string $host
-     * @param int $port
-     * @param float $timeout
-     * @return bool
-     */
     public function connect(string $host, int $port, float $timeout = 0): bool
     {
-        if (!$this->isConnected()) {
+        if (! $this->isConnected()) {
             $this->socket = $this->createSocket($host, $port, $timeout);
             $this->connected = true;
         }
@@ -71,8 +65,7 @@ class Socket implements SocketInterface
     }
 
     /**
-     * @param array $options
-     * @return SocketInterface
+     * @param array<string, mixed> $options
      */
     public function setOptions(array $options = []): SocketInterface
     {
@@ -84,25 +77,17 @@ class Socket implements SocketInterface
         return $this;
     }
 
-    /**
-     * @param mixed $data
-     * @return int|false
-     */
-    public function send(mixed $data): int|false
+    public function send(mixed $data): false|int
     {
-        if (!isset($this->socket) || !is_resource($this->socket)) {
+        if (! isset($this->socket) || ! is_resource($this->socket)) {
             return false;
         }
         return fwrite($this->socket, $data);
     }
 
-    /**
-     * @param int $length
-     * @return string|false
-     */
-    public function recv(int $length = 65535): string|false
+    public function recv(int $length = 65535): false|string
     {
-        if (!isset($this->socket) || !is_resource($this->socket)) {
+        if (! isset($this->socket) || ! is_resource($this->socket)) {
             return false;
         }
 
@@ -113,30 +98,12 @@ class Socket implements SocketInterface
             return '';
         }
 
-
         return $data;
     }
 
-    /**
-     * 上一次读取是否因超时返回
-     * @return bool
-     */
-    protected function isTimeout(): bool
-    {
-        if (!isset($this->socket) || !is_resource($this->socket)) {
-            return false;
-        }
-
-        $meta = stream_get_meta_data($this->socket);
-        return !empty($meta['timed_out']);
-    }
-
-    /**
-     * @return bool
-     */
     public function close(): bool
     {
-        if (!$this->connected) {
+        if (! $this->connected) {
             return true;
         }
 
@@ -151,12 +118,9 @@ class Socket implements SocketInterface
         return true;
     }
 
-    /**
-     * @return bool
-     */
     public function isConnected(): bool
     {
-        return $this->connected && is_resource($this->socket) && !feof($this->socket);
+        return $this->connected && is_resource($this->socket) && ! feof($this->socket);
     }
 
     /**
@@ -167,29 +131,59 @@ class Socket implements SocketInterface
         return $this->socket;
     }
 
+    public function getFd(): int
+    {
+        return isset($this->socket) && is_resource($this->socket) ? (int) $this->socket : 0;
+    }
+
     /**
-     * 创建socket
-     * @param string $host
-     * @param int $port
-     * @param float $timeout
+     * 上一次读取是否因超时返回.
+     */
+    protected function isTimeout(): bool
+    {
+        if (! isset($this->socket) || ! is_resource($this->socket)) {
+            return false;
+        }
+
+        $meta = stream_get_meta_data($this->socket);
+        return ! empty($meta['timed_out']);
+    }
+
+    /**
+     * 创建socket.
      * @return resource
      */
     protected function createSocket(string $host, int $port, float $timeout = 0): mixed
     {
-        $socket = function (float $attemptTimeout) use ($host, $port) {
-            set_error_handler(fn() => false);
-            $context = null;
-            if (!empty($this->options['context'])) {
-                $context = stream_context_create($this->options['context']);
+        $contextOptions = $this->options['context'] ?? [];
+        if (! is_array($contextOptions)) {
+            throw new InvalidArgumentException('Socket context option must be an array');
+        }
+
+        $socket = function (float $attemptTimeout) use ($host, $port, $contextOptions) {
+            $errCode = 0;
+            $errMsg = '';
+            $conn = false;
+            set_error_handler(static fn (): bool => false);
+            try {
+                $context = null;
+                if (! empty($contextOptions)) {
+                    $context = stream_context_create($contextOptions);
+                }
+                $scheme = $this->options['ssl'] ? 'ssl://' : 'tcp://';
+                $conn = stream_socket_client(
+                    $scheme . $host . ':' . $port,
+                    $errCode,
+                    $errMsg,
+                    $attemptTimeout,
+                    STREAM_CLIENT_CONNECT,
+                    $context
+                );
+            } finally {
+                restore_error_handler();
             }
-            $scheme = $this->options['ssl'] ? 'ssl://' : 'tcp://';
-            $conn = stream_socket_client(
-                $scheme . $host . ':' . $port, $errCode, $errMsg,
-                $attemptTimeout, STREAM_CLIENT_CONNECT, $context
-            );
-            restore_error_handler();
-            if (!is_resource($conn)) {
-                throw new ClientException($errMsg, $errCode);
+            if (! is_resource($conn)) {
+                throw new ClientException($errMsg !== '' ? $errMsg : 'Failed to connect to ' . $host . ':' . $port, $errCode);
             }
             return $conn;
         };
@@ -209,22 +203,20 @@ class Socket implements SocketInterface
             } catch (ClientException $e) {
                 $lastError = $e;
                 // 被拒绝、不可达或域名解析失败时重试不会成功，直接抛出，避免白等满 $timeout
-                if ($timeout <= 0 || !$this->isRetryableConnectError($e)) {
+                if ($timeout <= 0 || ! $this->isRetryableConnectError($e)) {
                     throw $e;
                 }
                 $remaining = $timeout - (microtime(true) - $beginTime);
                 if ($remaining <= 0) {
                     throw $e;
                 }
-                usleep((int)min(100000, $remaining * 1000000));
+                usleep((int) min(100000, $remaining * 1000000));
             }
         }
     }
 
     /**
-     * 连接失败是否值得重试
-     * @param ClientException $e
-     * @return bool
+     * 连接失败是否值得重试.
      */
     protected function isRetryableConnectError(ClientException $e): bool
     {
@@ -235,15 +227,18 @@ class Socket implements SocketInterface
         }
 
         // errCode 为 0 通常是 DNS 解析失败，重试同样不会成功
-        return !($code === 0 && str_contains($e->getMessage(), 'getaddrinfo'));
+        return ! ($code === 0 && str_contains($e->getMessage(), 'getaddrinfo'));
     }
 
+    /**
+     * @param array<string, mixed> $options
+     */
     protected function setSocketOptions(mixed $socket, array $options): mixed
     {
         // rw_timeout <= 0 表示不设置读取超时；stream_set_timeout(0) 会导致 fread 立即返回 false
-        if (isset($options['rw_timeout']) && (float)$options['rw_timeout'] > 0) {
-            $seconds = (int)$options['rw_timeout'];
-            $microseconds = (int)round(((float)$options['rw_timeout'] - $seconds) * 1000000);
+        if (isset($options['rw_timeout']) && (float) $options['rw_timeout'] > 0) {
+            $seconds = (int) $options['rw_timeout'];
+            $microseconds = (int) round(((float) $options['rw_timeout'] - $seconds) * 1000000);
             stream_set_timeout($socket, $seconds, $microseconds);
         }
 
@@ -260,13 +255,5 @@ class Socket implements SocketInterface
         }
 
         return $socket;
-    }
-
-    /**
-     * @return int
-     */
-    public function getFd(): int
-    {
-        return isset($this->socket) && is_resource($this->socket) ? (int)$this->socket : 0;
     }
 }

@@ -18,7 +18,7 @@ use ReflectionClass;
  * @internal
  * @coversNothing
  */
-#[Group('integration')]
+#[Group('unit')]
 class WhereQueryTest extends TestCase
 {
     private TestBaseQuery $whereQuery;
@@ -184,16 +184,48 @@ class WhereQueryTest extends TestCase
 
     public function testWhereExists(): void
     {
-        $result = $this->whereQuery->whereExists('id', 'SELECT 1 FROM orders WHERE orders.user_id = users.id');
+        $result = $this->whereQuery->whereExists('SELECT 1 FROM orders WHERE orders.user_id = users.id');
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['id', 'EXISTS', 'SELECT 1 FROM orders WHERE orders.user_id = users.id']], $this->conditions());
+        $this->assertEquals([['EXISTS', 'SELECT 1 FROM orders WHERE orders.user_id = users.id']], $this->conditions());
     }
 
     public function testWhereNotExists(): void
     {
-        $result = $this->whereQuery->whereNotExists('id', 'SELECT 1 FROM orders WHERE orders.user_id = users.id');
+        $result = $this->whereQuery->whereNotExists('SELECT 1 FROM orders WHERE orders.user_id = users.id');
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals([['id', 'NOT EXISTS', 'SELECT 1 FROM orders WHERE orders.user_id = users.id']], $this->conditions());
+        $this->assertEquals([['NOT EXISTS', 'SELECT 1 FROM orders WHERE orders.user_id = users.id']], $this->conditions());
+    }
+
+    public function testWhereExistsWithClosureAndLogic(): void
+    {
+        $this->whereQuery->whereExists(function ($query) {
+            $query->table('orders')->where('status', 'paid');
+        }, 'OR');
+
+        $condition = $this->conditions('OR')[0];
+        $this->assertSame('EXISTS', $condition[0]);
+        $this->assertInstanceOf(Closure::class, $condition[1]);
+    }
+
+    public function testWhereExistsRejectsEmptyString(): void
+    {
+        $this->expectException(\Larmias\Database\Exceptions\QueryException::class);
+
+        $this->whereQuery->whereExists('   ');
+    }
+
+    public function testWhereExistsRejectsInvalidSubquery(): void
+    {
+        $this->expectException(\Larmias\Database\Exceptions\QueryException::class);
+
+        $this->whereQuery->whereExists(123);
+    }
+
+    public function testWhereExistsRejectsInvalidLogic(): void
+    {
+        $this->expectException(\Larmias\Database\Exceptions\QueryException::class);
+
+        $this->whereQuery->whereExists('SELECT 1', 'XOR');
     }
 
     public function testWhereColumn(): void
@@ -307,10 +339,51 @@ class WhereQueryTest extends TestCase
         $this->assertEquals('raw_condition', $result);
     }
 
-    public function testParseWhereOpWithNullOpReturnsField(): void
+    public function testParseWhereOpWithNullValueKeepsExplicitNull(): void
     {
         $result = $this->invokeMethod($this->whereQuery, 'parseWhereOp', ['deleted_at', null, null]);
-        $this->assertEquals('deleted_at', $result);
+        $this->assertEquals(['deleted_at', '=', null], $result);
+    }
+
+    public function testWhereExplicitNullSemantics(): void
+    {
+        $this->whereQuery->where('deleted', null);
+        $this->whereQuery->where('deleted', '=', null);
+        $this->whereQuery->where('deleted', '!=', null);
+        $this->whereQuery->where('deleted', '<>', null);
+        $this->whereQuery->where(['archived_at' => null]);
+
+        $this->assertEquals([
+            ['deleted', '=', null],
+            ['deleted', '=', null],
+            ['deleted', '!=', null],
+            ['deleted', '<>', null],
+            ['archived_at', '=', null],
+        ], $this->conditions());
+    }
+
+    public function testWhereShorthandAndRawCondition(): void
+    {
+        $this->whereQuery->where('id = 1');
+        $this->whereQuery->where('status', 1);
+        $this->whereQuery->where('name', 'like', '%a%');
+
+        $this->assertEquals([
+            'id = 1',
+            ['status', '=', 1],
+            ['name', 'like', '%a%'],
+        ], $this->conditions());
+    }
+
+    public function testOrWhereExplicitNullSemantics(): void
+    {
+        $this->whereQuery->orWhere('deleted', null);
+        $this->whereQuery->orWhere('deleted', '=', null);
+
+        $this->assertEquals([
+            ['deleted', '=', null],
+            ['deleted', '=', null],
+        ], $this->conditions('OR'));
     }
 
     public function testParseWhereOpWithClosureValue(): void

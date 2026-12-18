@@ -11,7 +11,6 @@ class HasMany extends Relation
 {
     /**
      * 获取父模型关联键值
-     * @return mixed
      */
     public function getParentKeyValue(): mixed
     {
@@ -19,25 +18,7 @@ class HasMany extends Relation
     }
 
     /**
-     * 父键约束
-     * @return void
-     */
-    protected function addConstraints(): void
-    {
-        $value = $this->getParentKeyValue();
-
-        if ($value === null) {
-            $this->query->setOptions(['empty_relation' => true], true);
-            return;
-        }
-
-        $this->query->where($this->foreignKey, $value);
-    }
-
-    /**
      * 预载入约束
-     * @param CollectionInterface $models
-     * @return void
      */
     public function addEagerConstraints(CollectionInterface $models): void
     {
@@ -52,11 +33,8 @@ class HasMany extends Relation
     }
 
     /**
-     * 回填预载入结果
-     * @param array $models
-     * @param CollectionInterface $results
-     * @param string $relation
-     * @return void
+     * 回填预载入结果.
+     * @param array<mixed> $models
      */
     public function match(array $models, CollectionInterface $results, string $relation): void
     {
@@ -73,18 +51,7 @@ class HasMany extends Relation
     }
 
     /**
-     * 存在性查询列
-     * @param string $outerTable
-     * @return array
-     */
-    protected function getExistenceColumns(string $outerTable): array
-    {
-        return [$this->getRelatedReference() . '.' . $this->foreignKey, $outerTable . '.' . $this->localKey];
-    }
-
-    /**
-     * 获取关联数据
-     * @return CollectionInterface
+     * 获取关联数据.
      */
     public function getRelation(): CollectionInterface
     {
@@ -96,9 +63,8 @@ class HasMany extends Relation
     }
 
     /**
-     * 保存关联数据
-     * @param array $data
-     * @return Model|null
+     * 保存关联数据.
+     * @param array<mixed> $data
      */
     public function save(array $data = []): ?Model
     {
@@ -109,8 +75,8 @@ class HasMany extends Relation
     }
 
     /**
-     * 批量保存关联数据
-     * @param iterable $items
+     * 批量保存关联数据.
+     * @param iterable<mixed> $items
      * @return Model[]
      */
     public function saveMany(iterable $items): array
@@ -118,7 +84,7 @@ class HasMany extends Relation
         $result = [];
 
         foreach ($items as $item) {
-            $model = $item instanceof Model ? $item : $this->newModel((array)$item);
+            $model = $item instanceof Model ? $item : $this->newModel((array) $item);
             $this->setForeignAttributes($model);
 
             if ($model->save()) {
@@ -130,12 +96,36 @@ class HasMany extends Relation
     }
 
     /**
-     * 批量创建关联数据
-     * @param iterable $items
+     * 批量创建关联数据.
+     * @param iterable<mixed> $items
      * @return Model[]
      */
     public function createMany(iterable $items): array
     {
         return $this->saveMany($items);
+    }
+
+    /**
+     * 父键约束
+     */
+    protected function addConstraints(): void
+    {
+        $value = $this->getParentKeyValue();
+
+        if ($value === null) {
+            $this->query->setOptions(['empty_relation' => true], true);
+            return;
+        }
+
+        $this->query->where($this->foreignKey, $value);
+    }
+
+    /**
+     * 存在性查询列.
+     * @return array<mixed>
+     */
+    protected function getExistenceColumns(string $outerTable): array
+    {
+        return [$this->getRelatedReference() . '.' . $this->foreignKey, $outerTable . '.' . $this->localKey];
     }
 }

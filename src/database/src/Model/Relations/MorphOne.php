@@ -13,14 +13,6 @@ use Larmias\Database\Model;
  */
 class MorphOne extends HasOne
 {
-    /**
-     * @param Model $parent
-     * @param string $modelClass
-     * @param string $morphTypeField
-     * @param string $morphClass
-     * @param string $foreignKey
-     * @param string $localKey
-     */
     public function __construct(
         Model $parent,
         string $modelClass,
@@ -40,7 +32,6 @@ class MorphOne extends HasOne
 
     /**
      * 附加类型约束
-     * @return void
      */
     protected function initQuery(): void
     {

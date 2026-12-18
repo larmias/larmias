@@ -101,7 +101,7 @@ class TestModel
  * @internal
  * @coversNothing
  */
-#[Group('integration')]
+#[Group('unit')]
 class AttributeTest extends TestCase
 {
     private TestModel $model;

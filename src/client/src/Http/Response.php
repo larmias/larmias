@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace Larmias\Client\Http;
 
+use Larmias\Http\Message\Stream;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamInterface;
-use Larmias\Http\Message\Stream;
-use function is_array;
+
 use function implode;
+use function is_array;
 
 class Response implements ResponseInterface
 {
@@ -18,10 +19,14 @@ class Response implements ResponseInterface
 
     protected string $reasonPhrase = '';
 
+    /** @var array<string, array<int, string>> */
     protected array $headers = [];
 
     protected StreamInterface $body;
 
+    /**
+     * @param array<string, string|string[]> $headers
+     */
     public function __construct(int $statusCode = 200, array $headers = [], string $body = '', string $version = '1.1', ?string $reasonPhrase = null)
     {
         $this->statusCode = $statusCode;
@@ -30,8 +35,8 @@ class Response implements ResponseInterface
         $this->reasonPhrase = $reasonPhrase ?? $this->getDefaultReasonPhrase($statusCode);
 
         foreach ($headers as $name => $value) {
-            $name = $this->headerName((string)$name) ?? $name;
-            $this->headers[$name] = array_merge($this->headers[$name] ?? [], (array)$value);
+            $name = $this->headerName((string) $name) ?? $name;
+            $this->headers[$name] = array_merge($this->headers[$name] ?? [], (array) $value);
         }
     }
 
@@ -80,16 +85,6 @@ class Response implements ResponseInterface
         return $this->headers[$this->headerName($name)] ?? [];
     }
 
-    private function headerName(string $name): ?string
-    {
-        foreach (array_keys($this->headers) as $key) {
-            if (strcasecmp((string)$key, $name) === 0) {
-                return (string)$key;
-            }
-        }
-        return null;
-    }
-
     public function getHeaderLine($name): string
     {
         return implode(', ', $this->getHeader($name));
@@ -105,7 +100,7 @@ class Response implements ResponseInterface
     public function withAddedHeader($name, $value): self
     {
         $new = clone $this;
-        $new->headers[$this->headerName($name) ?? $name] = array_merge($this->getHeader($name), (array)$value);
+        $new->headers[$this->headerName($name) ?? $name] = array_merge($this->getHeader($name), (array) $value);
         return $new;
     }
 
@@ -170,5 +165,15 @@ class Response implements ResponseInterface
         ];
 
         return $phrases[$statusCode] ?? 'Unknown';
+    }
+
+    private function headerName(string $name): ?string
+    {
+        foreach (array_keys($this->headers) as $key) {
+            if (strcasecmp((string) $key, $name) === 0) {
+                return (string) $key;
+            }
+        }
+        return null;
     }
 }

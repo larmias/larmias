@@ -9,15 +9,15 @@ use Larmias\Client\TcpClient;
 use Larmias\Pool\Connection as BaseConnection;
 use Throwable;
 
+use function is_array;
+use function is_callable;
+
 class TcpClientConnection extends BaseConnection
 {
-    /**
-     * @var TcpClient
-     */
     protected TcpClient $client;
 
     /**
-     * @var array
+     * @var array<string, mixed>
      */
     protected array $config = [];
 
@@ -32,7 +32,7 @@ class TcpClientConnection extends BaseConnection
     protected bool $broken = false;
 
     /**
-     * @param array $config
+     * @param array<string, mixed> $config
      */
     public function __construct(array $config = [])
     {
@@ -49,77 +49,38 @@ class TcpClientConnection extends BaseConnection
     }
 
     /**
-     * @return bool
-     */
-    public function connect(): bool
-    {
-        $this->client = new TcpClient($this->config);
-        $this->awaitingReply = false;
-        $this->broken = false;
-
-        return $this->client->connect();
-    }
-
-    /**
-     * 归还前判断连接是否"干净"：已连接、没有在途请求、没有残留帧、挂起读取或待发送数据。
-     * 不干净的连接由池销毁重建，避免下一个借用者读到上一个人的数据。
-     * @return bool
-     */
-    public function reset(): bool
-    {
-        if ($this->broken || $this->awaitingReply) {
-            return false;
-        }
-
-        return $this->client->isConnected() && $this->client->isIdle();
-    }
-
-    /**
-     * @return bool
-     */
-    public function isConnected(): bool
-    {
-        return $this->client->isConnected();
-    }
-
-    /**
-     * 池健康检查只判断连接是否存活，不再往业务协议流里注入 PING 帧
-     * @return bool
-     */
-    public function ping(): bool
-    {
-        return $this->client->isConnected();
-    }
-
-    /**
-     * @return bool
-     */
-    public function close(): bool
-    {
-        return $this->client->close();
-    }
-
-    /**
-     * @return TcpClient
-     */
-    public function getRawConnection(): TcpClient
-    {
-        return $this->client;
-    }
-
-    /**
-     * @param string $name
-     * @param array $arguments
+     * @param array<int, mixed> $arguments
      * @return mixed
      * @throws Throwable
      */
     public function __call(string $name, array $arguments)
     {
+        $deferred = $this->supportsDeferredCallback($name, $arguments);
+        $completed = false;
+        if ($deferred) {
+            $index = $this->deferredOptionsIndex($name);
+            $success = $arguments[$index]['success'];
+            $arguments[$index]['success'] = function (mixed $result) use ($success, &$completed): mixed {
+                $completed = true;
+                $this->finishDeferredRecv($result);
+                return $success($result);
+            };
+            $this->awaitingReply = true;
+        }
+
         try {
             $result = $this->client->{$name}(...$arguments);
         } catch (Throwable $e) {
             $this->broken = true;
+            $this->awaitingReply = false;
             throw $e;
+        }
+
+        if ($deferred) {
+            if (! $completed && $result === false) {
+                $this->finishDeferredRecv($result);
+            }
+            return $result;
         }
 
         if ($name === 'send') {
@@ -133,5 +94,88 @@ class TcpClientConnection extends BaseConnection
         }
 
         return $result;
+    }
+
+    public function connect(): bool
+    {
+        $this->client = new TcpClient($this->config);
+        $this->awaitingReply = false;
+        $this->broken = false;
+
+        return $this->client->connect();
+    }
+
+    /**
+     * 归还前判断连接是否"干净"：已连接、没有在途请求、没有残留帧、挂起读取或待发送数据。
+     * 不干净的连接由池销毁重建，避免下一个借用者读到上一个人的数据。
+     */
+    public function reset(): bool
+    {
+        if ($this->broken || $this->awaitingReply) {
+            return false;
+        }
+
+        return $this->client->isConnected() && $this->client->isIdle();
+    }
+
+    public function isConnected(): bool
+    {
+        return $this->client->isConnected();
+    }
+
+    /**
+     * 池健康检查只判断连接是否存活，不再往业务协议流里注入 PING 帧.
+     */
+    public function ping(): bool
+    {
+        return $this->client->isConnected();
+    }
+
+    public function close(): bool
+    {
+        return $this->client->close();
+    }
+
+    public function getRawConnection(): TcpClient
+    {
+        return $this->client;
+    }
+
+    /**
+     * 本次调用是否为异步回调读取：返回时响应尚未到达，租约不能立即消费.
+     * @param array<int, mixed> $arguments
+     */
+    public function supportsDeferredCallback(string $name, array $arguments): bool
+    {
+        $index = $this->deferredOptionsIndex($name);
+        if ($index === null || ! isset($this->client)) {
+            return false;
+        }
+        $options = $arguments[$index] ?? null;
+
+        return is_array($options)
+            && isset($options['success'])
+            && is_callable($options['success'])
+            && $this->client->isAsync();
+    }
+
+    private function deferredOptionsIndex(string $name): ?int
+    {
+        return match ($name) {
+            'recv' => 0,
+            'sendAndRecv' => 1,
+            default => null,
+        };
+    }
+
+    /**
+     * 异步读取完成（响应、超时、失败或连接关闭）后更新连接状态
+     */
+    private function finishDeferredRecv(mixed $result): void
+    {
+        $this->awaitingReply = false;
+        if ($result === false) {
+            $this->broken = true;
+        }
     }
 }

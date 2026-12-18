@@ -8,15 +8,20 @@ use Larmias\Client\Traits\Protocol;
 use Larmias\Contracts\Client\AsyncConnectionInterface;
 use Larmias\Contracts\Client\SocketInterface;
 use Larmias\Contracts\EventLoopInterface;
-use Larmias\Support\Traits\HasEvents;
 use Larmias\Stringable\StringBuffer;
+use Larmias\Support\Traits\HasEvents;
 use RuntimeException;
 use Throwable;
+
 use function microtime;
 
+/**
+ * @phpstan-consistent-constructor
+ */
 class AsyncConnection implements AsyncConnectionInterface
 {
-    use HasEvents, Protocol;
+    use HasEvents;
+    use Protocol;
 
     public const ON_CLOSE = 'close';
 
@@ -25,13 +30,13 @@ class AsyncConnection implements AsyncConnectionInterface
     public const ON_ERROR = 'error';
 
     /**
-     * 关闭前刷写发送缓冲的时间预算（秒），避免对端消费慢时长时间占用事件循环
+     * 关闭前刷写发送缓冲的时间预算（秒），避免对端消费慢时长时间占用事件循环.
      * @var float
      */
     private const FLUSH_BUDGET = 0.1;
 
     /**
-     * @var array
+     * @var array<string, mixed>
      */
     protected array $options = [
         'max_read_size' => 65535,
@@ -40,19 +45,12 @@ class AsyncConnection implements AsyncConnectionInterface
     ];
 
     /**
-     * 发送数据缓冲区
-     * @var StringBuffer
+     * 发送数据缓冲区.
      */
     protected StringBuffer $sendBuffer;
 
-    /**
-     * @var SocketInterface
-     */
     protected SocketInterface $socket;
 
-    /**
-     * @var bool
-     */
     protected bool $closed = false;
 
     /**
@@ -60,12 +58,16 @@ class AsyncConnection implements AsyncConnectionInterface
      */
     protected bool $writeFailed = false;
 
+    /**
+     * @var bool 协议解析失败（区别于普通写入或网络错误）
+     */
+    protected bool $protocolFailed = false;
+
     public function __construct(
         protected EventLoopInterface $eventLoop,
-        ?SocketInterface             $socket = null,
-        protected bool               $isRead = true,
-    )
-    {
+        ?SocketInterface $socket = null,
+        protected bool $isRead = true,
+    ) {
         $this->sendBuffer = new StringBuffer();
         $this->socket = $socket ?: new Socket();
         $this->initProtocolHandler();
@@ -80,7 +82,6 @@ class AsyncConnection implements AsyncConnectionInterface
     }
 
     /**
-     * @return void
      * @throws Throwable
      */
     public function onRead(): void
@@ -106,21 +107,32 @@ class AsyncConnection implements AsyncConnectionInterface
     {
         try {
             $this->protocolHandler->handle($buffer, function (mixed $data) {
-                $this->fireEvent(self::ON_DATA, $data);
+                try {
+                    $this->fireEvent(self::ON_DATA, $data);
+                } catch (Throwable $e) {
+                    // 回调抛错不是协议解析失败，不能因此断开连接
+                    $this->fireEvent(self::ON_ERROR, $e);
+                }
             });
         } catch (Throwable $e) {
             // 协议解析失败说明字节流已失步，只能断开连接；异常不能逃进事件循环
+            $this->protocolFailed = true;
             $this->fireEvent(self::ON_ERROR, $e);
             $this->close();
         }
     }
 
     /**
-     * @return void
+     * 协议解析是否失败.
      */
+    public function hasProtocolError(): bool
+    {
+        return $this->protocolFailed;
+    }
+
     public function onWrite(): void
     {
-        if (!$this->isConnected()) {
+        if (! $this->isConnected()) {
             $this->close();
             return;
         }
@@ -156,7 +168,7 @@ class AsyncConnection implements AsyncConnectionInterface
 
     public function hasPendingWrites(): bool
     {
-        return !$this->sendBuffer->isEmpty();
+        return ! $this->sendBuffer->isEmpty();
     }
 
     /**
@@ -168,26 +180,24 @@ class AsyncConnection implements AsyncConnectionInterface
     }
 
     /**
-     * @param mixed $data
-     * @param array $options
-     * @return int|false
+     * @param array<string, mixed> $options
      */
-    public function send(mixed $data, array $options = []): int|false
+    public function send(mixed $data, array $options = []): false|int
     {
-        if (!$this->isConnected()) {
+        if (! $this->isConnected()) {
             $this->close();
             return false;
         }
 
         $rawData = $options['rawData'] ?? false;
-        if (!$rawData && $this->protocol) {
+        if (! $rawData && $this->protocol) {
             $data = $this->protocol->pack($data);
             if ($data === '') {
                 return false;
             }
         }
 
-        $data = (string)$data;
+        $data = (string) $data;
         if ($this->sendBuffer->isEmpty()) {
             $dataLen = strlen($data);
             try {
@@ -216,17 +226,11 @@ class AsyncConnection implements AsyncConnectionInterface
         return false;
     }
 
-    /**
-     * @param string $host
-     * @param int $port
-     * @param float $timeout
-     * @return bool
-     */
     public function connect(string $host, int $port, float $timeout = 0): bool
     {
         $connected = $this->socket->isConnected();
 
-        if (!$connected) {
+        if (! $connected) {
             // 先以阻塞方式完成握手，再切回非阻塞，避免连接尚未建立就注册可读事件
             $this->socket->setOptions([
                 'blocking' => true,
@@ -239,6 +243,7 @@ class AsyncConnection implements AsyncConnectionInterface
             ]);
             $this->closed = false;
             $this->writeFailed = false;
+            $this->protocolFailed = false;
         }
 
         if ($connected && $this->isRead) {
@@ -248,17 +253,11 @@ class AsyncConnection implements AsyncConnectionInterface
         return $connected;
     }
 
-    /**
-     * @return bool
-     */
     public function isConnected(): bool
     {
-        return !$this->closed && $this->socket->isConnected();
+        return ! $this->closed && $this->socket->isConnected();
     }
 
-    /**
-     * @return bool
-     */
     public function close(): bool
     {
         if ($this->closed) {
@@ -275,7 +274,7 @@ class AsyncConnection implements AsyncConnectionInterface
     public function off(): bool
     {
         $resource = $this->socket->exportResource();
-        if (!is_resource($resource)) {
+        if (! is_resource($resource)) {
             return false;
         }
 
@@ -285,8 +284,7 @@ class AsyncConnection implements AsyncConnectionInterface
     }
 
     /**
-     * @param array $options
-     * @return AsyncConnectionInterface
+     * @param array<string, mixed> $options
      */
     public function setOptions(array $options = []): AsyncConnectionInterface
     {
@@ -300,27 +298,20 @@ class AsyncConnection implements AsyncConnectionInterface
         return $this;
     }
 
-    /**
-     * @return SocketInterface
-     */
     public function getSocket(): SocketInterface
     {
         return $this->socket;
     }
 
-    /**
-     * @return int
-     */
     public function getFd(): int
     {
         return $this->socket->getFd();
     }
 
     /**
-     * 关闭前把已缓冲的数据尽量写出去，避免排队中的帧被静默丢弃
+     * 关闭前把已缓冲的数据尽量写出去，避免排队中的帧被静默丢弃.
      *
      * socket 是非阻塞的，对端消费慢时这里会长时间占用事件循环，因此只给有限的刷写预算。
-     * @return void
      */
     protected function flushSendBuffer(): void
     {
@@ -328,7 +319,7 @@ class AsyncConnection implements AsyncConnectionInterface
             return;
         }
         $deadline = microtime(true) + self::FLUSH_BUDGET;
-        while (!$this->sendBuffer->isEmpty()) {
+        while (! $this->sendBuffer->isEmpty()) {
             try {
                 $length = $this->socket->send($this->sendBuffer->toString());
             } catch (Throwable) {
@@ -345,7 +336,7 @@ class AsyncConnection implements AsyncConnectionInterface
     }
 
     /**
-     * 不可恢复的写入错误：通知一次错误事件后关闭连接
+     * 不可恢复的写入错误：通知一次错误事件后关闭连接.
      */
     protected function fail(Throwable $e): void
     {

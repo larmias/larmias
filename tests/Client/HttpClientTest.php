@@ -120,6 +120,7 @@ class HttpClientTest extends TestCase
 
     public function testCoroutineResponseWithWorkermanFiber(): void
     {
+        $this->requireEngine('workerman');
         $previous = [Runtime::getCoroutine(), Runtime::getEventLoop(), Runtime::getTimer()];
         $previousEvent = Worker::$globalEvent;
         $previousClass = Worker::$eventLoopClass;

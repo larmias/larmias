@@ -8,19 +8,16 @@ interface TransactionInterface
 {
     /**
      * 开启事务
-     * @return void
      */
     public function beginTransaction(): void;
 
     /**
-     * 事务提交
-     * @return void
+     * 事务提交.
      */
     public function commit(): void;
 
     /**
-     * 事务回滚
-     * @return void
+     * 事务回滚.
      */
     public function rollback(): void;
 }

@@ -6,6 +6,12 @@ namespace Larmias\Client\Http;
 
 use RuntimeException;
 
+use function str_ends_with;
+use function strlen;
+use function strpos;
+use function strtolower;
+use function substr;
+
 class StreamParser
 {
     /** 响应头块大小上限，防止异常服务端让客户端无限缓冲头部 */
@@ -14,23 +20,56 @@ class StreamParser
     /** 未完成 SSE 事件缓冲区大小上限 */
     private const MAX_SSE_EVENT_SIZE = 1048576;
 
+    /** chunk-size 行（含扩展）最大长度 */
+    private const MAX_CHUNK_SIZE_LINE_SIZE = 4096;
+
+    /** Trailer 单行最大长度 */
+    private const MAX_TRAILER_LINE_SIZE = 8192;
+
+    /** Trailer 区块最大总字节数 */
+    private const MAX_TRAILER_SIZE = 65536;
+
+    /** Trailer 最大行数 */
+    private const MAX_TRAILER_LINES = 128;
+
     private string $buffer = '';
+
     private bool $headersParsed = false;
+
     private bool $chunked = false;
+
     private bool $isSse = false;
+
     private bool $complete = false;
+
     private bool $trailers = false;
+
+    private int $trailerSize = 0;
+
+    private int $trailerLines = 0;
+
     private ?int $chunkSize = null;
+
     private ?int $remaining = null;
+
     private ?Response $response = null;
+
     private string $sseLine = '';
+
     private bool $sseSkipLf = false;
+
     private int $sseEventSize = 0;
+
     private string $sseLastId = '';
+
     private bool $sseBlockHasId = false;
+
     private string $sseBlockId = '';
+
     private string $sseEventName = 'message';
+
     private int $sseRetry = 0;
+
     /** @var string[] */
     private array $sseDataLines = [];
 
@@ -49,7 +88,7 @@ class StreamParser
     {
         $this->buffer .= $data;
         $events = [];
-        while (!$this->headersParsed) {
+        while (! $this->headersParsed) {
             $end = $this->findBlockEnd($this->buffer);
             if ($end === null) {
                 // 还没看到头部结束符，此时 buffer 里全是头部字节
@@ -64,17 +103,17 @@ class StreamParser
             $header = substr($this->buffer, 0, $end[0]);
             $this->buffer = substr($this->buffer, $end[0] + $end[1]);
             $lines = preg_split('/\r?\n/', $header);
-            if (!preg_match('/^HTTP\/(\d\.\d) ([0-9]{3})(?: +(.*))?$/i', array_shift($lines), $match)) {
+            if (! preg_match('/^HTTP\/(\d\.\d) ([0-9]{3})(?: +(.*))?$/i', array_shift($lines), $match)) {
                 throw new RuntimeException('Invalid HTTP status line');
             }
-            $status = (int)$match[2];
+            $status = (int) $match[2];
             if ($status >= 100 && $status < 200 && $status !== 101) {
                 continue;
             }
             $headers = [];
             $names = [];
             foreach ($lines as $line) {
-                if (!str_contains($line, ':')) {
+                if (! str_contains($line, ':')) {
                     throw new RuntimeException('Invalid HTTP header');
                 }
                 [$name, $value] = explode(':', $line, 2);
@@ -90,12 +129,12 @@ class StreamParser
             $encoding = strtolower($response->getHeaderLine('Transfer-Encoding'));
             $this->chunked = preg_match('/(?:^|,)\s*chunked$/', $encoding) === 1;
             $this->isSse = $this->decodeSse && stripos($response->getHeaderLine('Content-Type'), 'text/event-stream') === 0;
-            if (!$this->complete && $encoding === '' && $response->hasHeader('Content-Length')) {
+            if (! $this->complete && $encoding === '' && $response->hasHeader('Content-Length')) {
                 $length = $response->getHeaderLine('Content-Length');
-                if (!ctype_digit($length)) {
+                if (! ctype_digit($length)) {
                     throw new RuntimeException('Invalid Content-Length');
                 }
-                $this->remaining = (int)$length;
+                $this->remaining = (int) $length;
                 $this->complete = $this->remaining === 0;
             }
         }
@@ -120,7 +159,7 @@ class StreamParser
     /** Signal a clean transport EOF, distinct from a read timeout. */
     public function finish(): void
     {
-        if (!$this->complete && (!$this->headersParsed || $this->remaining !== null || $this->chunked)) {
+        if (! $this->complete && (! $this->headersParsed || $this->remaining !== null || $this->chunked)) {
             throw new RuntimeException('Truncated HTTP response');
         }
         $this->complete = true;
@@ -136,49 +175,9 @@ class StreamParser
         return strlen($this->buffer);
     }
 
-    private function consumeChunked(): array
-    {
-        $events = [];
-        while (!$this->complete) {
-            if ($this->trailers || $this->chunkSize === null) {
-                $end = strpos($this->buffer, "\n");
-                if ($end === false) {
-                    break;
-                }
-                $line = rtrim(substr($this->buffer, 0, $end), "\r");
-                $this->buffer = substr($this->buffer, $end + 1);
-                if ($this->trailers) {
-                    $this->complete = $line === '';
-                    continue;
-                }
-                $hex = explode(';', $line, 2)[0];
-                if ($hex === '' || !ctype_xdigit($hex) || !is_int($size = hexdec($hex))) {
-                    throw new RuntimeException('Invalid chunk size');
-                }
-                $this->chunkSize = $size;
-                $this->trailers = $size === 0;
-                continue;
-            }
-
-            $size = $this->chunkSize;
-            if (strlen($this->buffer) <= $size || substr($this->buffer, $size) === "\r") {
-                break;
-            }
-            $delimiter = $this->buffer[$size] === "\n" ? 1 : 2;
-            if ($delimiter === 2 && substr($this->buffer, $size, 2) !== "\r\n") {
-                throw new RuntimeException('Invalid chunk delimiter');
-            }
-            array_push($events, ...$this->emitData(substr($this->buffer, 0, $size)));
-            $this->buffer = substr($this->buffer, $size + $delimiter);
-            $this->chunkSize = null;
-        }
-        return $events;
-    }
-
     /**
-     * 查找 SSE 事件块结束位置，同时兼容 LF 与 CRLF 两种分隔
-     * @param string $buffer
-     * @return array{0: int, 1: int}|null [起始位置, 分隔符长度]
+     * 查找 SSE 事件块结束位置，同时兼容 LF 与 CRLF 两种分隔.
+     * @return null|array{0: int, 1: int} [起始位置, 分隔符长度]
      */
     protected function findBlockEnd(string $buffer): ?array
     {
@@ -203,7 +202,7 @@ class StreamParser
         if ($data === '') {
             return [];
         }
-        if (!$this->isSse) {
+        if (! $this->isSse) {
             return [$data];
         }
 
@@ -211,7 +210,76 @@ class StreamParser
     }
 
     /**
-     * 按行增量解析 SSE，兼容 CR、LF、CRLF 以及跨读取边界的 CRLF
+     * @return array<int, SseEvent|string>
+     */
+    private function consumeChunked(): array
+    {
+        $events = [];
+        while (! $this->complete) {
+            if ($this->trailers || $this->chunkSize === null) {
+                $end = strpos($this->buffer, "\n");
+                if ($end === false) {
+                    $limit = $this->trailers ? self::MAX_TRAILER_LINE_SIZE : self::MAX_CHUNK_SIZE_LINE_SIZE;
+                    $bufferLength = strlen($this->buffer);
+                    // 行以 \r 结尾等待 \n 时允许比上限多出的这一个字节
+                    $effectiveLength = $bufferLength === $limit + 1 && str_ends_with($this->buffer, "\r") ? $limit : $bufferLength;
+                    if ($effectiveLength > $limit) {
+                        throw new RuntimeException($this->trailers ? 'HTTP trailer line too large' : 'HTTP chunk metadata too large');
+                    }
+                    if ($this->trailers && $this->trailerSize + $bufferLength > self::MAX_TRAILER_SIZE) {
+                        throw new RuntimeException('HTTP trailers too large');
+                    }
+                    break;
+                }
+                $lineLength = $end > 0 && $this->buffer[$end - 1] === "\r" ? $end - 1 : $end;
+                if ($this->trailers) {
+                    if ($lineLength > self::MAX_TRAILER_LINE_SIZE) {
+                        throw new RuntimeException('HTTP trailer line too large');
+                    }
+                    ++$this->trailerLines;
+                    $this->trailerSize += $end + 1;
+                    if ($this->trailerLines > self::MAX_TRAILER_LINES || $this->trailerSize > self::MAX_TRAILER_SIZE) {
+                        throw new RuntimeException('HTTP trailers too large');
+                    }
+                } elseif ($lineLength > self::MAX_CHUNK_SIZE_LINE_SIZE) {
+                    throw new RuntimeException('HTTP chunk metadata too large');
+                }
+                $line = rtrim(substr($this->buffer, 0, $end), "\r");
+                $this->buffer = substr($this->buffer, $end + 1);
+                if ($this->trailers) {
+                    $this->complete = $line === '';
+                    continue;
+                }
+                $hex = explode(';', $line, 2)[0];
+                if ($hex === '' || ! ctype_xdigit($hex) || ! is_int($size = hexdec($hex))) {
+                    throw new RuntimeException('Invalid chunk size');
+                }
+                $this->chunkSize = $size;
+                $this->trailers = $size === 0;
+                if ($this->trailers) {
+                    $this->trailerSize = 0;
+                    $this->trailerLines = 0;
+                }
+                continue;
+            }
+
+            $size = $this->chunkSize;
+            if (strlen($this->buffer) <= $size || substr($this->buffer, $size) === "\r") {
+                break;
+            }
+            $delimiter = $this->buffer[$size] === "\n" ? 1 : 2;
+            if ($delimiter === 2 && substr($this->buffer, $size, 2) !== "\r\n") {
+                throw new RuntimeException('Invalid chunk delimiter');
+            }
+            array_push($events, ...$this->emitData(substr($this->buffer, 0, $size)));
+            $this->buffer = substr($this->buffer, $size + $delimiter);
+            $this->chunkSize = null;
+        }
+        return $events;
+    }
+
+    /**
+     * 按行增量解析 SSE，兼容 CR、LF、CRLF 以及跨读取边界的 CRLF.
      * @return array<int, SseEvent>
      */
     private function consumeSse(string $data): array
@@ -312,7 +380,7 @@ class StreamParser
                 break;
             case 'retry':
                 if (ctype_digit($value)) {
-                    $this->sseRetry = (int)$value;
+                    $this->sseRetry = (int) $value;
                 }
                 break;
         }

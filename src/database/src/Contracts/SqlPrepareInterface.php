@@ -6,23 +6,17 @@ namespace Larmias\Database\Contracts;
 
 interface SqlPrepareInterface
 {
-    /**
-     * @return string
-     */
     public function getSql(): string;
 
-    /**
-     * @param string $sql
-     */
     public function setSql(string $sql): SqlPrepareInterface;
 
     /**
-     * @return array
+     * @return array<mixed>
      */
     public function getBindings(): array;
 
     /**
-     * @param array $bindings
+     * @param array<mixed> $bindings
      */
     public function setBindings(array $bindings): SqlPrepareInterface;
 }

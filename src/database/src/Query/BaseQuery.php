@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Larmias\Database\Query;
 
+use Closure;
+use Generator;
+use Larmias\Collection\Arr;
+use Larmias\Collection\Collection;
 use Larmias\Contracts\CollectionInterface;
 use Larmias\Contracts\PaginatorInterface;
 use Larmias\Database\Contracts\BuilderInterface;
@@ -17,16 +21,14 @@ use Larmias\Database\Entity\Expression;
 use Larmias\Database\Exceptions\QueryException;
 use Larmias\Database\Model;
 use Larmias\Database\Query\Concerns\AggregateQuery;
+use Larmias\Database\Query\Concerns\JoinQuery;
 use Larmias\Database\Query\Concerns\Transaction;
 use Larmias\Database\Query\Concerns\WhereQuery;
-use Larmias\Database\Query\Concerns\JoinQuery;
 use Larmias\Paginator\Paginator;
-use Larmias\Collection\Arr;
-use Larmias\Collection\Collection;
-use Closure;
+use Larmias\Stringable\Str;
 use RuntimeException;
 use Throwable;
-use Larmias\Stringable\Str;
+
 use function array_filter;
 use function array_key_exists;
 use function array_key_first;
@@ -34,6 +36,8 @@ use function array_map;
 use function array_merge;
 use function array_unique;
 use function array_values;
+use function call_user_func;
+use function count;
 use function end;
 use function explode;
 use function implode;
@@ -42,15 +46,16 @@ use function is_array;
 use function is_string;
 use function Larmias\Support\value;
 use function preg_match;
-use function preg_replace;
-use function call_user_func;
-use function count;
 use function str_contains;
 use function strrpos;
 use function substr;
 use function trim;
+
 use const SORT_REGULAR;
 
+/**
+ * @phpstan-consistent-constructor
+ */
 abstract class BaseQuery implements QueryInterface
 {
     use WhereQuery;
@@ -59,8 +64,8 @@ abstract class BaseQuery implements QueryInterface
     use Transaction;
 
     /**
-     * 查询选项
-     * @var array
+     * 查询选项.
+     * @var array<mixed>
      */
     protected array $options = [
         'primary_key' => 'id',
@@ -86,20 +91,46 @@ abstract class BaseQuery implements QueryInterface
         'comment' => null,
     ];
 
-    /**
-     * @var ConnectionInterface
-     */
     protected ConnectionInterface $connection;
 
-    /**
-     * @var BuilderInterface
-     */
     protected BuilderInterface $builder;
 
     /**
-     * 设置数据
-     * @param array $data
-     * @return static
+     * BaseQuery __call.
+     * @param array<mixed> $args
+     * @return mixed
+     */
+    public function __call(string $method, array $args)
+    {
+        if (strtolower(substr($method, 0, 6)) == 'findby') {
+            // 根据某个字段获取记录
+            $field = Str::snake(substr($method, 6));
+            return $this->where($field, '=', $args[0])->first();
+        }
+        if (strtolower(substr($method, 0, 9)) == 'minefield') {
+            // 根据某个字段获取记录的某个值
+            $name = Str::snake(substr($method, 9));
+            return $this->where($name, '=', $args[0])->value($args[1]);
+        }
+        if (strtolower(substr($method, 0, 7)) == 'orwhere') {
+            // orWhere查询
+            $name = Str::snake(substr($method, 7));
+            array_unshift($args, $name);
+            return call_user_func_array([$this, 'orWhere'], $args);
+        }
+        if (strtolower(substr($method, 0, 5)) == 'where') {
+            // where查询
+            $name = Str::snake(substr($method, 5));
+            array_unshift($args, $name);
+            return call_user_func_array([$this, 'where'], $args);
+        }
+
+        throw new RuntimeException('method not exist:' . static::class . '->' . $method);
+    }
+
+    /**
+     * 设置数据.
+     * @param array<mixed> $data
      */
     public function data(array $data): static
     {
@@ -108,8 +139,8 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 获取数据
-     * @return array
+     * 获取数据.
+     * @return array<mixed>
      */
     public function getData(): array
     {
@@ -117,11 +148,10 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 设置表名称
-     * @param string|array $name
-     * @return static
+     * 设置表名称.
+     * @param array<mixed>|string $name
      */
-    public function table(string|array $name): static
+    public function table(array|string $name): static
     {
         $table = [];
 
@@ -161,17 +191,16 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 获取表名称
-     * @return string|array
+     * 获取表名称.
+     * @return array<mixed>|string
      */
-    public function getTable(): string|array
+    public function getTable(): array|string
     {
         return $this->options['table'];
     }
 
     /**
      * 获取名称不含表前缀
-     * @return string
      */
     public function getName(): string
     {
@@ -179,11 +208,10 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 设置表别名
-     * @param string|array $name
-     * @return static
+     * 设置表别名.
+     * @param array<mixed>|string $name
      */
-    public function alias(string|array $name): static
+    public function alias(array|string $name): static
     {
         if (is_string($name)) {
             $name = [$this->getTable() => $name];
@@ -194,8 +222,6 @@ abstract class BaseQuery implements QueryInterface
 
     /**
      * 设置表名称不含前缀
-     * @param string $name
-     * @return static
      */
     public function name(string $name): static
     {
@@ -204,10 +230,8 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 设置查询字段RAW
-     * @param string $field
-     * @param array $bindings
-     * @return static
+     * 设置查询字段RAW.
+     * @param array<mixed> $bindings
      */
     public function fieldRaw(string $field, array $bindings = []): static
     {
@@ -216,11 +240,10 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 设置查询字段
-     * @param string|array|ExpressionInterface $field
-     * @return static
+     * 设置查询字段.
+     * @param array<mixed>|ExpressionInterface|string $field
      */
-    public function field(string|array|ExpressionInterface $field): static
+    public function field(array|ExpressionInterface|string $field): static
     {
         if ($field instanceof ExpressionInterface) {
             $this->options['field'][] = $field;
@@ -243,9 +266,8 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 设置分组查询
-     * @param array|string $field
-     * @return static
+     * 设置分组查询.
+     * @param array<mixed>|string $field
      */
     public function groupBy(array|string $field): static
     {
@@ -257,10 +279,8 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 设置分组查询RAW
-     * @param string $expression
-     * @param array $bindings
-     * @return static
+     * 设置分组查询RAW.
+     * @param array<mixed> $bindings
      */
     public function groupByRaw(string $expression, array $bindings = []): static
     {
@@ -269,10 +289,8 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 设置排序查询
-     * @param array|string $field
-     * @param string|null $order
-     * @return static
+     * 设置排序查询.
+     * @param array<mixed>|string $field
      */
     public function orderBy(array|string $field, ?string $order = null): static
     {
@@ -285,10 +303,8 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 设置排序查询RAW
-     * @param string $expression
-     * @param array $bindings
-     * @return static
+     * 设置排序查询RAW.
+     * @param array<mixed> $bindings
      */
     public function orderByRaw(string $expression, array $bindings = []): static
     {
@@ -297,31 +313,29 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * @param string $expression
-     * @param array $bindings
-     * @return static
+     * @param array<mixed> $bindings
      */
     public function having(string $expression, array $bindings = []): static
     {
-        $this->options['having']['AND'][] = new Expression($expression, $bindings);
+        $this->options['having'][] = [
+            'logic' => 'AND',
+            'condition' => new Expression($expression, $bindings),
+        ];
         return $this;
     }
 
     /**
-     * @param string $expression
-     * @param array $bindings
-     * @return static
+     * @param array<mixed> $bindings
      */
     public function orHaving(string $expression, array $bindings = []): static
     {
-        $this->options['having']['OR'][] = new Expression($expression, $bindings);
+        $this->options['having'][] = [
+            'logic' => 'OR',
+            'condition' => new Expression($expression, $bindings),
+        ];
         return $this;
     }
 
-    /**
-     * @param int $offset
-     * @return static
-     */
     public function offset(int $offset): static
     {
         if ($offset < 0) {
@@ -331,10 +345,6 @@ abstract class BaseQuery implements QueryInterface
         return $this;
     }
 
-    /**
-     * @param int $limit
-     * @return static
-     */
     public function limit(int $limit): static
     {
         if ($limit < 0) {
@@ -345,10 +355,7 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 设置分页查询
-     * @param int $page
-     * @param int $perPage
-     * @return static
+     * 设置分页查询.
      */
     public function page(int $page, int $perPage = 25): static
     {
@@ -359,10 +366,7 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 设置递增
-     * @param string $field
-     * @param float $step
-     * @return static
+     * 设置递增.
      */
     public function incr(string $field, float $step = 1.0): static
     {
@@ -371,10 +375,7 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 设置递减
-     * @param string $field
-     * @param float $step
-     * @return static
+     * 设置递减.
      */
     public function decr(string $field, float $step = 1.0): static
     {
@@ -382,21 +383,22 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 设置软删除
-     * @param string $field
-     * @param array $condition
-     * @param mixed $softDelValue
-     * @return static
+     * 设置软删除.
+     * @param array<mixed> $condition
      */
-    public function useSoftDelete(string $field, array $condition, mixed $softDelValue): static
+    public function useSoftDelete(string $field, array $condition, mixed $softDelValue, ?string $column = null): static
     {
-        $this->options['soft_delete'] = [$field, $condition, $softDelValue];
+        $this->options['soft_delete'] = [
+            'field' => $field,
+            'condition' => $condition,
+            'value' => $softDelValue,
+            'column' => $column ?? $this->resolveSoftDeleteColumn($field),
+        ];
         return $this;
     }
 
     /**
      * 设置悲观锁
-     * @return static
      */
     public function lockForUpdate(): static
     {
@@ -406,7 +408,6 @@ abstract class BaseQuery implements QueryInterface
 
     /**
      * 设置乐观锁
-     * @return static
      */
     public function sharedLock(): static
     {
@@ -415,16 +416,13 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 设置UNION
-     * @param mixed $union
-     * @param bool $all
-     * @return static
+     * 设置UNION.
      */
     public function union(mixed $union, bool $all = false): static
     {
         $this->options['union']['type'] = $all ? 'UNION ALL' : 'UNION';
 
-        if (!isset($this->options['union']['list'])) {
+        if (! isset($this->options['union']['list'])) {
             $this->options['union']['list'] = [];
         }
 
@@ -441,9 +439,7 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 设置UNION ALL
-     * @param mixed $union
-     * @return static
+     * 设置UNION ALL.
      */
     public function unionAll(mixed $union): static
     {
@@ -451,9 +447,7 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 设置distinct查询
-     * @param bool $distinct
-     * @return static
+     * 设置distinct查询.
      */
     public function distinct(bool $distinct = true): static
     {
@@ -462,9 +456,7 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 设置强制索引
-     * @param string $index
-     * @return static
+     * 设置强制索引.
      */
     public function forceIndex(string $index): static
     {
@@ -476,9 +468,7 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 查询注释
-     * @param string $comment
-     * @return static
+     * 查询注释.
      */
     public function comment(string $comment): static
     {
@@ -487,9 +477,8 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 插入数据
-     * @param array|null $data
-     * @return int
+     * 插入数据.
+     * @param null|array<mixed> $data
      */
     public function insert(?array $data = null): int
     {
@@ -499,9 +488,8 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 插入数据返回新增ID
-     * @param array|null $data
-     * @return string|null
+     * 插入数据返回新增ID.
+     * @param null|array<mixed> $data
      */
     public function insertGetId(?array $data = null): ?string
     {
@@ -517,9 +505,8 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 批量插入数据
-     * @param array|null $data
-     * @return int
+     * 批量插入数据.
+     * @param null|array<mixed> $data
      */
     public function insertAll(?array $data = null): int
     {
@@ -529,13 +516,318 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 显式指定主键写入后同步自增序列（PostgreSQL 的序列不会随显式写入前进）
-     * @return void
+     * 更新数据.
+     * @param null|array<mixed> $data
+     */
+    public function update(?array $data = null, mixed $condition = null): int
+    {
+        $query = $this->cloneQuery();
+        $result = $query->buildExecute('update', $data, $condition)->getRowCount();
+
+        $this->resetWriteState();
+
+        return $result;
+    }
+
+    /**
+     * 删除数据.
+     */
+    public function delete(mixed $condition = null): int
+    {
+        return $this->cloneQuery()->buildExecute('delete', condition: $condition)->getRowCount();
+    }
+
+    /**
+     * 执行增改查语句.
+     * @param array<mixed> $bindings
+     */
+    public function execute(string $sql, array $bindings = []): int
+    {
+        return $this->connection->execute($sql, $bindings)->getRowCount();
+    }
+
+    /**
+     * 执行查询语句.
+     * @param array<mixed> $bindings
+     * @return array<mixed>
+     */
+    public function query(string $sql, array $bindings = []): array
+    {
+        return $this->connection->query($sql, $bindings)->getResultSet();
+    }
+
+    /**
+     * 构建原生表达式.
+     * @param array<mixed> $bindings
+     */
+    public function raw(string $sql, array $bindings = []): ExpressionInterface
+    {
+        return new Expression($sql, $bindings);
+    }
+
+    /**
+     * 是否存在满足条件的记录.
+     */
+    public function exists(): bool
+    {
+        return $this->cloneQuery()->first() !== null;
+    }
+
+    /**
+     * 是否不存在满足条件的记录.
+     */
+    public function doesntExist(): bool
+    {
+        return ! $this->exists();
+    }
+
+    /**
+     * 构建SQL预处理（保留占位符）.
+     */
+    public function buildPrepare(int $buildType = self::BUILD_SQL_SELECT): SqlPrepareInterface
+    {
+        return match ($buildType) {
+            self::BUILD_SQL_INSERT => $this->builder->insert($this->getOptions()),
+            self::BUILD_SQL_BATCH_INSERT => $this->builder->insertAll($this->getOptions()),
+            self::BUILD_SQL_UPDATE => $this->builder->update($this->getOptions()),
+            self::BUILD_SQL_DELETE => $this->buildDelete(),
+            default => $this->buildSelect()
+        };
+    }
+
+    /**
+     * 构建SQL语句（内联绑定）.
+     */
+    public function buildSql(int $buildType = self::BUILD_SQL_SELECT, bool $sub = false): string
+    {
+        $sqlPrepare = $this->buildPrepare($buildType);
+
+        $sql = $this->connection->buildSql($sqlPrepare->getSql(), $sqlPrepare->getBindings());
+        return $sub ? '( ' . $sql . ' )' : $sql;
+    }
+
+    public function newQuery(): static
+    {
+        $class = static::class;
+        $query = new $class();
+        $query->setConnection($this->connection);
+        $query->setBuilder($this->newBuilder());
+        return $query;
+    }
+
+    public function newBuilder(): BuilderInterface
+    {
+        $builderClass = get_class($this->builder);
+        return new $builderClass();
+    }
+
+    /**
+     * @return array<mixed>
+     */
+    public function getOptions(): array
+    {
+        $options = $this->options;
+        if (! empty($options['empty_relation'])) {
+            $options['where'] = [['logic' => 'AND', 'condition' => new Expression('1 = 0')]];
+        }
+        return $options;
+    }
+
+    /**
+     * @param array<mixed> $options
+     */
+    public function setOptions(array $options, bool $merge = false): static
+    {
+        $this->options = $merge ? array_merge($this->options, $options) : $options;
+        return $this;
+    }
+
+    public function removeOptions(string $key): static
+    {
+        unset($this->options[$key]);
+        return $this;
+    }
+
+    public function getPrimaryKey(): string
+    {
+        return $this->options['primary_key'];
+    }
+
+    public function setPrimaryKey(string $primaryKey): static
+    {
+        $this->options['primary_key'] = $primaryKey;
+        return $this;
+    }
+
+    public function getConnection(): ConnectionInterface
+    {
+        return $this->connection;
+    }
+
+    public function setConnection(ConnectionInterface $connection): static
+    {
+        $this->connection = $connection;
+        return $this;
+    }
+
+    public function getBuilder(): BuilderInterface
+    {
+        return $this->builder;
+    }
+
+    public function setBuilder(BuilderInterface $builder): static
+    {
+        $this->builder = $builder;
+        return $this;
+    }
+
+    /**
+     * 分页查询.
+     * @param array<mixed> $config
+     */
+    public function paginate(int $perPage = 25, string $pageName = 'page', ?int $page = null, array $config = []): PaginatorInterface
+    {
+        $defaultConfig = [
+            'query' => [], // url额外参数
+            'fragment' => '', // url锚点
+            'page_name' => $pageName, // 分页变量
+            'page' => $page, // 页码
+            'per_page' => $perPage, // 每页数量
+            'total' => null, // 总页数
+            'simple' => false, // 分页简单模式
+        ];
+
+        $config = array_merge($defaultConfig, $config);
+        if (! $config['page']) {
+            $config['page'] = Paginator::getCurrentPage($config['page_name']);
+        }
+
+        $page = (int) max($config['page'], 1);
+        $perPage = (int) $config['per_page'];
+        $total = (int) $config['total'];
+
+        if (! $total && ! $config['simple']) {
+            $countQuery = $this->cloneQuery();
+            $countQuery->removeOptions('order')
+                ->removeOptions('limit')
+                ->removeOptions('offset')
+                // 统计总数不需要加锁，PostgreSQL 也不允许行锁与聚合同用
+                ->removeOptions('lock')
+                ->removeOptions('with');
+
+            $total = $countQuery->count();
+        }
+
+        if (! $config['simple'] && $total <= 0) {
+            $results = $this->newCollection();
+        } else {
+            $results = $this->cloneQuery()->page($page, $perPage)->get();
+        }
+
+        return Paginator::make($results, $perPage, $page, $total, (bool) $config['simple'], $config);
+    }
+
+    /**
+     * 数据分块查询.
+     */
+    public function chunk(int $count, callable $callback, string $column = 'id', string $order = 'asc'): bool
+    {
+        $order = $this->assertChunkParams($count, $order);
+        $keys = $this->resolveChunkKeys($column);
+        $cursor = null;
+
+        while (true) {
+            $resultSet = $this->chunkQueryByKeys($keys, $order, $count, $cursor)->get();
+
+            if ($resultSet->isEmpty()) {
+                break;
+            }
+
+            $cursor = $this->nextChunkCursor($resultSet, $keys, $cursor);
+
+            if (call_user_func($callback, $resultSet) === false) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * 分批遍历（生成器，逐条产出，内存友好）.
+     */
+    public function lazy(int $count = 1000, string $column = 'id', string $order = 'asc'): Generator
+    {
+        $order = $this->assertChunkParams($count, $order);
+        $keys = $this->resolveChunkKeys($column);
+        $cursor = null;
+
+        while (true) {
+            $resultSet = $this->chunkQueryByKeys($keys, $order, $count, $cursor)->get();
+
+            if ($resultSet->isEmpty()) {
+                return;
+            }
+
+            $cursor = $this->nextChunkCursor($resultSet, $keys, $cursor);
+            foreach ($resultSet as $model) {
+                yield $model;
+            }
+        }
+    }
+
+    /**
+     * 逐条遍历（生成器）.
+     */
+    public function cursor(int $count = 1000, string $column = 'id', string $order = 'asc'): Generator
+    {
+        return $this->lazy($count, $column, $order);
+    }
+
+    /**
+     * 逐条执行回调，返回 false 中断.
+     */
+    public function each(callable $callback, int $count = 1000, string $column = 'id', string $order = 'asc'): bool
+    {
+        foreach ($this->lazy($count, $column, $order) as $model) {
+            if ($callback($model) === false) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * 按主键升序分批.
+     */
+    public function chunkById(int $count, callable $callback, string $column = 'id'): bool
+    {
+        return $this->chunk($count, $callback, $column, 'asc');
+    }
+
+    abstract public function get(): mixed;
+
+    abstract public function first(): mixed;
+
+    abstract public function value(string $name, mixed $default = null): mixed;
+
+    /**
+     * 从查询字段推导写入列名（仅用于兼容未显式传入 column 的旧调用）.
+     */
+    protected function resolveSoftDeleteColumn(string $field): string
+    {
+        $position = strrpos($field, '.');
+        return $position === false ? $field : substr($field, $position + 1);
+    }
+
+    /**
+     * 显式指定主键写入后同步自增序列（PostgreSQL 的序列不会随显式写入前进）.
      */
     protected function syncSequenceAfterInsert(): void
     {
         $table = $this->getTable();
-        if (!is_string($table) || !$this->connection instanceof SequenceInterface) {
+        if (! is_string($table) || ! $this->connection instanceof SequenceInterface) {
             return;
         }
 
@@ -552,34 +844,7 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 更新数据
-     * @param array|null $data
-     * @param mixed $condition
-     * @return int
-     */
-    public function update(?array $data = null, mixed $condition = null): int
-    {
-        $query = $this->cloneQuery();
-        $result = $query->buildExecute('update', $data, $condition)->getRowCount();
-
-        $this->resetWriteState();
-
-        return $result;
-    }
-
-    /**
-     * 删除数据
-     * @param mixed $condition
-     * @return int
-     */
-    public function delete(mixed $condition = null): int
-    {
-        return $this->cloneQuery()->buildExecute('delete', condition: $condition)->getRowCount();
-    }
-
-    /**
-     * 清理一次性的写入状态（自增指令与写入数据）
-     * @return void
+     * 清理一次性的写入状态（自增指令与写入数据）.
      */
     protected function resetWriteState(): void
     {
@@ -588,11 +853,8 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 构建执行
-     * @param string $method
-     * @param array|null $data
-     * @param mixed $condition
-     * @return ExecuteResultInterface
+     * 构建执行.
+     * @param null|array<mixed> $data
      */
     protected function buildExecute(string $method, ?array $data = null, mixed $condition = null): ExecuteResultInterface
     {
@@ -612,8 +874,7 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 构建查询
-     * @return ExecuteResultInterface
+     * 构建查询.
      */
     protected function buildQuery(): ExecuteResultInterface
     {
@@ -622,196 +883,7 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 执行增改查语句
-     * @param string $sql
-     * @param array $bindings
-     * @return int
-     */
-    public function execute(string $sql, array $bindings = []): int
-    {
-        return $this->connection->execute($sql, $bindings)->getRowCount();
-    }
-
-    /**
-     * 执行查询语句
-     * @param string $sql
-     * @param array $bindings
-     * @return array
-     */
-    public function query(string $sql, array $bindings = []): array
-    {
-        return $this->connection->query($sql, $bindings)->getResultSet();
-    }
-
-    /**
-     * 构建原生表达式
-     * @param string $sql
-     * @param array $bindings
-     * @return ExpressionInterface
-     */
-    public function raw(string $sql, array $bindings = []): ExpressionInterface
-    {
-        return new Expression($sql, $bindings);
-    }
-
-    /**
-     * 是否存在满足条件的记录
-     * @return bool
-     */
-    public function exists(): bool
-    {
-        return $this->cloneQuery()->first() !== null;
-    }
-
-    /**
-     * 是否不存在满足条件的记录
-     * @return bool
-     */
-    public function doesntExist(): bool
-    {
-        return !$this->exists();
-    }
-
-    /**
-     * 构建SQL预处理（保留占位符）
-     * @param int $buildType
-     * @return SqlPrepareInterface
-     */
-    public function buildPrepare(int $buildType = self::BUILD_SQL_SELECT): SqlPrepareInterface
-    {
-        return match ($buildType) {
-            self::BUILD_SQL_INSERT => $this->builder->insert($this->getOptions()),
-            self::BUILD_SQL_BATCH_INSERT => $this->builder->insertAll($this->getOptions()),
-            self::BUILD_SQL_UPDATE => $this->builder->update($this->getOptions()),
-            self::BUILD_SQL_DELETE => $this->buildDelete(),
-            default => $this->buildSelect()
-        };
-    }
-
-    /**
-     * 构建SQL语句（内联绑定）
-     * @param int $buildType
-     * @param bool $sub
-     * @return string
-     */
-    public function buildSql(int $buildType = self::BUILD_SQL_SELECT, bool $sub = false): string
-    {
-        $sqlPrepare = $this->buildPrepare($buildType);
-
-        $sql = $this->connection->buildSql($sqlPrepare->getSql(), $sqlPrepare->getBindings());
-        return $sub ? '( ' . $sql . ' )' : $sql;
-    }
-
-    /**
-     * @return static
-     */
-    public function newQuery(): static
-    {
-        $query = new static();
-        $query->setConnection($this->connection);
-        $query->setBuilder($this->newBuilder());
-        return $query;
-    }
-
-    /**
-     * @return BuilderInterface
-     */
-    public function newBuilder(): BuilderInterface
-    {
-        $builderClass = get_class($this->builder);
-        return new $builderClass();
-    }
-
-    /**
-     * @return array
-     */
-    public function getOptions(): array
-    {
-        $options = $this->options;
-        if (!empty($options['empty_relation'])) {
-            $options['where'] = [['logic' => 'AND', 'condition' => new Expression('1 = 0')]];
-        }
-        return $options;
-    }
-
-    /**
-     * @param array $options
-     * @param bool $merge
-     * @return static
-     */
-    public function setOptions(array $options, bool $merge = false): static
-    {
-        $this->options = $merge ? array_merge($this->options, $options) : $options;
-        return $this;
-    }
-
-    /**
-     * @param string $key
-     * @return static
-     */
-    public function removeOptions(string $key): static
-    {
-        unset($this->options[$key]);
-        return $this;
-    }
-
-    /**
-     * @return string
-     */
-    public function getPrimaryKey(): string
-    {
-        return $this->options['primary_key'];
-    }
-
-    /**
-     * @param string $primaryKey
-     * @return static
-     */
-    public function setPrimaryKey(string $primaryKey): static
-    {
-        $this->options['primary_key'] = $primaryKey;
-        return $this;
-    }
-
-    /**
-     * @return ConnectionInterface
-     */
-    public function getConnection(): ConnectionInterface
-    {
-        return $this->connection;
-    }
-
-    /**
-     * @param ConnectionInterface $connection
-     * @return static
-     */
-    public function setConnection(ConnectionInterface $connection): static
-    {
-        $this->connection = $connection;
-        return $this;
-    }
-
-    /**
-     * @return BuilderInterface
-     */
-    public function getBuilder(): BuilderInterface
-    {
-        return $this->builder;
-    }
-
-    /**
-     * @param BuilderInterface $builder
-     * @return static
-     */
-    public function setBuilder(BuilderInterface $builder): static
-    {
-        $this->builder = $builder;
-        return $this;
-    }
-
-    /**
-     * 克隆查询（隔离 options 与 builder 绑定）
-     * @return static
+     * 克隆查询（隔离 options 与 builder 绑定）.
      */
     protected function cloneQuery(): static
     {
@@ -822,18 +894,17 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 构建查询
-     * @return SqlPrepareInterface
+     * 构建查询.
      */
     protected function buildSelect(): SqlPrepareInterface
     {
         $options = $this->getOptions();
 
-        if (!empty($this->options['soft_delete'])) {
-            [$field, $condition] = $this->options['soft_delete'];
+        if (! empty($this->options['soft_delete'])) {
+            $softDelete = $this->options['soft_delete'];
             $options['where'][] = [
                 'logic' => 'AND',
-                'condition' => [$this->buildField($field), ...$condition],
+                'condition' => [$this->buildField($softDelete['field']), ...$softDelete['condition']],
             ];
         }
 
@@ -841,15 +912,14 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 构建删除
-     * @return SqlPrepareInterface
+     * 构建删除.
      */
     protected function buildDelete(): SqlPrepareInterface
     {
-        if (!empty($this->options['soft_delete'])) {
-            [$field, , $softDelValue] = $this->options['soft_delete'];
-            if ($field) {
-                return $this->buildSoftDelete($this->buildField($field), $softDelValue);
+        if (! empty($this->options['soft_delete'])) {
+            $softDelete = $this->options['soft_delete'];
+            if ($softDelete['field']) {
+                return $this->buildSoftDelete($softDelete['column'], $softDelete['value']);
             }
         }
 
@@ -857,16 +927,14 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 构建解析`字段`
-     * @param string $field
-     * @return string
+     * 构建解析`字段`.
      */
     protected function buildField(string $field): string
     {
         $table = $this->getTable();
 
         if (is_array($table)) {
-            $table = (string)array_key_first($table);
+            $table = (string) array_key_first($table);
         }
 
         if (isset($this->options['alias'][$table])) {
@@ -879,10 +947,7 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 构建软删除
-     * @param string $field
-     * @param mixed $softDelValue
-     * @return SqlPrepareInterface
+     * 构建软删除.
      */
     protected function buildSoftDelete(string $field, mixed $softDelValue): SqlPrepareInterface
     {
@@ -893,9 +958,7 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 实例化集合
-     * @param mixed $items
-     * @return CollectionInterface
+     * 实例化集合.
      */
     protected function newCollection(mixed $items = []): CollectionInterface
     {
@@ -903,9 +966,7 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 解析闭包
-     * @param Closure $closure
-     * @return Closure
+     * 解析闭包.
      */
     protected function parseClosure(Closure $closure): Closure
     {
@@ -919,162 +980,6 @@ abstract class BaseQuery implements QueryInterface
         };
     }
 
-    /**
-     * 分页查询
-     * @param int $perPage
-     * @param string $pageName
-     * @param int|null $page
-     * @param array $config
-     * @return PaginatorInterface
-     */
-    public function paginate(int $perPage = 25, string $pageName = 'page', ?int $page = null, array $config = []): PaginatorInterface
-    {
-        $defaultConfig = [
-            'query' => [], //url额外参数
-            'fragment' => '', //url锚点
-            'page_name' => $pageName, //分页变量
-            'page' => $page,//页码
-            'per_page' => $perPage, //每页数量
-            'total' => null, //总页数
-            'simple' => false, //分页简单模式
-        ];
-
-        $config = array_merge($defaultConfig, $config);
-        if (!$config['page']) {
-            $config['page'] = Paginator::getCurrentPage($config['page_name']);
-        }
-
-        $page = (int)max($config['page'], 1);
-        $perPage = (int)$config['per_page'];
-        $total = (int)$config['total'];
-
-        if (!$total && !$config['simple']) {
-            $countQuery = $this->cloneQuery();
-            $countQuery->removeOptions('order')
-                ->removeOptions('limit')
-                ->removeOptions('offset')
-                // 统计总数不需要加锁，PostgreSQL 也不允许行锁与聚合同用
-                ->removeOptions('lock')
-                ->removeOptions('with');
-
-            $total = $countQuery->count();
-        }
-
-        if (!$config['simple'] && $total <= 0) {
-            $results = $this->newCollection();
-        } else {
-            $results = $this->cloneQuery()->page($page, $perPage)->get();
-        }
-
-        return Paginator::make($results, $perPage, $page, $total, (bool)$config['simple'], $config);
-    }
-
-    /**
-     * 数据分块查询
-     * @param int $count
-     * @param callable $callback
-     * @param string $column
-     * @param string $order
-     * @return bool
-     */
-    public function chunk(int $count, callable $callback, string $column = 'id', string $order = 'asc'): bool
-    {
-        $order = $this->assertChunkParams($count, $order);
-        $keys = $this->resolveChunkKeys($column);
-        $cursor = null;
-
-        do {
-            $resultSet = $this->chunkQueryByKeys($keys, $order, $count, $cursor)->get();
-
-            if ($resultSet->isEmpty()) {
-                break;
-            }
-
-            $cursor = $this->nextChunkCursor($resultSet, $keys, $cursor);
-
-            if (call_user_func($callback, $resultSet) === false) {
-                return false;
-            }
-        } while (true);
-
-        return true;
-    }
-
-    /**
-     * 分批遍历（生成器，逐条产出，内存友好）
-     * @param int $count
-     * @param string $column
-     * @param string $order
-     * @return \Generator
-     */
-    public function lazy(int $count = 1000, string $column = 'id', string $order = 'asc'): \Generator
-    {
-        $order = $this->assertChunkParams($count, $order);
-        $keys = $this->resolveChunkKeys($column);
-        $cursor = null;
-
-        do {
-            $resultSet = $this->chunkQueryByKeys($keys, $order, $count, $cursor)->get();
-
-            if ($resultSet->isEmpty()) {
-                return;
-            }
-
-            $cursor = $this->nextChunkCursor($resultSet, $keys, $cursor);
-            foreach ($resultSet as $model) {
-                yield $model;
-            }
-        } while (true);
-    }
-
-    /**
-     * 逐条遍历（生成器）
-     * @param int $count
-     * @param string $column
-     * @param string $order
-     * @return \Generator
-     */
-    public function cursor(int $count = 1000, string $column = 'id', string $order = 'asc'): \Generator
-    {
-        return $this->lazy($count, $column, $order);
-    }
-
-    /**
-     * 逐条执行回调，返回 false 中断
-     * @param callable $callback
-     * @param int $count
-     * @param string $column
-     * @param string $order
-     * @return bool
-     */
-    public function each(callable $callback, int $count = 1000, string $column = 'id', string $order = 'asc'): bool
-    {
-        foreach ($this->lazy($count, $column, $order) as $model) {
-            if ($callback($model) === false) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /**
-     * 按主键升序分批
-     * @param int $count
-     * @param callable $callback
-     * @param string $column
-     * @return bool
-     */
-    public function chunkById(int $count, callable $callback, string $column = 'id'): bool
-    {
-        return $this->chunk($count, $callback, $column, 'asc');
-    }
-
-    /**
-     * @param int $count
-     * @param string $order
-     * @return string
-     */
     protected function assertChunkParams(int $count, string $order): string
     {
         if ($count < 1) {
@@ -1083,46 +988,21 @@ abstract class BaseQuery implements QueryInterface
 
         $order = strtolower($order);
 
-        if (!in_array($order, ['asc', 'desc'], true)) {
+        if (! in_array($order, ['asc', 'desc'], true)) {
             throw new QueryException('Chunk order must be asc or desc');
         }
 
         return $order;
     }
 
-    /**
-     * @param string $column
-     * @return string
-     */
     protected function chunkKey(string $column): string
     {
         $parts = explode('.', $column);
         return end($parts);
     }
 
-    private function nextChunkCursor(CollectionInterface $rows, array $keys, ?array $previous): array
-    {
-        $row = $rows->last();
-        $values = [];
-        foreach ($keys as $key) {
-            $lookup = $this->normalizeResultFieldKey($key);
-            $value = $this->readResultValue($row, $lookup);
-            if ($value === null) {
-                throw new QueryException('Missing or null chunk key: ' . $lookup);
-            }
-            $values[] = $value;
-        }
-
-        if ($previous !== null && array_map('strval', $values) === array_map('strval', $previous)) {
-            throw new QueryException('Missing or non-advancing chunk key');
-        }
-
-        return $values;
-    }
-
     /**
-     * 解析游标列与唯一键列，用于稳定分批
-     * @param string $column
+     * 解析游标列与唯一键列，用于稳定分批.
      * @return array<int, string>
      */
     protected function resolveChunkKeys(string $column): array
@@ -1145,14 +1025,14 @@ abstract class BaseQuery implements QueryInterface
         }
 
         $primaryKey = $schema['primaryKey'] ?? [];
-        if (!is_array($primaryKey) || $primaryKey === []) {
+        if (! is_array($primaryKey) || $primaryKey === []) {
             throw new QueryException('Unable to determine unique key for chunk query');
         }
 
         $keys = [$column];
         $prefix = $this->chunkColumnPrefix($column);
         foreach ($primaryKey as $pkColumn) {
-            $pkColumn = (string)$pkColumn;
+            $pkColumn = (string) $pkColumn;
             $qualified = $prefix !== '' ? $prefix . '.' . $pkColumn : $pkColumn;
             if ($this->normalizeResultFieldKey($qualified) === $base) {
                 continue;
@@ -1163,9 +1043,6 @@ abstract class BaseQuery implements QueryInterface
         return $keys;
     }
 
-    /**
-     * @return string
-     */
     protected function resolveChunkTable(): string
     {
         $table = $this->getTable();
@@ -1174,20 +1051,16 @@ abstract class BaseQuery implements QueryInterface
                 throw new QueryException('Unable to determine unique key for chunk query');
             }
             $key = array_key_first($table);
-            $table = is_string($key) ? $key : (string)array_values($table)[0];
+            $table = is_string($key) ? $key : (string) array_values($table)[0];
         }
 
-        if (!is_string($table) || $table === '' || str_contains($table, '(') || str_contains($table, ',') || str_contains($table, ' ')) {
+        if (! is_string($table) || $table === '' || str_contains($table, '(') || str_contains($table, ',') || str_contains($table, ' ')) {
             throw new QueryException('Unable to determine unique key for chunk query');
         }
 
         return $table;
     }
 
-    /**
-     * @param string $column
-     * @return string
-     */
     protected function chunkColumnPrefix(string $column): string
     {
         $pos = strrpos($column, '.');
@@ -1195,12 +1068,7 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 构建单批分块查询
-     * @param string $column
-     * @param string $order
-     * @param int $count
-     * @param mixed $lastId
-     * @return static
+     * 构建单批分块查询.
      */
     protected function chunkQuery(string $column, string $order, int $count, mixed $lastId): static
     {
@@ -1209,10 +1077,7 @@ abstract class BaseQuery implements QueryInterface
 
     /**
      * @param array<int, string> $keys
-     * @param string $order
-     * @param int $count
-     * @param array<int, mixed>|null $lastValues
-     * @return static
+     * @param null|array<int, mixed> $lastValues
      */
     protected function chunkQueryByKeys(array $keys, string $order, int $count, ?array $lastValues): static
     {
@@ -1228,12 +1093,12 @@ abstract class BaseQuery implements QueryInterface
             $query->removeOptions('offset');
             $where = $this->options['where'] ?? [];
             if ($where) {
-                $query->removeOptions('where')->where(fn($group) => $group->setOptions(['where' => $where], true));
+                $query->removeOptions('where')->where(fn ($group) => $group->setOptions(['where' => $where], true));
             }
             $query->where(function ($group) use ($keys, $lastValues, $order): void {
                 foreach ($keys as $index => $key) {
                     $condition = function ($sub) use ($keys, $lastValues, $index, $order): void {
-                        for ($i = 0; $i < $index; $i++) {
+                        for ($i = 0; $i < $index; ++$i) {
                             $sub->where($keys[$i], '=', $lastValues[$i]);
                         }
                         $sub->where($keys[$index], $order === 'asc' ? '>' : '<', $lastValues[$index]);
@@ -1253,9 +1118,7 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * @param self $query
      * @param array<int, string> $keys
-     * @return void
      */
     protected function ensureChunkProjection(self $query, array $keys): void
     {
@@ -1272,23 +1135,15 @@ abstract class BaseQuery implements QueryInterface
 
         foreach ($keys as $key) {
             $normalized = $this->normalizeResultFieldKey($key);
-            if (!isset($existing[$normalized])) {
+            if (! isset($existing[$normalized])) {
                 $query->field($key);
                 $existing[$normalized] = true;
             }
         }
     }
 
-    abstract public function get(): mixed;
-
-    abstract public function first(): mixed;
-
-    abstract public function value(string $name, mixed $default = null): mixed;
-
     /**
-     * 将查询字段名/别名归一化为结果集键名
-     * @param string $field
-     * @return string
+     * 将查询字段名/别名归一化为结果集键名.
      */
     protected function normalizeResultFieldKey(string $field): string
     {
@@ -1301,13 +1156,9 @@ abstract class BaseQuery implements QueryInterface
         }
         $field = trim($field, "`\"'");
         $parts = explode('.', $field);
-        return trim((string)end($parts), "`\"'");
+        return trim((string) end($parts), "`\"'");
     }
 
-    /**
-     * @param string $field
-     * @return bool
-     */
     protected function fieldHasExplicitAlias(string $field): bool
     {
         $field = trim($field);
@@ -1315,10 +1166,6 @@ abstract class BaseQuery implements QueryInterface
             || preg_match('/^[`"\']?[A-Za-z_][A-Za-z0-9_`"\']*(?:\.[`"\']?[A-Za-z_][A-Za-z0-9_`"\']*)*\s+[`"\']?[A-Za-z_][A-Za-z0-9_]*[`"\']?$/i', $field) === 1;
     }
 
-    /**
-     * @param string $field
-     * @return string
-     */
     protected function fieldTablePrefix(string $field): string
     {
         $pos = strrpos(trim($field), '.');
@@ -1326,8 +1173,7 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * 为取值查询准备投影字段，返回 原始字段 => 结果键 映射
-     * @param self $query
+     * 为取值查询准备投影字段，返回 原始字段 => 结果键 映射.
      * @param array<int, string> $fields
      * @return array<string, string>
      */
@@ -1352,7 +1198,7 @@ abstract class BaseQuery implements QueryInterface
             $projection = [];
             foreach ($uniqueFields as $field) {
                 $key = $keys[$field];
-                if (!$this->fieldHasExplicitAlias($field) && ($baseCounts[$key] > 1 || isset($used[$key]))) {
+                if (! $this->fieldHasExplicitAlias($field) && ($baseCounts[$key] > 1 || isset($used[$key]))) {
                     $prefix = $this->fieldTablePrefix($field);
                     $candidate = $prefix !== '' ? $prefix . '_' . $key : $key . '_col';
                     $unique = $candidate;
@@ -1374,12 +1220,6 @@ abstract class BaseQuery implements QueryInterface
         return $keys;
     }
 
-    /**
-     * @param mixed $data
-     * @param string $key
-     * @param mixed $default
-     * @return mixed
-     */
     protected function readResultValue(mixed $data, string $key, mixed $default = null): mixed
     {
         if ($data instanceof Model) {
@@ -1396,33 +1236,27 @@ abstract class BaseQuery implements QueryInterface
     }
 
     /**
-     * BaseQuery __call.
-     * @param string $method
-     * @param array $args
-     * @return mixed
+     * @param array<int, string> $keys
+     * @param null|array<int, mixed> $previous
+     * @return array<int, mixed>
      */
-    public function __call(string $method, array $args)
+    private function nextChunkCursor(CollectionInterface $rows, array $keys, ?array $previous): array
     {
-        if (strtolower(substr($method, 0, 6)) == 'findby') {
-            // 根据某个字段获取记录
-            $field = Str::snake(substr($method, 6));
-            return $this->where($field, '=', $args[0])->first();
-        } else if (strtolower(substr($method, 0, 9)) == 'minefield') {
-            // 根据某个字段获取记录的某个值
-            $name = Str::snake(substr($method, 9));
-            return $this->where($name, '=', $args[0])->value($args[1]);
-        } else if (strtolower(substr($method, 0, 7)) == 'orwhere') {
-            // orWhere查询
-            $name = Str::snake(substr($method, 7));
-            array_unshift($args, $name);
-            return call_user_func_array([$this, 'orWhere'], $args);
-        } else if (strtolower(substr($method, 0, 5)) == 'where') {
-            // where查询
-            $name = Str::snake(substr($method, 5));
-            array_unshift($args, $name);
-            return call_user_func_array([$this, 'where'], $args);
+        $row = $rows->last();
+        $values = [];
+        foreach ($keys as $key) {
+            $lookup = $this->normalizeResultFieldKey($key);
+            $value = $this->readResultValue($row, $lookup);
+            if ($value === null) {
+                throw new QueryException('Missing or null chunk key: ' . $lookup);
+            }
+            $values[] = $value;
         }
 
-        throw new RuntimeException('method not exist:' . static::class . '->' . $method);
+        if ($previous !== null && array_map('strval', $values) === array_map('strval', $previous)) {
+            throw new QueryException('Missing or non-advancing chunk key');
+        }
+
+        return $values;
     }
 }

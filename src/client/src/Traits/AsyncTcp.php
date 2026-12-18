@@ -9,8 +9,9 @@ use Larmias\Client\Constants;
 use Larmias\Client\Runtime;
 use Larmias\Client\TcpClient;
 use Larmias\Contracts\Client\AsyncConnectionInterface;
-use SplQueue;
 use RuntimeException;
+use SplQueue;
+use stdClass;
 use Throwable;
 
 /**
@@ -20,15 +21,11 @@ trait AsyncTcp
 {
     protected AsyncConnection $asyncConn;
 
+    /** @var SplQueue<array<string, mixed>> */
     protected SplQueue $sendQueue;
 
-    /** @var array<int, array{match: callable|null, complete: callable}> Pending reads in registration order. */
+    /** @var array<int, array{match: null|callable, complete: callable}> Pending reads in registration order. */
     protected array $eventQueue = [];
-    private int $nextReadId = 0;
-
-    /** Buffered pull reads may arrive before the coroutine registers its next waiter. */
-    private ?SplQueue $received = null;
-    private bool $readEof = false;
 
     protected bool $isWait = false;
 
@@ -40,14 +37,37 @@ trait AsyncTcp
 
     protected bool $asyncSendFailed = false;
 
-    protected function asyncSend(string $data, array $options = []): int|false
+    private int $nextReadId = 0;
+
+    /**
+     * Buffered pull reads may arrive before the coroutine registers its next waiter.
+     * @var null|SplQueue<mixed>
+     */
+    private ?SplQueue $received = null;
+
+    private bool $readEof = false;
+
+    /**
+     * 当前连接是否已工作在异步模式。
+     * 模式在建立异步连接时确定，之后不再随协程上下文变化，
+     * 否则 send()/recv() 会与已注册的事件循环监听争抢同一个 socket。
+     */
+    public function isAsync(): bool
     {
-        if (!isset($this->sendQueue) || !$this->isConnected()) {
+        return isset($this->asyncConn);
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    protected function asyncSend(string $data, array $options = []): false|int
+    {
+        if (! isset($this->sendQueue) || ! $this->isConnected()) {
             return false;
         }
 
-        $rawData = (bool)($options['rawData'] ?? false);
-        if (!$rawData && $this->protocol) {
+        $rawData = (bool) ($options['rawData'] ?? false);
+        if (! $rawData && $this->protocol) {
             try {
                 $data = $this->protocol->pack($data);
             } catch (Throwable) {
@@ -72,14 +92,17 @@ trait AsyncTcp
         return $length;
     }
 
+    /**
+     * @param array<string, mixed> $options
+     */
     protected function asyncRecv(array $options = []): mixed
     {
         $match = $options['match'] ?? null;
-        if ($match !== null && !is_callable($match)) {
+        if ($match !== null && ! is_callable($match)) {
             throw new RuntimeException('The "match" option of recv() must be callable');
         }
 
-        if ($this->received !== null && !$this->received->isEmpty()) {
+        if ($this->received !== null && ! $this->received->isEmpty()) {
             [$found, $data] = $this->shiftReceived($match);
             if ($found) {
                 if (isset($options['success'])) {
@@ -89,12 +112,12 @@ trait AsyncTcp
                 return $data;
             }
         }
-        if (!isset($this->asyncConn) || ($this->received === null && !$this->isConnected())) {
+        if (! isset($this->asyncConn) || ($this->received === null && ! $this->isConnected())) {
             return $this->readEof ? '' : false;
         }
 
         $coroutine = Runtime::getCoroutine();
-        $isCo = $this->isCo() && !isset($options['success']);
+        $isCo = $this->isCo() && ! isset($options['success']);
         $result = null;
         if ($isCo) {
             $coId = $coroutine->id();
@@ -103,28 +126,33 @@ trait AsyncTcp
                 $coroutine->resume($coId);
             };
         } else {
-            $cb = $options['success'] ?? fn() => null;
+            $success = $options['success'] ?? null;
+            $cb = function (mixed $data) use ($success): void {
+                if ($success !== null) {
+                    $this->invokeRecvCallback($success, $data);
+                }
+            };
         }
 
         $id = $this->nextReadId++;
         $timer = Runtime::getTimer();
-        $timerId = null;
+        $timerRef = new stdClass();
+        $timerRef->id = null;
         $timedOut = false;
-        $complete = function (mixed $data) use ($id, $cb, $timer, &$timerId): void {
-            if (!isset($this->eventQueue[$id])) {
+        $complete = function (mixed $data) use ($id, $cb, $timer, $timerRef): void {
+            if (! $this->removeWaiter($id)) {
                 return;
             }
-            unset($this->eventQueue[$id]);
-            if ($timerId !== null) {
-                $timer->del($timerId);
+            if ($timerRef->id !== null) {
+                $timer->del((int) $timerRef->id);
             }
             $cb($data);
         };
         $this->eventQueue[$id] = ['match' => $match, 'complete' => $complete];
-        $timeout = (float)($options['timeout'] ?? $this->options['recv_timeout']);
+        $timeout = (float) ($options['timeout'] ?? $this->options['recv_timeout']);
         if ($timeout > 0 && $timer !== null) {
-            $timerId = $timer->after(max(1, (int)ceil($timeout * 1000)), static function () use ($complete, &$timerId, &$timedOut): void {
-                $timerId = null;
+            $timerRef->id = $timer->after(max(1, (int) ceil($timeout * 1000)), static function () use ($complete, $timerRef, &$timedOut): void {
+                $timerRef->id = null;
                 $timedOut = true;
                 $complete(false);
             });
@@ -135,11 +163,8 @@ trait AsyncTcp
                 $coroutine->yield();
             } finally {
                 // The scheduler can cancel a suspended read before data or timeout arrives.
-                if (isset($this->eventQueue[$id])) {
-                    unset($this->eventQueue[$id]);
-                    if ($timerId !== null) {
-                        $timer->del($timerId);
-                    }
+                if ($this->removeWaiter($id) && $timerRef->id !== null) {
+                    $timer->del((int) $timerRef->id);
                 }
             }
             if ($timedOut && $this->received !== null) {
@@ -152,7 +177,7 @@ trait AsyncTcp
 
     protected function initAsyncConnection(): void
     {
-        if (!$this->shouldUseAsync()) {
+        if (! $this->shouldUseAsync()) {
             return;
         }
 
@@ -160,7 +185,7 @@ trait AsyncTcp
         $this->cleanupAsyncConnection();
 
         $this->sendQueue = new SplQueue();
-        $this->received = !empty($this->options['buffered_recv']) ? new SplQueue() : null;
+        $this->received = ! empty($this->options['buffered_recv']) ? new SplQueue() : null;
         $this->readEof = false;
         $this->eventQueue = [];
         $this->isWait = false;
@@ -171,15 +196,17 @@ trait AsyncTcp
             'read_buffer_size' => 0,
         ]);
 
-        $this->asyncConn = AsyncConnection::make(Runtime::getEventLoop(), $this->socket)->setOptions([
+        $connection = AsyncConnection::make(Runtime::getEventLoop(), $this->socket);
+        $connection->setOptions([
             'protocol' => $this->options['protocol'],
             'max_package_size' => $this->options['max_package_size'] ?? 0,
         ]);
+        $this->asyncConn = $connection;
 
         $this->asyncConn->on(AsyncConnectionInterface::ON_DATA, function (mixed $data): void {
             // 按注册顺序找第一个匹配的等待者；没有匹配器时等价于“最早的等待者拿下一帧”
             foreach ($this->eventQueue as $waiter) {
-                if ($waiter['match'] !== null && !$this->isMatched($waiter['match'], $data)) {
+                if ($waiter['match'] !== null && ! $this->isMatched($waiter['match'], $data)) {
                     continue;
                 }
                 ($waiter['complete'])($data);
@@ -210,30 +237,30 @@ trait AsyncTcp
         });
 
         $this->asyncConn->on(AsyncConnection::ON_CLOSE, function (): void {
-            if (!$this->suppressCloseEvent) {
+            if (! $this->suppressCloseEvent) {
                 $this->destroy(false);
             }
         });
 
         $timer = Runtime::getTimer();
         // 只有开启发送门控时才需要重试定时器；否则 asyncSend() 已经同步冲刷，空转的 1ms tick 纯属浪费
-        if ($timer && $this->received === null && (bool)$this->options['sync_notify']) {
-            $this->sendTimerId = $timer->tick(1, fn() => $this->flushSendQueue());
+        if ($timer && $this->received === null && (bool) $this->options['sync_notify']) {
+            $this->sendTimerId = $timer->tick(1, fn () => $this->flushSendQueue());
         }
     }
 
     /**
-     * 按写缓冲排空节奏投递发送队列
+     * 按写缓冲排空节奏投递发送队列.
      * @param bool $force 忽略写缓冲门控，把队列全部交给底层连接（关闭前使用，否则排队的数据会被丢弃）
      */
     protected function flushSendQueue(bool $force = false): void
     {
-        if (!isset($this->sendQueue, $this->asyncConn) || !$this->isConnected()) {
+        if (! isset($this->sendQueue, $this->asyncConn) || ! $this->isConnected()) {
             return;
         }
 
-        $sync = !$force && (bool)$this->options['sync_notify'];
-        while (!$this->sendQueue->isEmpty()) {
+        $sync = ! $force && (bool) $this->options['sync_notify'];
+        while (! $this->sendQueue->isEmpty()) {
             if ($sync && $this->isWait) {
                 return;
             }
@@ -255,12 +282,12 @@ trait AsyncTcp
                 return;
             }
 
-            $this->isWait = $sync && isset($this->asyncConn) && $this->asyncConn->hasPendingWrites();
+            $this->isWait = $sync && $this->asyncConn->hasPendingWrites();
         }
     }
 
     /**
-     * 异步发送不可恢复错误：只通知一次、关闭连接并唤醒挂起的接收者
+     * 异步发送不可恢复错误：只通知一次、关闭连接并唤醒挂起的接收者.
      */
     protected function handleAsyncSendFailure(Throwable $e): void
     {
@@ -279,7 +306,7 @@ trait AsyncTcp
     }
 
     /**
-     * 连接关闭时唤醒所有挂起的接收者
+     * 连接关闭时唤醒所有挂起的接收者.
      */
     protected function notifyPendingRecv(mixed $data = false): void
     {
@@ -288,6 +315,21 @@ trait AsyncTcp
                 ($waiter['complete'])($data);
             } catch (Throwable) {
                 // 清理阶段不能因为单个回调异常而中断
+            }
+        }
+    }
+
+    /**
+     * 异步回调抛出的异常不能进入协议解析路径，否则会被误判成非法帧导致断连.
+     */
+    protected function invokeRecvCallback(callable $callback, mixed $data): void
+    {
+        try {
+            $callback($data);
+        } catch (Throwable $e) {
+            try {
+                $this->fireEvent(Constants::EVENT_ERROR, $e);
+            } catch (Throwable) {
             }
         }
     }
@@ -336,7 +378,7 @@ trait AsyncTcp
     }
 
     /**
-     * 退回同步模式：注销事件循环监听并唤醒挂起的读取者，但保留底层连接
+     * 退回同步模式：注销事件循环监听并唤醒挂起的读取者，但保留底层连接.
      */
     protected function detachAsyncConnection(): void
     {
@@ -350,7 +392,8 @@ trait AsyncTcp
         $this->notifyPendingRecv(false);
         // 已收未取的数据要转存到同步队列，否则退回同步模式后这些帧会丢失
         if ($this->received !== null) {
-            while (!$this->received->isEmpty()) {
+            $count = $this->received->count();
+            for ($i = 0; $i < $count; ++$i) {
                 $this->dataQueue->enqueue($this->received->dequeue());
             }
         }
@@ -362,16 +405,6 @@ trait AsyncTcp
     protected function isCo(): bool
     {
         return Runtime::isCo();
-    }
-
-    /**
-     * 当前连接是否已工作在异步模式。
-     * 模式在建立异步连接时确定，之后不再随协程上下文变化，
-     * 否则 send()/recv() 会与已注册的事件循环监听争抢同一个 socket。
-     */
-    public function isAsync(): bool
-    {
-        return isset($this->asyncConn);
     }
 
     /**
@@ -389,8 +422,7 @@ trait AsyncTcp
     }
 
     /**
-     * 从缓冲队列取出第一帧匹配的数据，其余帧保持原有顺序
-     * @param callable|null $match
+     * 从缓冲队列取出第一帧匹配的数据，其余帧保持原有顺序.
      * @return array{0: bool, 1: mixed}
      */
     private function shiftReceived(?callable $match): array
@@ -406,9 +438,10 @@ trait AsyncTcp
         $pending = [];
         $matched = null;
         $found = false;
-        while (!$this->received->isEmpty()) {
+        $count = $this->received->count();
+        for ($i = 0; $i < $count; ++$i) {
             $item = $this->received->dequeue();
-            if (!$found && $this->isMatched($match, $item)) {
+            if (! $found && $this->isMatched($match, $item)) {
                 $matched = $item;
                 $found = true;
                 continue;
@@ -420,5 +453,15 @@ trait AsyncTcp
         }
 
         return [$found, $matched];
+    }
+
+    private function removeWaiter(int $id): bool
+    {
+        if (! isset($this->eventQueue[$id])) {
+            return false;
+        }
+        unset($this->eventQueue[$id]);
+
+        return true;
     }
 }

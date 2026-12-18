@@ -20,39 +20,36 @@ use function is_string;
 use function str_contains;
 
 /**
- * 模型常用便捷方法
+ * 模型常用便捷方法.
  *
  * @mixin Model
  */
 trait ModelHelpers
 {
     /**
-     * 最近一次保存产生的变更
-     * @var array
+     * 最近一次保存产生的变更.
+     * @var array<mixed>
      */
     protected array $changes = [];
 
     /**
-     * 是否是本次插入创建
-     * @var bool
+     * 是否是本次插入创建.
      */
     protected bool $wasRecentlyCreated = false;
 
     /**
-     * 已解析的表名缓存
-     * @var string|null
+     * 已解析的表名缓存.
      */
     protected ?string $resolvedTable = null;
 
     /**
-     * 按条件查询，不存在则创建
-     * @param array $attributes
-     * @param array $values
-     * @return static
+     * 按条件查询，不存在则创建.
+     * @param array<mixed> $attributes
+     * @param array<mixed> $values
      */
     public static function firstOrCreate(array $attributes = [], array $values = []): static
     {
-        /** @var static|null $instance */
+        /** @var null|static $instance */
         $instance = static::query()->where($attributes)->first();
 
         if ($instance === null) {
@@ -66,14 +63,13 @@ trait ModelHelpers
     }
 
     /**
-     * 按条件查询，不存在则返回未保存实例
-     * @param array $attributes
-     * @param array $values
-     * @return static
+     * 按条件查询，不存在则返回未保存实例.
+     * @param array<mixed> $attributes
+     * @param array<mixed> $values
      */
     public static function firstOrNew(array $attributes = [], array $values = []): static
     {
-        /** @var static|null $instance */
+        /** @var null|static $instance */
         $instance = static::query()->where($attributes)->first();
 
         if ($instance !== null) {
@@ -87,14 +83,13 @@ trait ModelHelpers
     }
 
     /**
-     * 按条件更新，不存在则创建
-     * @param array $attributes
-     * @param array $values
-     * @return static
+     * 按条件更新，不存在则创建.
+     * @param array<mixed> $attributes
+     * @param array<mixed> $values
      */
     public static function updateOrCreate(array $attributes, array $values = []): static
     {
-        /** @var static|null $instance */
+        /** @var null|static $instance */
         $instance = static::query()->where($attributes)->first();
 
         if ($instance === null) {
@@ -110,8 +105,7 @@ trait ModelHelpers
     }
 
     /**
-     * 重新从数据库加载当前模型
-     * @return static
+     * 重新从数据库加载当前模型.
      */
     public function refresh(): static
     {
@@ -136,8 +130,7 @@ trait ModelHelpers
     }
 
     /**
-     * 获取数据库中的最新实例
-     * @return static|null
+     * 获取数据库中的最新实例.
      */
     public function fresh(): ?static
     {
@@ -147,19 +140,17 @@ trait ModelHelpers
             return null;
         }
 
-        /** @var static|null $model */
         $model = $this->newQuery()->where($this->getPrimaryKey(), $value)->first();
 
-        return $model;
+        return $model instanceof static ? $model : null;
     }
 
     /**
-     * 保存并同步关联
-     * @return bool
+     * 保存并同步关联.
      */
     public function push(): bool
     {
-        if (!$this->save()) {
+        if (! $this->save()) {
             return false;
         }
 
@@ -169,7 +160,7 @@ trait ModelHelpers
             }
 
             if ($relation instanceof Model) {
-                if (!$relation->push()) {
+                if (! $relation->push()) {
                     return false;
                 }
                 continue;
@@ -177,7 +168,7 @@ trait ModelHelpers
 
             if ($relation instanceof CollectionInterface) {
                 foreach ($relation as $model) {
-                    if ($model instanceof Model && !$model->push()) {
+                    if ($model instanceof Model && ! $model->push()) {
                         return false;
                     }
                 }
@@ -188,8 +179,7 @@ trait ModelHelpers
     }
 
     /**
-     * 当前模型是否已持久化（不查库）
-     * @return bool
+     * 当前模型是否已持久化（不查库）.
      */
     public function exists(): bool
     {
@@ -197,8 +187,7 @@ trait ModelHelpers
     }
 
     /**
-     * 当前是否已创建
-     * @return bool
+     * 当前是否已创建.
      */
     public function wasRecentlyCreated(): bool
     {
@@ -206,8 +195,8 @@ trait ModelHelpers
     }
 
     /**
-     * 未保存的变更数据
-     * @return array
+     * 未保存的变更数据.
+     * @return array<mixed>
      */
     public function getDirty(): array
     {
@@ -215,8 +204,8 @@ trait ModelHelpers
     }
 
     /**
-     * 最近一次保存的变更数据
-     * @return array
+     * 最近一次保存的变更数据.
+     * @return array<mixed>
      */
     public function getChanges(): array
     {
@@ -224,9 +213,8 @@ trait ModelHelpers
     }
 
     /**
-     * 是否有未保存的变更
-     * @param array|null $attributes
-     * @return bool
+     * 是否有未保存的变更.
+     * @param null|array<mixed> $attributes
      */
     public function isDirty(?array $attributes = null): bool
     {
@@ -234,19 +222,17 @@ trait ModelHelpers
     }
 
     /**
-     * 是否没有未保存的变更
-     * @param array|null $attributes
-     * @return bool
+     * 是否没有未保存的变更.
+     * @param null|array<mixed> $attributes
      */
     public function isClean(?array $attributes = null): bool
     {
-        return !$this->isDirty($attributes);
+        return ! $this->isDirty($attributes);
     }
 
     /**
-     * 最近一次保存是否修改了指定字段
-     * @param array|null $attributes
-     * @return bool
+     * 最近一次保存是否修改了指定字段.
+     * @param null|array<mixed> $attributes
      */
     public function wasChanged(?array $attributes = null): bool
     {
@@ -254,15 +240,12 @@ trait ModelHelpers
     }
 
     /**
-     * 自增字段
-     * @param string $column
-     * @param int|float $amount
-     * @param array $extra
-     * @return int
+     * 自增字段.
+     * @param array<mixed> $extra
      */
-    public function increment(string $column, int|float $amount = 1, array $extra = []): int
+    public function increment(string $column, float|int $amount = 1, array $extra = []): int
     {
-        $result = $this->newQuery()->incr($column, (float)$amount)->update($extra ?: null);
+        $result = $this->newQuery()->incr($column, (float) $amount)->update($extra ?: null);
 
         if ($result > 0) {
             $this->setDataValue($column, ($this->getDataValue($column) ?? 0) + $amount);
@@ -279,15 +262,12 @@ trait ModelHelpers
     }
 
     /**
-     * 自减字段
-     * @param string $column
-     * @param int|float $amount
-     * @param array $extra
-     * @return int
+     * 自减字段.
+     * @param array<mixed> $extra
      */
-    public function decrement(string $column, int|float $amount = 1, array $extra = []): int
+    public function decrement(string $column, float|int $amount = 1, array $extra = []): int
     {
-        $result = $this->newQuery()->decr($column, (float)$amount)->update($extra ?: null);
+        $result = $this->newQuery()->decr($column, (float) $amount)->update($extra ?: null);
 
         if ($result > 0) {
             $this->setDataValue($column, ($this->getDataValue($column) ?? 0) - $amount);
@@ -304,9 +284,8 @@ trait ModelHelpers
     }
 
     /**
-     * 统计关联数量并写入属性
-     * @param array|string $relations
-     * @return static
+     * 统计关联数量并写入属性.
+     * @param array<mixed>|string $relations
      */
     public function loadCount(array|string $relations): static
     {
@@ -319,7 +298,7 @@ trait ModelHelpers
             $alias = is_string($key) ? $value : Str::snake($path) . '_count';
             $count = 0;
 
-            if ($this->getPrimaryValue() !== null && !str_contains($path, '.')) {
+            if ($this->getPrimaryValue() !== null && ! str_contains($path, '.')) {
                 $relation = $this->{$path}();
 
                 if ($relation instanceof Relation) {
@@ -334,19 +313,16 @@ trait ModelHelpers
     }
 
     /**
-     * 不触发事件保存
-     * @param array $data
-     * @return bool
+     * 不触发事件保存.
+     * @param array<mixed> $data
      */
     public function saveQuietly(array $data = []): bool
     {
-        return $this->withoutEvents(fn() => $this->save($data));
+        return $this->withoutEvents(fn () => $this->save($data));
     }
 
     /**
-     * 在无事件模式下执行
-     * @param Closure $callback
-     * @return mixed
+     * 在无事件模式下执行.
      */
     public function withoutEvents(Closure $callback): mixed
     {
@@ -361,8 +337,7 @@ trait ModelHelpers
     }
 
     /**
-     * 获取表名
-     * @return string
+     * 获取表名.
      */
     public function getTable(): string
     {
@@ -370,18 +345,17 @@ trait ModelHelpers
             return $this->table;
         }
 
-        return $this->resolvedTable ??= (string)$this->newQuery()->getTable();
+        return $this->resolvedTable ??= (string) $this->newQuery()->getTable();
     }
 
     /**
-     * @param array $data
-     * @param array|null $attributes
-     * @return bool
+     * @param array<mixed> $data
+     * @param null|array<mixed> $attributes
      */
     protected function checkKeys(array $data, ?array $attributes = null): bool
     {
         if ($attributes === null) {
-            return !empty($data);
+            return ! empty($data);
         }
 
         foreach ($attributes as $key) {
@@ -394,16 +368,16 @@ trait ModelHelpers
     }
 
     /**
-     * @param array $attributes
-     * @return array
+     * @param array<mixed> $attributes
+     * @return array<mixed>
      */
     protected function flattenAttributes(array $attributes): array
     {
         $result = [];
 
         foreach ($attributes as $attribute) {
-            foreach ((array)$attribute as $item) {
-                if (!in_array($item, $result, true)) {
+            foreach ((array) $attribute as $item) {
+                if (! in_array($item, $result, true)) {
                     $result[] = $item;
                 }
             }

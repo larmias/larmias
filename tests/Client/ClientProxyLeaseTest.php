@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace LarmiasTest\Client;
 
 use Closure;
+use Larmias\Client\Pool\TcpClientConnection;
 use Larmias\Client\Proxy\TcpClient as ClientProxy;
+use Larmias\Client\TcpClient;
 use Larmias\Contracts\ContainerInterface;
 use Larmias\Contracts\ContextInterface;
 use Larmias\Contracts\Coroutine\CoroutineCallableInterface;
@@ -142,6 +144,135 @@ class ClientProxyLeaseTest extends TestCase
         self::assertCount(1, $pool->released, '自动租约 consume 后兜底不能重复归还');
     }
 
+    public function testAsyncCallbackRecvKeepsLeaseUntilCallbackCompletes(): void
+    {
+        [$proxy, $pool, $coroutine, $stub, $connection] = $this->makeDeferredProxy();
+
+        self::assertSame(4, $proxy->send('req'));
+        self::assertCount(0, $pool->released);
+        $received = [];
+        self::assertNull($proxy->recv(['success' => static function (mixed $data) use (&$received): void {
+            $received[] = $data;
+        }]));
+        self::assertCount(0, $pool->released, '响应到达前不能归还连接');
+        self::assertFalse($connection->reset(), '等待响应期间连接不能视为空闲');
+
+        $stub->lastRecvOptions()['success']('resp');
+
+        self::assertSame(['resp'], $received);
+        self::assertCount(1, $pool->released, '回调完成后只能归还一次');
+        self::assertTrue($connection->reset());
+        $coroutine->flush();
+        self::assertCount(1, $pool->released, '协程结束兜底不能重复归还');
+    }
+
+    public function testAsyncCallbackTimeoutMarksConnectionBroken(): void
+    {
+        [$proxy, $pool, , $stub, $connection] = $this->makeDeferredProxy();
+
+        $proxy->send('req');
+        $received = [];
+        $proxy->recv(['success' => static function (mixed $data) use (&$received): void {
+            $received[] = $data;
+        }]);
+        $stub->lastRecvOptions()['success'](false);
+
+        self::assertSame([false], $received);
+        self::assertCount(1, $pool->released);
+        self::assertTrue($stub->closedCalled, '回调读取超时后必须销毁脏连接');
+        self::assertFalse($connection->reset());
+    }
+
+    public function testAsyncSendAndRecvCallbackUsesDeferredLease(): void
+    {
+        [$proxy, $pool, , $stub] = $this->makeDeferredProxy();
+
+        $received = [];
+        self::assertNull($proxy->sendAndRecv('req', ['success' => static function (mixed $data) use (&$received): void {
+            $received[] = $data;
+        }]));
+        self::assertCount(0, $pool->released);
+
+        $stub->lastRecvOptions()['success']('resp');
+
+        self::assertSame(['resp'], $received);
+        self::assertCount(1, $pool->released);
+    }
+
+    public function testExplicitUseLeaseNotDoubleReleasedByDeferredCallback(): void
+    {
+        [$proxy, $pool, , $stub] = $this->makeDeferredProxy();
+        $received = [];
+        $captured = null;
+
+        $proxy->use(static function () use ($proxy, $stub, &$captured, &$received): void {
+            $proxy->send('req');
+            $proxy->recv(['success' => static function (mixed $data) use (&$received): void {
+                $received[] = $data;
+            }]);
+            $captured = $stub->lastRecvOptions()['success'];
+        });
+        self::assertCount(1, $pool->released, 'use() 退出时归还一次显式租约');
+
+        $captured('late');
+        self::assertSame(['late'], $received);
+        self::assertCount(1, $pool->released, '回调完成不能再释放显式租约');
+    }
+
+    public function testCoroutineFallbackDoesNotDoubleReleaseDeferredLease(): void
+    {
+        [$proxy, $pool, $coroutine, $stub] = $this->makeDeferredProxy();
+
+        $proxy->send('req');
+        $received = [];
+        $proxy->recv(['success' => static function (mixed $data) use (&$received): void {
+            $received[] = $data;
+        }]);
+        $captured = $stub->lastRecvOptions()['success'];
+
+        $coroutine->flush();
+        self::assertCount(1, $pool->released, '协程结束兜底归还一次');
+
+        $captured('resp');
+        self::assertSame(['resp'], $received);
+        self::assertCount(1, $pool->released, '回调完成不能重复归还');
+    }
+
+    public function testSynchronousBufferedCallbackReleasesLeaseImmediately(): void
+    {
+        [$proxy, $pool, , $stub] = $this->makeDeferredProxy();
+        $stub->completeSynchronously = true;
+        $stub->syncResult = 'immediate';
+        $received = [];
+
+        self::assertNull($proxy->recv(['success' => static function (mixed $data) use (&$received): void {
+            $received[] = $data;
+        }]));
+
+        self::assertSame(['immediate'], $received);
+        self::assertCount(1, $pool->released);
+    }
+
+    private function makeDeferredProxy(): array
+    {
+        $stub = new DeferredLeaseTcpClientStub();
+        $connection = new DeferredLeaseConnection($stub);
+        $pool = new ClientLeasePool([$connection]);
+        $coroutine = new ClientLeaseCoroutine();
+        $context = new ClientLeaseContext();
+        $container = $this->createMock(ContainerInterface::class);
+        $container->method('get')->willReturnCallback(
+            static fn (string $id): mixed => match ($id) {
+                ContextInterface::class => $context,
+                CoroutineInterface::class => $coroutine,
+                default => null,
+            }
+        );
+        $proxy = new DeferredClientProxyDouble($container, $pool);
+
+        return [$proxy, $pool, $coroutine, $stub, $connection];
+    }
+
     private function makeProxy(
         ClientLeasePool $pool,
         array $policies = [],
@@ -159,6 +290,113 @@ class ClientProxyLeaseTest extends TestCase
         );
 
         return new ClientLeaseProxyDouble($container, $pool, $policies);
+    }
+}
+
+class DeferredClientProxyDouble extends ClientProxy
+{
+    public function __construct(ContainerInterface $container, private PoolInterface $testPool)
+    {
+        parent::__construct($container, ['pool' => []]);
+    }
+
+    protected function makePool(array $poolOptions, array $config): PoolInterface
+    {
+        return $this->testPool;
+    }
+}
+
+class DeferredLeaseTcpClientStub extends TcpClient
+{
+    public array $recvOptions = [];
+
+    public bool $connected = true;
+
+    public bool $idle = true;
+
+    public bool $closedCalled = false;
+
+    public bool $completeSynchronously = false;
+
+    public mixed $syncResult = null;
+
+    public function __construct()
+    {
+    }
+
+    public function __destruct()
+    {
+    }
+
+    public function isAsync(): bool
+    {
+        return true;
+    }
+
+    public function isConnected(): bool
+    {
+        return $this->connected;
+    }
+
+    public function isIdle(): bool
+    {
+        return $this->idle;
+    }
+
+    public function send(string $data, array $options = []): int|false
+    {
+        return 4;
+    }
+
+    public function recv(array $options = []): mixed
+    {
+        $this->recvOptions[] = $options;
+        if ($this->completeSynchronously && isset($options['success'])) {
+            $options['success']($this->syncResult);
+        }
+        return null;
+    }
+
+    public function sendAndRecv(string $data, array $options = []): mixed
+    {
+        if ($this->send($data, $options) === false) {
+            return false;
+        }
+        return $this->recv($options);
+    }
+
+    public function close(): bool
+    {
+        $this->closedCalled = true;
+        $this->connected = false;
+        return true;
+    }
+
+    public function destroy(bool $destroy = true): bool
+    {
+        $this->closedCalled = true;
+        $this->connected = false;
+        return true;
+    }
+
+    public function lastRecvOptions(): array
+    {
+        $options = end($this->recvOptions);
+        return $options === false ? [] : $options;
+    }
+}
+
+class DeferredLeaseConnection extends TcpClientConnection
+{
+    public function __construct(TcpClient $client)
+    {
+        parent::__construct([]);
+        $this->client = $client;
+    }
+
+    public function connect(): bool
+    {
+        return true;
     }
 }
 

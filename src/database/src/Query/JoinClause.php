@@ -4,18 +4,13 @@ declare(strict_types=1);
 
 namespace Larmias\Database\Query;
 
-use Larmias\Database\Query\Contracts\JoinClauseInterface;
 use Closure;
+use Larmias\Database\Query\Contracts\JoinClauseInterface;
 
 class JoinClause extends Query implements JoinClauseInterface
 {
     /**
-     * JOIN ON
-     * @param mixed $field
-     * @param mixed $op
-     * @param mixed $value
-     * @param string $logic
-     * @return static
+     * JOIN ON.
      */
     public function on(mixed $field, mixed $op = null, mixed $value = null, string $logic = 'AND'): static
     {
@@ -27,11 +22,7 @@ class JoinClause extends Query implements JoinClauseInterface
     }
 
     /**
-     * JOIN OR ON
-     * @param mixed $field
-     * @param mixed $op
-     * @param mixed $value
-     * @return static
+     * JOIN OR ON.
      */
     public function orOn(mixed $field, mixed $op = null, mixed $value = null): static
     {

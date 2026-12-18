@@ -47,8 +47,8 @@ class BaseQueryWriteTest extends TestCase
         $connection->shouldReceive('syncSequence')->once()->with('users', 'id');
 
         $this->assertSame(2, $this->newQuery($connection)->table('users')->insertAll([
-            ['name' => 'generated'],
-            ['id' => 700, 'name' => 'explicit'],
+            ['id' => null, 'name' => 'generated'],
+            ['name' => 'explicit', 'id' => 700],
         ]));
     }
 

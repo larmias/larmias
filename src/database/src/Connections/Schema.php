@@ -42,14 +42,12 @@ class Schema
     public const TYPE_DATE = 'date';
 
     /**
-     * @var array
+     * @var array<mixed>
      */
     public static array $cache = [];
 
     /**
-     * 清理表结构缓存
-     * @param string|null $key
-     * @return void
+     * 清理表结构缓存.
      */
     public static function flush(?string $key = null): void
     {
@@ -62,14 +60,12 @@ class Schema
     }
 
     /**
-     * 获取字段类型
-     * @param string $type
-     * @return string
+     * 获取字段类型.
      */
     public static function getFieldType(string $type): string
     {
         $result = 'string';
-        if (0 === stripos($type, 'set') || 0 === stripos($type, 'enum')) {
+        if (stripos($type, 'set') === 0 || stripos($type, 'enum') === 0) {
             $result = self::TYPE_STRING;
         } elseif (preg_match('/(double|float|decimal|real|numeric)/is', $type)) {
             $result = self::TYPE_FLOAT;
@@ -77,11 +73,11 @@ class Schema
             $result = self::TYPE_INT;
         } elseif (preg_match('/bool/is', $type)) {
             $result = self::TYPE_BOOL;
-        } elseif (0 === stripos($type, 'timestamp')) {
+        } elseif (stripos($type, 'timestamp') === 0) {
             $result = self::TYPE_TIMESTAMP;
-        } elseif (0 === stripos($type, 'datetime')) {
+        } elseif (stripos($type, 'datetime') === 0) {
             $result = self::TYPE_DATETIME;
-        } elseif (0 === stripos($type, 'date')) {
+        } elseif (stripos($type, 'date') === 0) {
             $result = self::TYPE_DATE;
         }
 

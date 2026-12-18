@@ -12,10 +12,7 @@ use Larmias\Facade\AbstractFacade;
  */
 class Db extends AbstractFacade
 {
-    /**
-     * @return string|object
-     */
-    public static function getFacadeAccessor(): string|object
+    public static function getFacadeAccessor(): object|string
     {
         return DbManagerInterface::class;
     }

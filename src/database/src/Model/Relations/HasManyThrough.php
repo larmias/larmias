@@ -11,7 +11,7 @@ use function array_key_first;
 use function is_array;
 
 /**
- * 远程一对多关联（父模型 → 中间模型 → 关联模型）
+ * 远程一对多关联（父模型 → 中间模型 → 关联模型）.
  *
  * 例：Country hasManyThrough Post through User
  * SQL: posts join users on users.id = posts.user_id where users.country_id = ?
@@ -19,33 +19,27 @@ use function is_array;
 class HasManyThrough extends Relation
 {
     /**
-     * 预载入时回填父键的字段别名
+     * 预载入时回填父键的字段别名.
      * @var string
      */
     public const THROUGH_KEY = '__through_key';
 
     /**
-     * 中间表别名序号
-     * @var int
+     * 中间表别名序号.
      */
     protected static int $throughSequence = 0;
 
     /**
-     * 中间模型表名缓存
-     * @var string|null
+     * 中间模型表名缓存.
      */
     protected ?string $throughTable = null;
 
     /**
-     * 中间表 SQL 别名
-     * @var string
+     * 中间表 SQL 别名.
      */
     protected string $throughAlias;
 
     /**
-     * @param Model $parent
-     * @param string $modelClass
-     * @param string $throughClass
      * @param string $firstKey 中间表指向父模型的外键
      * @param string $secondKey 关联表指向中间模型的外键
      * @param string $localKey 父模型本地键
@@ -67,7 +61,6 @@ class HasManyThrough extends Relation
 
     /**
      * 父模型关联键值
-     * @return mixed
      */
     public function getParentKeyValue(): mixed
     {
@@ -75,46 +68,7 @@ class HasManyThrough extends Relation
     }
 
     /**
-     * 构建关联查询（join 中间表）
-     * @return void
-     */
-    protected function initQuery(): void
-    {
-        $relatedRef = $this->getRelatedReference();
-        if ($this->relatedAlias !== null) {
-            $this->applyRelatedAlias($this->query);
-        }
-
-        $this->query->join(
-            [$this->getThroughTable() => $this->throughAlias],
-            [$this->throughAlias . '.' . $this->secondLocalKey, $relatedRef . '.' . $this->secondKey]
-        );
-
-        if (empty($this->query->getOptions()['field'])) {
-            $this->query->field($relatedRef . '.*');
-        }
-    }
-
-    /**
-     * 父键约束
-     * @return void
-     */
-    protected function addConstraints(): void
-    {
-        $value = $this->getParentKeyValue();
-
-        if ($value === null) {
-            $this->query->setOptions(['empty_relation' => true], true);
-            return;
-        }
-
-        $this->query->where($this->throughAlias . '.' . $this->firstKey, $value);
-    }
-
-    /**
      * 预载入约束
-     * @param CollectionInterface $models
-     * @return void
      */
     public function addEagerConstraints(CollectionInterface $models): void
     {
@@ -132,11 +86,8 @@ class HasManyThrough extends Relation
     }
 
     /**
-     * 回填预载入结果
-     * @param array $models
-     * @param CollectionInterface $results
-     * @param string $relation
-     * @return void
+     * 回填预载入结果.
+     * @param array<mixed> $models
      */
     public function match(array $models, CollectionInterface $results, string $relation): void
     {
@@ -157,19 +108,7 @@ class HasManyThrough extends Relation
     }
 
     /**
-     * 存在性查询列
-     * @param string $outerTable
-     * @return array
-     */
-    protected function getExistenceColumns(string $outerTable): array
-    {
-        return [$this->throughAlias . '.' . $this->firstKey, $outerTable . '.' . $this->localKey];
-    }
-
-    /**
-     * 设置关联表别名（自关联场景）
-     * @param string $alias
-     * @return static
+     * 设置关联表别名（自关联场景）.
      */
     public function setRelatedAlias(string $alias): static
     {
@@ -187,8 +126,7 @@ class HasManyThrough extends Relation
     }
 
     /**
-     * 获取关联数据
-     * @return mixed
+     * 获取关联数据.
      */
     public function getRelation(): mixed
     {
@@ -200,8 +138,7 @@ class HasManyThrough extends Relation
     }
 
     /**
-     * 中间模型表名
-     * @return string
+     * 中间模型表名.
      */
     public function getThroughTable(): string
     {
@@ -209,7 +146,7 @@ class HasManyThrough extends Relation
             $table = $this->newThroughModel()->newQuery()->getTable();
 
             if (is_array($table)) {
-                $table = (string)array_key_first($table);
+                $table = (string) array_key_first($table);
             }
 
             $this->throughTable = $table;
@@ -219,9 +156,8 @@ class HasManyThrough extends Relation
     }
 
     /**
-     * 实例化中间模型
-     * @param array $data
-     * @return Model
+     * 实例化中间模型.
+     * @param array<mixed> $data
      */
     public function newThroughModel(array $data = []): Model
     {
@@ -229,8 +165,51 @@ class HasManyThrough extends Relation
     }
 
     /**
+     * 构建关联查询（join 中间表）.
+     */
+    protected function initQuery(): void
+    {
+        $relatedRef = $this->getRelatedReference();
+        if ($this->relatedAlias !== null) {
+            $this->applyRelatedAlias($this->query);
+        }
+
+        $this->query->join(
+            [$this->getThroughTable() => $this->throughAlias],
+            [$this->throughAlias . '.' . $this->secondLocalKey, $relatedRef . '.' . $this->secondKey]
+        );
+
+        if (empty($this->query->getOptions()['field'])) {
+            $this->query->field($relatedRef . '.*');
+        }
+    }
+
+    /**
+     * 父键约束
+     */
+    protected function addConstraints(): void
+    {
+        $value = $this->getParentKeyValue();
+
+        if ($value === null) {
+            $this->query->setOptions(['empty_relation' => true], true);
+            return;
+        }
+
+        $this->query->where($this->throughAlias . '.' . $this->firstKey, $value);
+    }
+
+    /**
+     * 存在性查询列.
+     * @return array<mixed>
+     */
+    protected function getExistenceColumns(string $outerTable): array
+    {
+        return [$this->throughAlias . '.' . $this->firstKey, $outerTable . '.' . $this->localKey];
+    }
+
+    /**
      * 是否是一对一
-     * @return bool
      */
     protected function isOne(): bool
     {
@@ -238,8 +217,7 @@ class HasManyThrough extends Relation
     }
 
     /**
-     * 使用新别名重建查询（保留已应用的查询条件）
-     * @return void
+     * 使用新别名重建查询（保留已应用的查询条件）.
      */
     protected function rebuildQuery(): void
     {
@@ -249,7 +227,7 @@ class HasManyThrough extends Relation
         $this->initQuery();
 
         foreach (['where', 'having', 'group', 'order', 'limit', 'offset', 'union'] as $key) {
-            if (!empty($options[$key])) {
+            if (! empty($options[$key])) {
                 $this->query->setOptions([$key => $options[$key]], true);
             }
         }

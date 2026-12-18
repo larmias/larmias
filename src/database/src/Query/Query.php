@@ -4,20 +4,19 @@ declare(strict_types=1);
 
 namespace Larmias\Database\Query;
 
+use Larmias\Collection\Collection;
+use Larmias\Contracts\CollectionInterface;
 use Larmias\Database\Exceptions\ResourceNotFoundException;
 use Larmias\Database\Query\Contracts\QueryInterface;
-use Larmias\Contracts\CollectionInterface;
-use Larmias\Collection\Collection;
 use Throwable;
-use function sprintf;
-use function Larmias\Collection\data_get;
+
 use function Larmias\Support\throw_if;
+use function sprintf;
 
 class Query extends BaseQuery implements QueryInterface
 {
     /**
-     * 获取数据集合
-     * @return CollectionInterface
+     * 获取数据集合.
      */
     public function get(): CollectionInterface
     {
@@ -25,8 +24,8 @@ class Query extends BaseQuery implements QueryInterface
     }
 
     /**
-     * 获取第一条数据
-     * @return array|null
+     * 获取第一条数据.
+     * @return null|array<mixed>
      */
     public function first(): ?array
     {
@@ -34,8 +33,8 @@ class Query extends BaseQuery implements QueryInterface
     }
 
     /**
-     * 获取第一条数据 查询失败抛出异常
-     * @return array
+     * 获取第一条数据 查询失败抛出异常.
+     * @return array<mixed>
      * @throws ResourceNotFoundException|Throwable
      */
     public function firstOrFail(): array
@@ -52,9 +51,8 @@ class Query extends BaseQuery implements QueryInterface
     }
 
     /**
-     * 根据主键查询数据
-     * @param int|string $id
-     * @return array|null
+     * 根据主键查询数据.
+     * @return null|array<mixed>
      */
     public function find(int|string $id): ?array
     {
@@ -62,9 +60,8 @@ class Query extends BaseQuery implements QueryInterface
     }
 
     /**
-     * 根据主键查询数据 查询失败抛出异常
-     * @param int|string $id
-     * @return array
+     * 根据主键查询数据 查询失败抛出异常.
+     * @return array<mixed>
      * @throws ResourceNotFoundException|Throwable
      */
     public function findOrFail(int|string $id): array
@@ -82,9 +79,6 @@ class Query extends BaseQuery implements QueryInterface
 
     /**
      * 查询单列值
-     * @param string $name
-     * @param mixed|null $default
-     * @return mixed
      */
     public function value(string $name, mixed $default = null): mixed
     {
@@ -95,10 +89,7 @@ class Query extends BaseQuery implements QueryInterface
     }
 
     /**
-     * 查询单列值列表
-     * @param string|null $value
-     * @param string|null $key
-     * @return CollectionInterface
+     * 查询单列值列表.
      */
     public function pluck(?string $value, ?string $key = null): CollectionInterface
     {

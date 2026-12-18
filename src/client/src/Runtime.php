@@ -10,42 +10,27 @@ use Larmias\Contracts\TimerInterface;
 
 class Runtime
 {
-    /** @var EventLoopInterface|null */
     protected static ?EventLoopInterface $eventLoop = null;
 
-    /** @var TimerInterface|null */
     protected static ?TimerInterface $timer = null;
 
-    /** @var CoroutineInterface|null */
     protected static ?CoroutineInterface $coroutine = null;
 
-    /**
-     * @return EventLoopInterface|null
-     */
     public static function getEventLoop(): ?EventLoopInterface
     {
         return static::$eventLoop;
     }
 
-    /**
-     * @param EventLoopInterface|null $eventLoop
-     */
     public static function setEventLoop(?EventLoopInterface $eventLoop): void
     {
         static::$eventLoop = $eventLoop;
     }
 
-    /**
-     * @return TimerInterface|null
-     */
     public static function getTimer(): ?TimerInterface
     {
         return static::$timer;
     }
 
-    /**
-     * @param TimerInterface|null $timer
-     */
     public static function setTimer(?TimerInterface $timer): void
     {
         static::$timer = $timer;

@@ -8,6 +8,7 @@ use Larmias\Contracts\ProtocolInterface;
 use Larmias\Http\Message\Stream;
 use RuntimeException;
 use Throwable;
+
 use function fwrite;
 use function is_resource;
 use function strlen;
@@ -16,7 +17,9 @@ use function substr;
 class Protocol implements ProtocolInterface
 {
     private StreamParser $parser;
+
     private ?Response $response = null;
+
     private int $received = 0;
 
     /** sink 模式下的增量解压器 */
@@ -26,8 +29,7 @@ class Protocol implements ProtocolInterface
     private bool $sinkDecoded = false;
 
     /**
-     * @param bool $head
-     * @param resource|null $sink 响应体直接写入该句柄，不再进内存
+     * @param null|resource $sink 响应体直接写入该句柄，不再进内存
      */
     public function __construct(private bool $head = false, private mixed $sink = null)
     {
@@ -37,7 +39,7 @@ class Protocol implements ProtocolInterface
     /** ProtocolHandler supplies the accumulated bytes until the frame is complete. */
     public function input(mixed $data): int
     {
-        $this->push(substr((string)$data, $this->received));
+        $this->push(substr((string) $data, $this->received));
         return $this->parser->isComplete() ? $this->received - $this->parser->remainingBytes() : 0;
     }
 
@@ -67,12 +69,12 @@ class Protocol implements ProtocolInterface
 
     public function pack(mixed $data): string
     {
-        return (string)$data;
+        return (string) $data;
     }
 
     public function unpack(string $data): Response
     {
-        if (!$this->parser->isComplete() || $this->response === null) {
+        if (! $this->parser->isComplete() || $this->response === null) {
             throw new RuntimeException('Incomplete HTTP response');
         }
         $this->finishSink();
@@ -95,7 +97,7 @@ class Protocol implements ProtocolInterface
 
         // 响应体已经直接写进 sink：数据在写盘前就已完成解码，这里只清理与实体相关的头
         if (is_resource($this->sink)) {
-            if (!$this->sinkDecoded) {
+            if (! $this->sinkDecoded) {
                 return $response;
             }
 
@@ -104,7 +106,7 @@ class Protocol implements ProtocolInterface
                 ->withoutHeader('Content-Length');
         }
 
-        $body = (string)$response->getBody();
+        $body = (string) $response->getBody();
         // HEAD、204、304 没有响应体，服务端仍可能带 Content-Encoding，不能当成解码失败
         if ($body === '') {
             return $response->withoutHeader('Content-Encoding')->withoutHeader('Transfer-Encoding');
@@ -116,15 +118,15 @@ class Protocol implements ProtocolInterface
         return $response->withBody(Stream::create($decoded))
             ->withoutHeader('Content-Encoding')
             ->withoutHeader('Transfer-Encoding')
-            ->withHeader('Content-Length', (string)strlen($decoded));
+            ->withHeader('Content-Length', (string) strlen($decoded));
     }
 
     /**
-     * 建立 sink 模式的增量解压器；不认识的编码直接报错，避免静默落一份压缩数据
+     * 建立 sink 模式的增量解压器；不认识的编码直接报错，避免静默落一份压缩数据.
      */
     private function initSinkDecoder(Response $response): void
     {
-        if (!is_resource($this->sink)) {
+        if (! is_resource($this->sink)) {
             return;
         }
 
@@ -139,7 +141,7 @@ class Protocol implements ProtocolInterface
 
     private function writeSink(string $data): void
     {
-        if ($this->decoder === null || !is_resource($this->sink)) {
+        if ($this->decoder === null || ! is_resource($this->sink)) {
             return;
         }
 
@@ -150,7 +152,7 @@ class Protocol implements ProtocolInterface
     }
 
     /**
-     * 收尾：校验压缩流完整并让解压器吐出最后一段数据
+     * 收尾：校验压缩流完整并让解压器吐出最后一段数据.
      */
     private function finishSink(): void
     {
@@ -167,7 +169,7 @@ class Protocol implements ProtocolInterface
     }
 
     /**
-     * 写完整段数据：处理短写并拒绝写入失败，避免静默丢掉部分响应体
+     * 写完整段数据：处理短写并拒绝写入失败，避免静默丢掉部分响应体.
      */
     private function writeAll(mixed $stream, string $data): void
     {

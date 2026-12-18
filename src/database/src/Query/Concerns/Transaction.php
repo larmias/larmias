@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Larmias\Database\Query\Concerns;
 
-use Larmias\Database\Query\BaseQuery;
 use Closure;
+use Larmias\Database\Query\BaseQuery;
 
 /**
  * @mixin BaseQuery
@@ -14,7 +14,6 @@ trait Transaction
 {
     /**
      * 开启事务
-     * @return void
      */
     public function beginTransaction(): void
     {
@@ -22,8 +21,7 @@ trait Transaction
     }
 
     /**
-     * 事务提交
-     * @return void
+     * 事务提交.
      */
     public function commit(): void
     {
@@ -31,8 +29,7 @@ trait Transaction
     }
 
     /**
-     * 事务回滚
-     * @return void
+     * 事务回滚.
      */
     public function rollback(): void
     {
@@ -40,9 +37,7 @@ trait Transaction
     }
 
     /**
-     * 事务处理回调
-     * @param Closure $callback
-     * @return mixed
+     * 事务处理回调.
      */
     public function transaction(Closure $callback): mixed
     {

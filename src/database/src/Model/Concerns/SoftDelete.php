@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace Larmias\Database\Model\Concerns;
 
-use Larmias\Database\Model\Contracts\QueryInterface;
-use Larmias\Database\Model;
 use Closure;
+use Larmias\Database\Model;
+use Larmias\Database\Model\Contracts\QueryInterface;
+
 use function date;
 use function time;
 
@@ -16,32 +17,27 @@ use function time;
 trait SoftDelete
 {
     /**
-     * 是否包含软删除数据
-     * @var bool
+     * 是否包含软删除数据.
      */
     protected bool $withTrashed = false;
 
     /**
-     * 软删除字段
-     * @var string
+     * 软删除字段.
      */
     protected string $softDeleteField = 'deleted';
 
     /**
      * 软删除默认值
-     * @var string|int|null
      */
-    protected string|int|null $softDeleteDefaultValue = 0;
+    protected int|string|null $softDeleteDefaultValue = 0;
 
     /**
-     * 设置是否强制删除
-     * @var bool
+     * 设置是否强制删除.
      */
     protected bool $forceDelete = false;
 
     /**
-     * 判断当前实例是否被软删除
-     * @return bool
+     * 判断当前实例是否被软删除.
      */
     public function trashed(): bool
     {
@@ -53,8 +49,7 @@ trait SoftDelete
     }
 
     /**
-     * 查询包含软删除数据
-     * @return QueryInterface
+     * 查询包含软删除数据.
      */
     public static function withTrashed(): QueryInterface
     {
@@ -62,8 +57,7 @@ trait SoftDelete
     }
 
     /**
-     * 查询包含软删除数据
-     * @return QueryInterface
+     * 查询包含软删除数据.
      */
     public function queryWithTrashed(): QueryInterface
     {
@@ -71,8 +65,7 @@ trait SoftDelete
     }
 
     /**
-     * 只查询软删除数据
-     * @return QueryInterface
+     * 只查询软删除数据.
      */
     public static function onlyTrashed(): QueryInterface
     {
@@ -82,10 +75,8 @@ trait SoftDelete
         return $query;
     }
 
-
     /**
-     * 只查询软删除数据
-     * @return QueryInterface
+     * 只查询软删除数据.
      */
     public function queryOnlyTrashed(): QueryInterface
     {
@@ -95,17 +86,16 @@ trait SoftDelete
     }
 
     /**
-     * 删除
-     * @return bool
+     * 删除.
      */
     public function delete(): bool
     {
-        if (($this->trashed() && !$this->isForceDelete()) || !$this->isExists()) {
+        if (($this->trashed() && ! $this->isForceDelete()) || ! $this->isExists()) {
             return false;
         }
 
         return $this->whenFireEvent(['deleting', 'deleted'], function (Closure $before, Closure $after) {
-            if (!$before()) {
+            if (! $before()) {
                 return false;
             }
 
@@ -130,17 +120,16 @@ trait SoftDelete
     }
 
     /**
-     * 恢复被软删除的记录
-     * @return bool
+     * 恢复被软删除的记录.
      */
     public function restore(): bool
     {
-        if (!$this->trashed() || !$this->isExists()) {
+        if (! $this->trashed() || ! $this->isExists()) {
             return false;
         }
 
         return $this->whenFireEvent(['restoring', 'restored'], function (Closure $before, Closure $after) {
-            if (!$before()) {
+            if (! $before()) {
                 return false;
             }
             $data = [$this->softDeleteField => $this->softDeleteDefaultValue];
@@ -156,10 +145,27 @@ trait SoftDelete
     }
 
     /**
-     * 获取软删除字段值
-     * @return string|int|null
+     * 是否强制删除.
      */
-    protected function getSoftDeleteValue(): string|int|null
+    public function isForceDelete(): bool
+    {
+        return $this->forceDelete;
+    }
+
+    /**
+     * 设置强制删除.
+     * @return Model|SoftDelete
+     */
+    public function forceDelete(bool $forceDelete = true): self
+    {
+        $this->forceDelete = $forceDelete;
+        return $this;
+    }
+
+    /**
+     * 获取软删除字段值
+     */
+    protected function getSoftDeleteValue(): int|string|null
     {
         return match ($this->getSoftDeleteFieldType()) {
             'datetime' => date('Y-m-d H:i:s.u', time()),
@@ -170,8 +176,7 @@ trait SoftDelete
     }
 
     /**
-     * 获取软删除字段类型
-     * @return string
+     * 获取软删除字段类型.
      */
     protected function getSoftDeleteFieldType(): string
     {
@@ -185,57 +190,32 @@ trait SoftDelete
     }
 
     /**
-     * 查询排除软删除字段
-     * @param QueryInterface $query
-     * @return void
+     * 查询排除软删除字段.
      */
     protected function withNoTrashed(QueryInterface $query): void
     {
         $softDeleteField = '{table}.' . $this->softDeleteField;
         $condition = $this->softDeleteDefaultValue === null ? ['null'] : ['=', $this->softDeleteDefaultValue];
-        $query->useSoftDelete($softDeleteField, $condition, fn() => $this->getSoftDeleteValue());
+        $query->useSoftDelete($softDeleteField, $condition, fn () => $this->getSoftDeleteValue(), $this->softDeleteField);
     }
 
     /**
-     * 查询软删除字段
-     * @param QueryInterface $query
-     * @return void
+     * 查询软删除字段.
      */
     protected function withInTrashed(QueryInterface $query): void
     {
         $softDeleteField = '{table}.' . $this->softDeleteField;
         $condition = $this->softDeleteDefaultValue === null ? ['not null'] : ['<>', $this->softDeleteDefaultValue];
-        $query->useSoftDelete($softDeleteField, $condition, fn() => $this->getSoftDeleteValue());
+        $query->useSoftDelete($softDeleteField, $condition, fn () => $this->getSoftDeleteValue(), $this->softDeleteField);
     }
 
     /**
-     * 是否包含软删除数据
-     * @param bool $withTrashed
+     * 是否包含软删除数据.
      * @return Model|SoftDelete
      */
     protected function withTrashedData(bool $withTrashed): self
     {
         $this->withTrashed = $withTrashed;
-        return $this;
-    }
-
-    /**
-     * 是否强制删除
-     * @return bool
-     */
-    public function isForceDelete(): bool
-    {
-        return $this->forceDelete;
-    }
-
-    /**
-     * 设置强制删除
-     * @param bool $forceDelete
-     * @return Model|SoftDelete
-     */
-    public function forceDelete(bool $forceDelete = true): self
-    {
-        $this->forceDelete = $forceDelete;
         return $this;
     }
 }

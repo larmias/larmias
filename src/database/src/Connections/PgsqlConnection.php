@@ -181,8 +181,6 @@ class PgsqlConnection extends PDOConnection implements SequenceInterface
 
     /**
      * 显式写入自增主键后同步序列：推进到不小于当前最大主键的位置，并且不回退（其它会话可能已预取了更大的值）.
-     * @param string $table
-     * @param string $column
      */
     public function syncSequence(string $table, string $column): void
     {
@@ -209,7 +207,7 @@ class PgsqlConnection extends PDOConnection implements SequenceInterface
 
     /**
      * options 是 PDO 属性数组，libpq 连接参数请使用 pg_options.
-     * @return array
+     * @return array<mixed>
      */
     protected function getOptions(): array
     {
@@ -233,8 +231,6 @@ class PgsqlConnection extends PDOConnection implements SequenceInterface
 
     /**
      * 获取缓存key：同名表在不同 schema 下是不同的表.
-     * @param string $table
-     * @return string
      */
     protected function getSchemaCacheKey(string $table): string
     {
@@ -258,7 +254,7 @@ class PgsqlConnection extends PDOConnection implements SequenceInterface
 
     /**
      * 解析表所在的 schema 与表名：带前缀的直接取用，不带前缀的按 search_path 解析，解析不到时退回配置的 schema.
-     * @return array{0: string, 1: string}
+     * @return array<mixed>{0: string, 1: string}
      */
     protected function resolveSchemaTable(string $table): array
     {
@@ -281,7 +277,7 @@ class PgsqlConnection extends PDOConnection implements SequenceInterface
 
     /**
      * 解析 schema 与表名.
-     * @return array{0: string, 1: string}
+     * @return array<mixed>{0: string, 1: string}
      */
     protected function parseSchemaTable(string $table): array
     {

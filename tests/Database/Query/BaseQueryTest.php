@@ -24,7 +24,7 @@ use RuntimeException;
  * @internal
  * @coversNothing
  */
-#[Group('integration')]
+#[Group('unit')]
 class BaseQueryTest extends TestCase
 {
     private TestBaseQuery $baseQuery;
@@ -182,7 +182,9 @@ class BaseQueryTest extends TestCase
     {
         $result = $this->baseQuery->having('COUNT(*) > 1', [1]);
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $expression = $this->baseQuery->getOptions()['having']['AND'][0];
+        $entry = $this->baseQuery->getOptions()['having'][0];
+        $this->assertSame('AND', $entry['logic']);
+        $expression = $entry['condition'];
         $this->assertInstanceOf(Expression::class, $expression);
         $this->assertEquals('COUNT(*) > 1', $expression->getValue());
     }
@@ -191,9 +193,22 @@ class BaseQueryTest extends TestCase
     {
         $result = $this->baseQuery->orHaving('SUM(amount) > 100', [100]);
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $expression = $this->baseQuery->getOptions()['having']['OR'][0];
+        $entry = $this->baseQuery->getOptions()['having'][0];
+        $this->assertSame('OR', $entry['logic']);
+        $expression = $entry['condition'];
         $this->assertInstanceOf(Expression::class, $expression);
         $this->assertEquals('SUM(amount) > 100', $expression->getValue());
+    }
+
+    public function testHavingKeepsCallOrder(): void
+    {
+        $this->baseQuery->having('a > ?', [1])
+            ->orHaving('b > ?', [2])
+            ->having('c > ?', [3]);
+
+        $having = $this->baseQuery->getOptions()['having'];
+        $this->assertSame(['AND', 'OR', 'AND'], array_column($having, 'logic'));
+        $this->assertSame(['a > ?', 'b > ?', 'c > ?'], array_map(fn (array $entry) => $entry['condition']->getValue(), $having));
     }
 
     public function testOffsetAndLimit(): void
@@ -248,7 +263,32 @@ class BaseQueryTest extends TestCase
     {
         $result = $this->baseQuery->useSoftDelete('deleted_at', [' != ', null], 1);
         $this->assertInstanceOf(TestBaseQuery::class, $result);
-        $this->assertEquals(['deleted_at', [' != ', null], 1], $this->baseQuery->getOptions()['soft_delete']);
+        $this->assertEquals([
+            'field' => 'deleted_at',
+            'condition' => [' != ', null],
+            'value' => 1,
+            'column' => 'deleted_at',
+        ], $this->baseQuery->getOptions()['soft_delete']);
+    }
+
+    public function testSoftDeleteColumnSeparatesQueryFieldAndWriteColumn(): void
+    {
+        $this->baseQuery->table('users')->where('id', 1)->useSoftDelete('{table}.deleted', ['=', 0], 1, 'deleted');
+
+        $sqlPrepare = $this->baseQuery->buildPrepare(\Larmias\Database\Contracts\QueryInterface::BUILD_SQL_DELETE);
+
+        $this->assertStringContainsString('SET deleted = ?', $sqlPrepare->getSql());
+        $this->assertStringContainsString('WHERE id = ?', $sqlPrepare->getSql());
+        $this->assertStringNotContainsString('SET users.deleted', $sqlPrepare->getSql());
+        $this->assertSame([1, 1], $sqlPrepare->getBindings());
+        $this->assertStringContainsString('AND users.deleted = ?', $this->baseQuery->buildPrepare()->getSql());
+    }
+
+    public function testSoftDeleteColumnDerivedFromLegacyQualifiedField(): void
+    {
+        $this->baseQuery->table('users')->useSoftDelete('{table}.deleted', ['=', 0], 1);
+
+        $this->assertSame('deleted', $this->baseQuery->getOptions()['soft_delete']['column']);
     }
 
     public function testLockForUpdate(): void

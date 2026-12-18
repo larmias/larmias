@@ -10,7 +10,9 @@ use Larmias\Contracts\Castable;
 use Larmias\Database\Model;
 use Larmias\Database\Model\Contracts\CastAttributeInterface;
 use Larmias\Stringable\Str;
+use stdClass;
 use Stringable;
+
 use function array_key_exists;
 use function array_udiff_assoc;
 use function is_object;
@@ -31,71 +33,67 @@ trait Attribute
     use TimeAttribute;
 
     /**
-     * 数据
-     * @var array
+     * 数据.
+     * @var array<mixed>
      */
     protected array $data = [];
 
     /**
-     * 原始数据
-     * @var array
+     * 原始数据.
+     * @var array<mixed>
      */
     protected array $origin = [];
 
     /**
-     * 已加载的关联
-     * @var array
+     * 已加载的关联.
+     * @var array<mixed>
      */
     protected array $relations = [];
 
     /**
-     * 数据转换
-     * @var array
+     * 数据转换.
+     * @var array<mixed>
      */
     protected array $cast = [];
 
     /**
-     * 可写入的字段
-     * @var array
+     * 可写入的字段.
+     * @var array<mixed>
      */
     protected array $fillable = [];
 
     /**
-     * 不可写入的字段
-     * @var array
+     * 不可写入的字段.
+     * @var array<mixed>
      */
     protected array $guarded = [];
 
     /**
-     * get attribute cache
-     * @var array
+     * get attribute cache.
+     * @var array<mixed>
      */
     protected array $get = [];
 
     /**
-     * 数据表字段信息
-     * @var array
+     * 数据表字段信息.
+     * @var array<mixed>
      */
     protected array $schema = [];
 
     /**
-     * 映射字段
-     * @var array
+     * 映射字段.
+     * @var array<mixed>
      */
     protected array $mapping = [];
 
     /**
-     * 只读属性
-     * @var array
+     * 只读属性.
+     * @var array<mixed>
      */
     protected array $readonly = [];
 
-
     /**
-     * 获取属性数据
-     * @param string $name
-     * @param bool $strict
-     * @return mixed
+     * 获取属性数据.
      */
     public function getAttribute(string $name, bool $strict = true): mixed
     {
@@ -112,8 +110,8 @@ trait Attribute
         $propertyExists = array_key_exists($name, $this->data);
         $relationAttr = $propertyExists ? false : $this->getRelationAttr($name);
         $hasMethod = method_exists($this, $method);
-        if (!$propertyExists && !$relationAttr && !$hasMethod) {
-            if (!$strict) {
+        if (! $propertyExists && ! $relationAttr && ! $hasMethod) {
+            if (! $strict) {
                 return null;
             }
             throw new InvalidArgumentException('property not exists:' . static::class . '->' . $name);
@@ -143,9 +141,7 @@ trait Attribute
     }
 
     /**
-     * 设置属性数据
-     * @param string $name
-     * @param mixed $value
+     * 设置属性数据.
      * @return static
      */
     public function setAttribute(string $name, mixed $value): self
@@ -169,8 +165,8 @@ trait Attribute
     }
 
     /**
-     * 批量设置属性数据
-     * @param array $data
+     * 批量设置属性数据.
+     * @param array<mixed> $data
      * @return static
      */
     public function setAttributes(array $data): self
@@ -183,9 +179,7 @@ trait Attribute
     }
 
     /**
-     * 获取数据属性是否存在
-     * @param string $name
-     * @return bool
+     * 获取数据属性是否存在.
      */
     public function hasAttribute(string $name): bool
     {
@@ -193,9 +187,7 @@ trait Attribute
     }
 
     /**
-     * 移除属性
-     * @param string $name
-     * @return bool
+     * 移除属性.
      */
     public function removeAttribute(string $name): bool
     {
@@ -204,9 +196,8 @@ trait Attribute
     }
 
     /**
-     * 刷新原始数据
-     * @param array|null $data
-     * @return void
+     * 刷新原始数据.
+     * @param null|array<mixed> $data
      */
     public function refreshOrigin(?array $data = null): void
     {
@@ -216,14 +207,14 @@ trait Attribute
             $this->origin = $this->data;
         }
 
-        if (!empty($this->schema)) {
+        if (! empty($this->schema)) {
             $this->origin = array_intersect_key($this->origin, $this->schema);
         }
     }
 
     /**
-     * 设置数据
-     * @param array $data
+     * 设置数据.
+     * @param array<mixed> $data
      * @return static
      */
     public function data(array $data = []): self
@@ -232,9 +223,8 @@ trait Attribute
     }
 
     /**
-     * 填充数据
-     * @param array $data
-     * @param bool $raw
+     * 填充数据.
+     * @param array<mixed> $data
      * @return static
      */
     public function fill(array $data, bool $raw = false): self
@@ -256,7 +246,7 @@ trait Attribute
     }
 
     /**
-     * @return array
+     * @return array<mixed>
      */
     public function getSchema(): array
     {
@@ -264,8 +254,7 @@ trait Attribute
     }
 
     /**
-     * @param array $schema
-     * @param bool $merge
+     * @param array<mixed> $schema
      * @return static
      */
     public function schema(array $schema, bool $merge = false): self
@@ -275,8 +264,8 @@ trait Attribute
     }
 
     /**
-     * 获取数据
-     * @return array
+     * 获取数据.
+     * @return array<mixed>
      */
     public function getData(): array
     {
@@ -285,9 +274,6 @@ trait Attribute
 
     /**
      * 获取数据值
-     * @param string $name
-     * @param mixed $default
-     * @return mixed
      */
     public function getDataValue(string $name, mixed $default = null): mixed
     {
@@ -296,8 +282,6 @@ trait Attribute
 
     /**
      * 设置数据值
-     * @param string $name
-     * @param mixed $value
      * @return static
      */
     public function setDataValue(string $name, mixed $value): self
@@ -308,8 +292,8 @@ trait Attribute
     }
 
     /**
-     * 获取原始数据
-     * @return array
+     * 获取原始数据.
+     * @return array<mixed>
      */
     public function getOrigin(): array
     {
@@ -318,9 +302,6 @@ trait Attribute
 
     /**
      * 获取原始数据值
-     * @param string $name
-     * @param mixed $default
-     * @return mixed
      */
     public function getOriginValue(string $name, mixed $default = null): mixed
     {
@@ -328,8 +309,8 @@ trait Attribute
     }
 
     /**
-     * 设置不可写字段
-     * @return array
+     * 设置不可写字段.
+     * @return array<mixed>
      */
     public function getFillable(): array
     {
@@ -337,8 +318,8 @@ trait Attribute
     }
 
     /**
-     * 设置可写字段
-     * @param array $fillable
+     * 设置可写字段.
+     * @param array<mixed> $fillable
      * @return static
      */
     public function fillable(array $fillable): self
@@ -349,8 +330,8 @@ trait Attribute
     }
 
     /**
-     * 获取不可写字段
-     * @return array
+     * 获取不可写字段.
+     * @return array<mixed>
      */
     public function getGuarded(): array
     {
@@ -358,8 +339,8 @@ trait Attribute
     }
 
     /**
-     * 设置不可写字段
-     * @param array $guarded
+     * 设置不可写字段.
+     * @param array<mixed> $guarded
      * @return static
      */
     public function guard(array $guarded): self
@@ -369,14 +350,12 @@ trait Attribute
     }
 
     /**
-     * 获取字段是否可写
-     * @param string $key
-     * @return bool
+     * 获取字段是否可写.
      */
     public function isFillable(string $key): bool
     {
         $check = true;
-        if (!empty($this->schema)) {
+        if (! empty($this->schema)) {
             $check = in_array($key, array_keys($this->schema));
         }
 
@@ -392,33 +371,59 @@ trait Attribute
     }
 
     /**
-     * 过滤可写入的字段（不修改模型自身数据）
-     * @param array $data
-     * @return array
-     */
-    protected function filterWritableData(array $data): array
-    {
-        return array_filter($data, fn($key) => $this->isFillable($key), ARRAY_FILTER_USE_KEY);
-    }
-
-    /**
-     * 字段是否不可写
-     * @param string $key
-     * @return bool
+     * 字段是否不可写.
      */
     public function isGuarded(string $key): bool
     {
-        return !empty($this->guarded) && in_array($key, $this->getGuarded());
+        return ! empty($this->guarded) && in_array($key, $this->getGuarded());
     }
 
     /**
      * 获取主键值
-     * @return int|string|null
      */
     public function getPrimaryValue(): int|string|null
     {
         $primaryKey = $this->getPrimaryKey();
         return array_key_exists($primaryKey, $this->data) ? $this->data[$primaryKey] : null;
+    }
+
+    /**
+     * @return array<mixed>
+     */
+    public function getCast(): array
+    {
+        return $this->cast;
+    }
+
+    /**
+     * @param array<mixed> $cast
+     * @return static
+     */
+    public function cast(array $cast, bool $merge = false): self
+    {
+        $this->cast = $merge ? array_merge($this->cast, $cast) : $cast;
+        return $this;
+    }
+
+    /**
+     * 设置属性的映射.
+     * @param array<mixed> $mapping
+     * @return static
+     */
+    public function mapping(array $mapping = [], bool $merge = false): self
+    {
+        $this->mapping = $merge ? array_merge($this->mapping, $mapping) : $mapping;
+        return $this;
+    }
+
+    /**
+     * 过滤可写入的字段（不修改模型自身数据）.
+     * @param array<mixed> $data
+     * @return array<mixed>
+     */
+    protected function filterWritableData(array $data): array
+    {
+        return array_filter($data, fn ($key) => $this->isFillable($key), ARRAY_FILTER_USE_KEY);
     }
 
     /*
@@ -456,19 +461,19 @@ trait Attribute
         };
 
         return match ($type) {
-            'string', 'bigint' => (string)$value,
-            'int', 'integer' => (int)$value,
-            'real', 'float', 'double' => empty($args) ? (float)$value : (float)number_format((float)$value, (int)$args[0], '.', ''),
-            'bool', 'boolean' => (bool)$value,
-            'array', 'json' => empty($value) ? [] : (is_array($value) ? $value : $this->decodeJson((string)$value, true)),
-            'object' => empty($value) ? new \stdClass() : (is_string($value) ? $this->decodeJson($value) : $this->decodeJson(json_encode($value, JSON_THROW_ON_ERROR | JSON_FORCE_OBJECT))),
+            'string', 'bigint' => (string) $value,
+            'int', 'integer' => (int) $value,
+            'real', 'float', 'double' => empty($args) ? (float) $value : (float) number_format((float) $value, (int) $args[0], '.', ''),
+            'bool', 'boolean' => (bool) $value,
+            'array', 'json' => empty($value) ? [] : (is_array($value) ? $value : $this->decodeJson((string) $value, true)),
+            'object' => empty($value) ? new stdClass() : (is_string($value) ? $this->decodeJson($value) : $this->decodeJson(json_encode($value, JSON_THROW_ON_ERROR | JSON_FORCE_OBJECT))),
             'date', 'datetime', 'timestamp' => $this->castToTime($value, $type, $format),
             default => $typeCast($type, $value)
         };
     }
 
     /**
-     * 写值类型转换
+     * 写值类型转换.
      */
     protected function castWriteValue(string $type, mixed $value): mixed
     {
@@ -507,26 +512,15 @@ trait Attribute
         };
 
         return match ($type) {
-            'string', 'bigint' => (string)$value,
-            'int', 'integer' => (int)$value,
-            'real', 'float', 'double' => empty($args) ? (float)$value : (float)number_format((float)$value, (int)$args[0], '.', ''),
+            'string', 'bigint' => (string) $value,
+            'int', 'integer' => (int) $value,
+            'real', 'float', 'double' => empty($args) ? (float) $value : (float) number_format((float) $value, (int) $args[0], '.', ''),
             'bool', 'boolean' => $value ? 1 : 0,
             'array', 'json' => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             'object' => json_encode($value, JSON_FORCE_OBJECT | JSON_THROW_ON_ERROR),
             'date', 'datetime', 'timestamp' => $this->castToTimeValue($value, $type, $format),
             default => $typeCast($type, $value)
         };
-    }
-
-    public function getCast(): array
-    {
-        return $this->cast;
-    }
-
-    public function cast(array $cast, bool $merge = false): self
-    {
-        $this->cast = $merge ? array_merge($this->cast, $cast) : $cast;
-        return $this;
     }
 
     /*
@@ -547,17 +541,6 @@ trait Attribute
         return $decoded;
     }
 
-    /**
-     * 设置属性的映射
-     * @param array $mapping
-     * @return Attribute|Model
-     */
-    public function mapping(array $mapping = [], bool $merge = false): self
-    {
-        $this->mapping = $merge ? array_merge($this->mapping, $mapping) : $mapping;
-        return $this;
-    }
-
     /*
      * 获取字段映射名
      */
@@ -567,8 +550,8 @@ trait Attribute
     }
 
     /**
-     * 获取改变的数据
-     * @return array
+     * 获取改变的数据.
+     * @return array<mixed>
      */
     protected function getChangedData(): array
     {

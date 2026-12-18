@@ -10,11 +10,13 @@ use Larmias\Database\Query\Builder\MysqlBuilder;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
+use function trim;
+
 /**
  * @internal
  * @coversNothing
  */
-#[Group('integration')]
+#[Group('unit')]
 class MysqlBuilderTest extends TestCase
 {
     public function testEscape(): void
@@ -267,6 +269,83 @@ class MysqlBuilderTest extends TestCase
     public function testAggregateEscapesFieldAndName(): void
     {
         $this->assertSame('COUNT(`id`) `total`', $this->newBuilder()->aggregate('count', 'id', 'total'));
+    }
+
+    public function testUpdateWithJoinPlacesJoinBeforeSetAndKeepsBindingOrder(): void
+    {
+        $builder = $this->newBuilder();
+        $prepare = $builder->update([
+            'table' => ['users' => 'u'],
+            'alias' => ['users' => 'u'],
+            'data' => ['u.name' => 'new'],
+            'join' => [
+                ['orders o', new Expression('o.user_id = u.id AND o.status = ?', [3]), 'INNER'],
+            ],
+            'where' => ['AND' => [['u.id', '=', 1]]],
+        ]);
+
+        $this->assertSame(
+            'UPDATE `users` AS `u` INNER JOIN `orders` `o` ON o.user_id = u.id AND o.status = ? SET `u`.`name` = ? WHERE `u`.`id` = ?',
+            trim($prepare->getSql())
+        );
+        $this->assertSame([3, 'new', 1], $prepare->getBindings());
+    }
+
+    public function testDeleteWithJoinTargetsMainTableAliasAndKeepsBindingOrder(): void
+    {
+        $builder = $this->newBuilder();
+        $prepare = $builder->delete([
+            'table' => 'users',
+            'alias' => ['users' => 'u'],
+            'join' => [
+                ['orders o', new Expression('o.user_id = u.id AND o.status = ?', [3]), 'LEFT'],
+            ],
+            'where' => ['AND' => [['u.id', '=', 1]]],
+        ]);
+
+        $this->assertSame(
+            'DELETE `u` FROM `users` AS `u` LEFT JOIN `orders` `o` ON o.user_id = u.id AND o.status = ? WHERE `u`.`id` = ?',
+            trim($prepare->getSql())
+        );
+        $this->assertSame([3, 1], $prepare->getBindings());
+    }
+
+    public function testWriteJoinRequiresWhere(): void
+    {
+        $this->expectException(QueryException::class);
+
+        $this->newBuilder()->delete([
+            'table' => ['users' => 'u'],
+            'join' => [['orders o', ['o.user_id', '=', 'u.id'], 'INNER']],
+        ]);
+    }
+
+    public function testMultiTableWriteRejectsOrderAndLimit(): void
+    {
+        $this->expectException(QueryException::class);
+
+        $this->newBuilder()->update([
+            'table' => 'users',
+            'alias' => ['users' => 'u'],
+            'data' => ['name' => 'x'],
+            'join' => [['orders o', ['o.user_id', '=', 'u.id'], 'INNER']],
+            'where' => ['AND' => [['u.id', '=', 1]]],
+            'limit' => 1,
+        ]);
+    }
+
+    public function testUpdateLimitZeroKeepsLimit(): void
+    {
+        $builder = $this->newBuilder();
+        $prepare = $builder->update([
+            'table' => 'users',
+            'data' => ['name' => 'x'],
+            'where' => ['AND' => [['id', '=', 1]]],
+            'limit' => 0,
+        ]);
+
+        $this->assertStringContainsString('LIMIT ?', $prepare->getSql());
+        $this->assertSame(['x', 1, 0], $prepare->getBindings());
     }
 
     private function newBuilder(): MysqlBuilder

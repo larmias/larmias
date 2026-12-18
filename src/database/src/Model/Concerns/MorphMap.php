@@ -11,7 +11,7 @@ use function array_search;
 use function class_exists;
 
 /**
- * 多态类型映射
+ * 多态类型映射.
  *
  * 默认把完整类名写入多态类型字段；配置映射后写别名，便于重构类名。
  *
@@ -20,16 +20,15 @@ use function class_exists;
 trait MorphMap
 {
     /**
-     * 多态类型映射：别名 => 类名
-     * @var array
+     * 多态类型映射：别名 => 类名.
+     * @var array<mixed>
      */
     protected static array $morphMap = [];
 
     /**
-     * 设置多态类型映射
-     * @param array $map
-     * @param bool $merge
-     * @return array
+     * 设置多态类型映射.
+     * @param array<mixed> $map
+     * @return array<mixed>
      */
     public static function morphMap(array $map = [], bool $merge = true): array
     {
@@ -40,7 +39,6 @@ trait MorphMap
 
     /**
      * 获取当前模型在多态字段中的值
-     * @return string
      */
     public function getMorphClass(): string
     {
@@ -48,9 +46,7 @@ trait MorphMap
     }
 
     /**
-     * 解析多态类型值为类名
-     * @param string $alias
-     * @return string
+     * 解析多态类型值为类名.
      */
     public static function resolveMorphClass(string $alias): string
     {
@@ -66,14 +62,12 @@ trait MorphMap
     }
 
     /**
-     * 获取类名对应的多态别名
-     * @param string $class
-     * @return string
+     * 获取类名对应的多态别名.
      */
     public static function getMorphAliasFor(string $class): string
     {
         $alias = array_search($class, static::$morphMap, true);
 
-        return $alias === false ? $class : (string)$alias;
+        return $alias === false ? $class : (string) $alias;
     }
 }

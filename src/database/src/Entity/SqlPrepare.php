@@ -9,25 +9,17 @@ use Larmias\Database\Contracts\SqlPrepareInterface;
 class SqlPrepare implements SqlPrepareInterface
 {
     /**
-     * @param string $sql
-     * @param array $bindings
+     * @param array<mixed> $bindings
      */
     public function __construct(protected string $sql = '', protected array $bindings = [])
     {
     }
 
-    /**
-     * @return string
-     */
     public function getSql(): string
     {
         return $this->sql;
     }
 
-    /**
-     * @param string $sql
-     * @return SqlPrepare
-     */
     public function setSql(string $sql): SqlPrepare
     {
         $this->sql = $sql;
@@ -35,7 +27,7 @@ class SqlPrepare implements SqlPrepareInterface
     }
 
     /**
-     * @return array
+     * @return array<mixed>
      */
     public function getBindings(): array
     {
@@ -43,8 +35,7 @@ class SqlPrepare implements SqlPrepareInterface
     }
 
     /**
-     * @param array $bindings
-     * @return SqlPrepare
+     * @param array<mixed> $bindings
      */
     public function setBindings(array $bindings): SqlPrepare
     {

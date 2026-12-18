@@ -16,9 +16,9 @@ use Larmias\Database\Model\Contracts\ScopeInterface;
 use Larmias\Database\Query\BaseQuery;
 use Larmias\Stringable\Str;
 use Throwable;
+
 use function array_filter;
 use function array_map;
-use function Larmias\Collection\data_get;
 use function Larmias\Support\throw_if;
 use function sprintf;
 use function str_contains;
@@ -28,9 +28,26 @@ class Query extends BaseQuery implements QueryInterface
     use ModelRelationQuery;
 
     /**
-     * 插入数据
-     * @param array|null $data
-     * @return int
+     * Query __call.
+     * @param array<mixed> $args
+     * @return mixed
+     */
+    public function __call(string $method, array $args)
+    {
+        if (method_exists($this->model, 'scope' . $method)) {
+            // 动态调用命名范围
+            $method = 'scope' . $method;
+            array_unshift($args, $this);
+            call_user_func_array([$this->model, $method], $args);
+            return $this;
+        }
+
+        return parent::__call($method, $args);
+    }
+
+    /**
+     * 插入数据.
+     * @param null|array<mixed> $data
      */
     public function insert(?array $data = null): int
     {
@@ -40,9 +57,8 @@ class Query extends BaseQuery implements QueryInterface
     }
 
     /**
-     * 插入数据返回新增ID
-     * @param array|null $data
-     * @return string|null
+     * 插入数据返回新增ID.
+     * @param null|array<mixed> $data
      */
     public function insertGetId(?array $data = null): ?string
     {
@@ -52,9 +68,8 @@ class Query extends BaseQuery implements QueryInterface
     }
 
     /**
-     * 批量插入数据
-     * @param array|null $data
-     * @return int
+     * 批量插入数据.
+     * @param null|array<mixed> $data
      */
     public function insertAll(?array $data = null): int
     {
@@ -64,10 +79,8 @@ class Query extends BaseQuery implements QueryInterface
     }
 
     /**
-     * 更新数据
-     * @param array|null $data
-     * @param mixed $condition
-     * @return int
+     * 更新数据.
+     * @param null|array<mixed> $data
      */
     public function update(?array $data = null, mixed $condition = null): int
     {
@@ -84,9 +97,7 @@ class Query extends BaseQuery implements QueryInterface
     }
 
     /**
-     * 删除数据
-     * @param mixed $condition
-     * @return int
+     * 删除数据.
      */
     public function delete(mixed $condition = null): int
     {
@@ -97,8 +108,7 @@ class Query extends BaseQuery implements QueryInterface
     }
 
     /**
-     * 获取数据集合
-     * @return CollectionInterface
+     * 获取数据集合.
      */
     public function get(): CollectionInterface
     {
@@ -106,18 +116,16 @@ class Query extends BaseQuery implements QueryInterface
     }
 
     /**
-     * 获取第一条数据
-     * @return Model|null
+     * 获取第一条数据.
      */
     public function first(): ?Model
     {
-        /** @var Model|null */
+        /* @var Model|null */
         return $this->cloneQuery()->limit(1)->get()->first();
     }
 
     /**
-     * 获取第一条数据 查询失败抛出异常
-     * @return Model
+     * 获取第一条数据 查询失败抛出异常.
      * @throws ResourceNotFoundException|Throwable
      */
     public function firstOrFail(): Model
@@ -134,9 +142,7 @@ class Query extends BaseQuery implements QueryInterface
     }
 
     /**
-     * 根据主键查询数据
-     * @param int|string $id
-     * @return Model|null
+     * 根据主键查询数据.
      */
     public function find(int|string $id): ?Model
     {
@@ -144,9 +150,7 @@ class Query extends BaseQuery implements QueryInterface
     }
 
     /**
-     * 根据主键查询数据 查询失败抛出异常
-     * @param int|string $id
-     * @return Model
+     * 根据主键查询数据 查询失败抛出异常.
      * @throws ResourceNotFoundException|Throwable
      */
     public function findOrFail(int|string $id): Model
@@ -164,9 +168,6 @@ class Query extends BaseQuery implements QueryInterface
 
     /**
      * 查询单列值
-     * @param string $name
-     * @param mixed|null $default
-     * @return mixed
      */
     public function value(string $name, mixed $default = null): mixed
     {
@@ -177,10 +178,7 @@ class Query extends BaseQuery implements QueryInterface
     }
 
     /**
-     * 查询单列值列表
-     * @param string|null $value
-     * @param string|null $key
-     * @return CollectionInterface
+     * 查询单列值列表.
      */
     public function pluck(?string $value, ?string $key = null): CollectionInterface
     {
@@ -200,67 +198,11 @@ class Query extends BaseQuery implements QueryInterface
     }
 
     /**
-     * 设置写入数据
-     * @param array|null $data
-     * @param bool $isUpdate
-     * @return void
-     */
-    protected function setData(?array $data = null, bool $isUpdate = false): void
-    {
-        if ($data) {
-            $this->data($data);
-        }
-
-        $data = $this->getData();
-        $isTwoDimension = $this->isTwoDimension($data);
-
-        $this->data(
-            $isTwoDimension
-                ? array_map(fn($item) => $this->handleData($item, $isUpdate), $data)
-                : $this->handleData($data, $isUpdate)
-        );
-    }
-
-    /**
-     * @param array $data
-     * @return bool
-     */
-    protected function isTwoDimension(array $data): bool
-    {
-        return Arr::isList($data) && Arr::isTwoDimension($data);
-    }
-
-    /**
-     * 处理写入数据
-     * @param array $data
-     * @param bool $isUpdate
-     * @return array
-     */
-    protected function handleData(array $data, bool $isUpdate = false): array
-    {
-        $data = array_filter($data, fn($key) => $this->model->isFillable($key), ARRAY_FILTER_USE_KEY);
-
-        $this->model->checkDataWrite($data, $isUpdate);
-
-        return $data;
-    }
-
-    /**
-     * @param mixed $items
-     * @return CollectionInterface
-     */
-    protected function newCollection(mixed $items = []): CollectionInterface
-    {
-        return new Collection($items);
-    }
-
-    /**
      * 设置查询作用域
-     * @param array|string|Closure $scope
-     * @param ...$args
-     * @return static
+     * @param array<mixed>|Closure|string $scope
+     * @param mixed ...$args
      */
-    public function scope(array|string|Closure $scope, ...$args): static
+    public function scope(array|Closure|string $scope, ...$args): static
     {
         array_unshift($args, $this);
 
@@ -285,7 +227,7 @@ class Query extends BaseQuery implements QueryInterface
 
             $method = 'scope' . Str::studly($name);
 
-            if (!method_exists($this->model, $method)) {
+            if (! method_exists($this->model, $method)) {
                 throw new InvalidArgumentException('scope not exists: ' . $name);
             }
 
@@ -295,21 +237,49 @@ class Query extends BaseQuery implements QueryInterface
     }
 
     /**
-     * Query __call.
-     * @param string $method
-     * @param array $args
-     * @return mixed
+     * 设置写入数据.
+     * @param null|array<mixed> $data
      */
-    public function __call(string $method, array $args)
+    protected function setData(?array $data = null, bool $isUpdate = false): void
     {
-        if (method_exists($this->model, 'scope' . $method)) {
-            // 动态调用命名范围
-            $method = 'scope' . $method;
-            array_unshift($args, $this);
-            call_user_func_array([$this->model, $method], $args);
-            return $this;
+        if ($data) {
+            $this->data($data);
         }
 
-        return parent::__call($method, $args);
+        $data = $this->getData();
+        $isTwoDimension = $this->isTwoDimension($data);
+
+        $this->data(
+            $isTwoDimension
+                ? array_map(fn ($item) => $this->handleData($item, $isUpdate), $data)
+                : $this->handleData($data, $isUpdate)
+        );
+    }
+
+    /**
+     * @param array<mixed> $data
+     */
+    protected function isTwoDimension(array $data): bool
+    {
+        return Arr::isList($data) && Arr::isTwoDimension($data);
+    }
+
+    /**
+     * 处理写入数据.
+     * @param array<mixed> $data
+     * @return array<mixed>
+     */
+    protected function handleData(array $data, bool $isUpdate = false): array
+    {
+        $data = array_filter($data, fn ($key) => $this->model->isFillable($key), ARRAY_FILTER_USE_KEY);
+
+        $this->model->checkDataWrite($data, $isUpdate);
+
+        return $data;
+    }
+
+    protected function newCollection(mixed $items = []): CollectionInterface
+    {
+        return new Collection($items);
     }
 }

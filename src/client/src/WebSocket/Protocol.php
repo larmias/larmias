@@ -7,8 +7,11 @@ namespace Larmias\Client\WebSocket;
 use Larmias\Contracts\Protocol\ProtocolException;
 use Larmias\Contracts\ProtocolInterface;
 use RuntimeException;
-use function strlen;
+
 use function ord;
+use function strlen;
+use function substr;
+use function unpack;
 
 class Protocol implements ProtocolInterface
 {
@@ -28,6 +31,9 @@ class Protocol implements ProtocolInterface
                 return 0;
             }
             $payloadLen = unpack('n', substr($data, 2, 2))[1];
+            if ($payloadLen < 126) {
+                throw new ProtocolException('Invalid WebSocket frame: non-minimal length encoding');
+            }
             $offset = 4;
         } elseif ($payloadLen === 127) {
             if (strlen($data) < 10) {
@@ -38,6 +44,9 @@ class Protocol implements ProtocolInterface
                 throw new ProtocolException('Invalid WebSocket frame: payload length exceeds 63 bits');
             }
             $payloadLen = unpack('J', substr($data, 2, 8))[1];
+            if ($payloadLen <= 65535) {
+                throw new ProtocolException('Invalid WebSocket frame: non-minimal length encoding');
+            }
             $offset = 10;
         }
 
@@ -66,10 +75,10 @@ class Protocol implements ProtocolInterface
     public function unpack(string $data): Frame
     {
         try {
-            return Frame::decode($data);
+            return Frame::decode($data, false);
         } catch (RuntimeException $e) {
             // 统一成协议异常，调用方才能区分"帧非法"与"读取超时"
-            throw new ProtocolException($e->getMessage(), (int)$e->getCode(), $e);
+            throw new ProtocolException($e->getMessage(), (int) $e->getCode(), $e);
         }
     }
 }

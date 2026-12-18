@@ -156,9 +156,7 @@ trait StartsLocalServer
     {
         $deadline = microtime(true) + $timeoutMs / 1000;
         do {
-            $socket = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.1);
-            if ($socket !== false) {
-                fclose($socket);
+            if (static::probeServerPort($port)) {
                 return;
             }
             usleep(20000);
@@ -171,6 +169,27 @@ trait StartsLocalServer
             (string) ($errstr ?? 'unknown error'),
             $log === '' ? '' : PHP_EOL . $log
         ));
+    }
+
+    /**
+     * 探测端口是否可连接；服务未就绪时的连接失败属于预期，不能触发测试框架的警告捕获
+     */
+    private static function probeServerPort(int $port): bool
+    {
+        $errno = 0;
+        $errstr = '';
+        set_error_handler(static fn (): bool => true);
+        try {
+            $socket = fsockopen('127.0.0.1', $port, $errno, $errstr, 0.1);
+        } finally {
+            restore_error_handler();
+        }
+        if ($socket === false) {
+            return false;
+        }
+        fclose($socket);
+
+        return true;
     }
 
     /**

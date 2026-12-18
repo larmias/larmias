@@ -9,10 +9,6 @@ use PDOStatement;
 
 class StatementPrepared
 {
-    /**
-     * @param ConnectionInterface $connection
-     * @param PDOStatement $statement
-     */
     public function __construct(public ConnectionInterface $connection, public PDOStatement $statement)
     {
     }

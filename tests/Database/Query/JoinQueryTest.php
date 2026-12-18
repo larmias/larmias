@@ -19,7 +19,7 @@ use ReflectionClass;
  * @internal
  * @coversNothing
  */
-#[Group('integration')]
+#[Group('unit')]
 class JoinQueryTest extends TestCase
 {
     private TestBaseQuery $joinQuery;

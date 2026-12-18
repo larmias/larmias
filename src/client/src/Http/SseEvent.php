@@ -58,6 +58,9 @@ class SseEvent
         return $this;
     }
 
+    /**
+     * @return array{id: string, event: string, data: string, retry: int}
+     */
     public function toArray(): array
     {
         return [

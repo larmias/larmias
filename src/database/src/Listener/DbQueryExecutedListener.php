@@ -4,15 +4,12 @@ declare(strict_types=1);
 
 namespace Larmias\Database\Listener;
 
-use Larmias\Event\Contracts\ListenerInterface;
 use Larmias\Contracts\StdoutLoggerInterface;
 use Larmias\Database\Events\QueryExecuted;
+use Larmias\Event\Contracts\ListenerInterface;
 
 class DbQueryExecutedListener implements ListenerInterface
 {
-    /**
-     * @param StdoutLoggerInterface $logger
-     */
     public function __construct(protected StdoutLoggerInterface $logger)
     {
     }
@@ -27,10 +24,6 @@ class DbQueryExecutedListener implements ListenerInterface
         ];
     }
 
-    /**
-     * @param object $event
-     * @return void
-     */
     public function process(object $event): void
     {
         /** @var QueryExecuted $event */

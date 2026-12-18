@@ -9,17 +9,7 @@ use Larmias\Database\Model;
 class HasOneThrough extends HasManyThrough
 {
     /**
-     * 是否是一对一
-     * @return bool
-     */
-    protected function isOne(): bool
-    {
-        return true;
-    }
-
-    /**
-     * 获取关联数据
-     * @return Model|null
+     * 获取关联数据.
      */
     public function getRelation(): ?Model
     {
@@ -27,9 +17,15 @@ class HasOneThrough extends HasManyThrough
             return null;
         }
 
-        /** @var Model|null $model */
-        $model = $this->query()->first();
+        /* @var null|Model $model */
+        return $this->query()->first();
+    }
 
-        return $model;
+    /**
+     * 是否是一对一
+     */
+    protected function isOne(): bool
+    {
+        return true;
     }
 }

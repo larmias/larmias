@@ -12,9 +12,8 @@ use Throwable;
 class TcpClientPool extends Pool
 {
     /**
-     * @param ContainerInterface $container
-     * @param array $options
-     * @param array $config
+     * @param array<string, mixed> $options
+     * @param array<string, mixed> $config
      * @throws Throwable
      */
     public function __construct(ContainerInterface $container, array $options = [], protected array $config = [])
@@ -22,9 +21,6 @@ class TcpClientPool extends Pool
         parent::__construct($container, $options);
     }
 
-    /**
-     * @return ConnectionInterface
-     */
     public function createConnection(): ConnectionInterface
     {
         return new TcpClientConnection($this->config);

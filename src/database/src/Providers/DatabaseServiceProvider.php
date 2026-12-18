@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Larmias\Database\Providers;
 
-use Larmias\Contracts\ConfigInterface;
 use Larmias\Contracts\AfterCommitInterface;
+use Larmias\Contracts\ConfigInterface;
 use Larmias\Contracts\ContainerInterface;
 use Larmias\Database\Contracts\DbManagerInterface;
 use Larmias\Database\DbManager;
@@ -16,9 +16,6 @@ use Throwable;
 
 class DatabaseServiceProvider extends ServiceProvider
 {
-    /**
-     * @return void
-     */
     public function register(): void
     {
         $this->container->bindIf([
@@ -28,7 +25,6 @@ class DatabaseServiceProvider extends ServiceProvider
     }
 
     /**
-     * @return void
      * @throws Throwable
      */
     public function boot(): void

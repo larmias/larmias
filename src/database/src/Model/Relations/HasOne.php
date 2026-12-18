@@ -10,25 +10,7 @@ use Larmias\Database\Model\Contracts\CollectionInterface;
 class HasOne extends OneToOne
 {
     /**
-     * 父键约束
-     * @return void
-     */
-    protected function addConstraints(): void
-    {
-        $value = $this->getParentKeyValue();
-
-        if ($value === null) {
-            $this->query->setOptions(['empty_relation' => true], true);
-            return;
-        }
-
-        $this->query->where($this->foreignKey, $value);
-    }
-
-    /**
      * 预载入约束
-     * @param CollectionInterface $models
-     * @return void
      */
     public function addEagerConstraints(CollectionInterface $models): void
     {
@@ -43,11 +25,8 @@ class HasOne extends OneToOne
     }
 
     /**
-     * 回填预载入结果
-     * @param array $models
-     * @param CollectionInterface $results
-     * @param string $relation
-     * @return void
+     * 回填预载入结果.
+     * @param array<mixed> $models
      */
     public function match(array $models, CollectionInterface $results, string $relation): void
     {
@@ -64,18 +43,7 @@ class HasOne extends OneToOne
     }
 
     /**
-     * 存在性查询列
-     * @param string $outerTable
-     * @return array
-     */
-    protected function getExistenceColumns(string $outerTable): array
-    {
-        return [$this->getRelatedReference() . '.' . $this->foreignKey, $outerTable . '.' . $this->localKey];
-    }
-
-    /**
-     * 获取关联数据
-     * @return Model|null
+     * 获取关联数据.
      */
     public function getRelation(): ?Model
     {
@@ -83,16 +51,13 @@ class HasOne extends OneToOne
             return null;
         }
 
-        /** @var Model|null $model */
-        $model = $this->query()->first();
-
-        return $model;
+        /* @var null|Model $model */
+        return $this->query()->first();
     }
 
     /**
-     * 保存关联数据
-     * @param array $data
-     * @return Model|null
+     * 保存关联数据.
+     * @param array<mixed> $data
      */
     public function save(array $data = []): ?Model
     {
@@ -103,12 +68,35 @@ class HasOne extends OneToOne
     }
 
     /**
-     * 创建关联数据
-     * @param array $data
-     * @return Model|null
+     * 创建关联数据.
+     * @param array<mixed> $data
      */
     public function create(array $data = []): ?Model
     {
         return $this->save($data);
+    }
+
+    /**
+     * 父键约束
+     */
+    protected function addConstraints(): void
+    {
+        $value = $this->getParentKeyValue();
+
+        if ($value === null) {
+            $this->query->setOptions(['empty_relation' => true], true);
+            return;
+        }
+
+        $this->query->where($this->foreignKey, $value);
+    }
+
+    /**
+     * 存在性查询列.
+     * @return array<mixed>
+     */
+    protected function getExistenceColumns(string $outerTable): array
+    {
+        return [$this->getRelatedReference() . '.' . $this->foreignKey, $outerTable . '.' . $this->localKey];
     }
 }

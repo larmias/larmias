@@ -105,9 +105,6 @@ class PgsqlBuilder extends Builder
 
     /**
      * 解析LIMIT：本方言按 LIMIT ? OFFSET ? 的顺序绑定.
-     * @param int|null $limit
-     * @param int|null $offset
-     * @return string
      */
     public function parseLimit(?int $limit, ?int $offset = null): string
     {
@@ -149,8 +146,7 @@ class PgsqlBuilder extends Builder
 
     /**
      * 查询.
-     * @param array $options
-     * @return SqlPrepareInterface
+     * @param array<mixed> $options
      */
     public function select(array $options): SqlPrepareInterface
     {
@@ -170,7 +166,7 @@ class PgsqlBuilder extends Builder
 
     /**
      * 优化操作符和操作值
-     * @return array{0: string, 1: mixed}
+     * @return array<mixed>{0: string, 1: mixed}
      */
     public function optimize(string $op, mixed $value): array
     {
@@ -298,7 +294,7 @@ class PgsqlBuilder extends Builder
 
     /**
      * 字段中是否含有聚合或窗口函数.
-     * @param array $fields
+     * @param array<mixed> $fields
      */
     protected function hasAggregateField(array $fields): bool
     {
@@ -315,10 +311,6 @@ class PgsqlBuilder extends Builder
 
     /**
      * 解析WHERE IN：PostgreSQL 类型严格，整数列表同样走绑定，布尔、字符串等列才能参与比较.
-     * @param string $field
-     * @param mixed $value
-     * @param string $op
-     * @return string
      */
     protected function parseWhereIn(string $field, mixed $value, string $op = 'IN'): string
     {
@@ -420,7 +412,7 @@ class PgsqlBuilder extends Builder
      */
     protected function isEmptyLimit(array $options): bool
     {
-        return empty($options['limit']) && empty($options['offset']);
+        return ($options['limit'] ?? null) === null && empty($options['offset']);
     }
 
     protected function validateOperator(string $operator): string

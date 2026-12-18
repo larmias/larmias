@@ -7,20 +7,12 @@ namespace Larmias\Database\Model\Relations;
 use Larmias\Database\Model;
 
 /**
- * 多态一对多
+ * 多态一对多.
  *
  * 例：Post morphMany Comment（commentable_id + commentable_type）
  */
 class MorphMany extends HasMany
 {
-    /**
-     * @param Model $parent
-     * @param string $modelClass
-     * @param string $morphTypeField
-     * @param string $morphClass
-     * @param string $foreignKey
-     * @param string $localKey
-     */
     public function __construct(
         Model $parent,
         string $modelClass,
@@ -40,7 +32,6 @@ class MorphMany extends HasMany
 
     /**
      * 附加类型约束
-     * @return void
      */
     protected function initQuery(): void
     {

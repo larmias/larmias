@@ -4,40 +4,33 @@ declare(strict_types=1);
 
 namespace Larmias\Database\Pool;
 
+use Closure;
 use Larmias\Database\Connections\Connection;
 use Larmias\Database\Contracts\TransactionInterface;
 use Larmias\Database\Exceptions\PostCommitException;
 use Larmias\Database\Exceptions\TransactionException;
-use Closure;
-use function Larmias\Support\throw_if;
 use Throwable;
+
+use function Larmias\Support\throw_if;
 
 class Transaction implements TransactionInterface
 {
-    /**
-     * @var int
-     */
     protected int $transCount = 0;
 
     /**
-     * 关闭保存点时嵌套层已回滚：整体事务不能再提交
-     * @var bool
+     * 关闭保存点时嵌套层已回滚：整体事务不能再提交.
      */
     protected bool $rollbackOnly = false;
 
     /** @var array<int, array<int, array{commit: Closure, rollback: ?Closure}>> */
     protected array $afterCommitCallbacks = [];
 
-    /**
-     * @param DbProxy $dbProxy
-     */
     public function __construct(protected DbProxy $dbProxy)
     {
     }
 
     /**
-     * 开启事务，嵌套时使用保存点
-     * @return void
+     * 开启事务，嵌套时使用保存点.
      * @throws Throwable
      */
     public function beginTransaction(): void
@@ -63,13 +56,12 @@ class Transaction implements TransactionInterface
                 }
             }
         }
-        $this->transCount++;
+        ++$this->transCount;
         $this->afterCommitCallbacks[$this->transCount] ??= [];
     }
 
     /**
-     * 提交事务，嵌套时释放保存点
-     * @return void
+     * 提交事务，嵌套时释放保存点.
      * @throws Throwable
      */
     public function commit(): void
@@ -131,7 +123,7 @@ class Transaction implements TransactionInterface
             unset($this->afterCommitCallbacks[$this->transCount]);
         }
 
-        $this->transCount--;
+        --$this->transCount;
 
         if ($this->transCount === 0) {
             $this->release();
@@ -149,8 +141,7 @@ class Transaction implements TransactionInterface
     }
 
     /**
-     * 回滚事务，嵌套时回滚到保存点
-     * @return void
+     * 回滚事务，嵌套时回滚到保存点.
      * @throws Throwable
      */
     public function rollback(): void
@@ -174,7 +165,7 @@ class Transaction implements TransactionInterface
         $callbacks = $this->afterCommitCallbacks[$this->transCount] ?? [];
         unset($this->afterCommitCallbacks[$this->transCount]);
 
-        $this->transCount--;
+        --$this->transCount;
 
         $rollbackError = null;
         try {
@@ -197,8 +188,7 @@ class Transaction implements TransactionInterface
     }
 
     /**
-     * 释放连接资源
-     * @return void
+     * 释放连接资源.
      */
     public function release(): void
     {
@@ -217,21 +207,6 @@ class Transaction implements TransactionInterface
         $this->runAfterRollbackCallbacks($callbacks);
     }
 
-    /**
-     * 失败路径清理时，避免回滚回调异常覆盖原始异常
-     * @return void
-     */
-    protected function releaseAfterFailure(): void
-    {
-        try {
-            $this->release();
-        } catch (Throwable) {
-        }
-    }
-
-    /**
-     * @return Connection
-     */
     public function getConnection(): Connection
     {
         return $this->dbProxy->getContext()->remember($this->dbProxy->getContextKey(), function () {
@@ -241,14 +216,10 @@ class Transaction implements TransactionInterface
 
     /**
      * Register a callback for the outermost successful commit.
-     *
-     * @param Closure $callback
-     * @param Closure|null $onRollback
-     * @return void
      */
     public function afterCommit(Closure $callback, ?Closure $onRollback = null): void
     {
-        if (!$this->hasActiveTransaction()) {
+        if (! $this->hasActiveTransaction()) {
             throw new TransactionException('Transaction not started');
         }
 
@@ -260,8 +231,6 @@ class Transaction implements TransactionInterface
 
     /**
      * Check whether a transaction is active in this context.
-     *
-     * @return bool
      */
     public function hasActiveTransaction(): bool
     {
@@ -269,10 +238,20 @@ class Transaction implements TransactionInterface
     }
 
     /**
+     * 失败路径清理时，避免回滚回调异常覆盖原始异常.
+     */
+    protected function releaseAfterFailure(): void
+    {
+        try {
+            $this->release();
+        } catch (Throwable) {
+        }
+    }
+
+    /**
      * Run every callback after commit and rethrow the first failure.
      *
      * @param array<int, array{commit: Closure, rollback: ?Closure}> $callbacks
-     * @return void
      * @throws Throwable
      */
     protected function runAfterCommitCallbacks(array $callbacks): void
@@ -295,7 +274,6 @@ class Transaction implements TransactionInterface
      * Notify registered callbacks that their transaction scope rolled back.
      *
      * @param array<int, array{commit: Closure, rollback: ?Closure}> $callbacks
-     * @return void
      */
     protected function runAfterRollbackCallbacks(array $callbacks): void
     {
@@ -313,24 +291,23 @@ class Transaction implements TransactionInterface
         }
     }
 
-    private function requireActiveConnection(): Connection
-    {
-        $connection = $this->getStartedConnection();
-        if ($connection === null || !$connection->inTransaction()) {
-            $this->releaseAfterFailure();
-            throw new TransactionException('Transaction committed or rolled back');
-        }
-        return $connection;
-    }
-
     /**
-     * 获取事务中已持有的连接，不会创建新连接
-     * @return Connection|null
+     * 获取事务中已持有的连接，不会创建新连接.
      */
     protected function getStartedConnection(): ?Connection
     {
         $connection = $this->dbProxy->getContext()->get($this->dbProxy->getContextKey());
 
         return $connection instanceof Connection ? $connection : null;
+    }
+
+    private function requireActiveConnection(): Connection
+    {
+        $connection = $this->getStartedConnection();
+        if ($connection === null || ! $connection->inTransaction()) {
+            $this->releaseAfterFailure();
+            throw new TransactionException('Transaction committed or rolled back');
+        }
+        return $connection;
     }
 }

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Larmias\Database\Query\Concerns;
 
-use Larmias\Database\Query\BaseQuery;
 use Closure;
+use Larmias\Database\Query\BaseQuery;
 use Larmias\Database\Query\Contracts\JoinClauseInterface;
 use Larmias\Database\Query\JoinClause;
 
@@ -15,11 +15,8 @@ use Larmias\Database\Query\JoinClause;
 trait JoinQuery
 {
     /**
-     * JOIN查询
-     * @param array|string $table
-     * @param mixed $condition
-     * @param string $joinType
-     * @return static
+     * JOIN查询.
+     * @param array<mixed>|string $table
      */
     public function join(array|string $table, mixed $condition, string $joinType = 'INNER'): static
     {
@@ -34,10 +31,8 @@ trait JoinQuery
     }
 
     /**
-     * INNER JOIN查询
-     * @param array|string $table
-     * @param mixed $condition
-     * @return static
+     * INNER JOIN查询.
+     * @param array<mixed>|string $table
      */
     public function innerJoin(array|string $table, mixed $condition): static
     {
@@ -45,10 +40,8 @@ trait JoinQuery
     }
 
     /**
-     * LEFT JOIN查询
-     * @param array|string $table
-     * @param mixed $condition
-     * @return static
+     * LEFT JOIN查询.
+     * @param array<mixed>|string $table
      */
     public function leftJoin(array|string $table, mixed $condition): static
     {
@@ -56,10 +49,8 @@ trait JoinQuery
     }
 
     /**
-     * RIGHT JOIN查询
-     * @param array|string $table
-     * @param mixed $condition
-     * @return static
+     * RIGHT JOIN查询.
+     * @param array<mixed>|string $table
      */
     public function rightJoin(array|string $table, mixed $condition): static
     {
@@ -67,9 +58,7 @@ trait JoinQuery
     }
 
     /**
-     * 解析join闭包
-     * @param Closure $callback
-     * @return Closure
+     * 解析join闭包.
      */
     protected function parseJoinClosure(Closure $callback): Closure
     {

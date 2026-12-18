@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace Larmias\Database\Contracts;
 
-use Larmias\Contracts\PaginatorInterface;
 use Closure;
+use Generator;
+use Larmias\Contracts\PaginatorInterface;
 
 interface QueryInterface
 {
@@ -35,527 +36,339 @@ interface QueryInterface
     public const BUILD_SQL_SELECT = 5;
 
     /**
-     * 设置数据
-     * @param array $data
-     * @return static
+     * 设置数据.
+     * @param array<mixed> $data
      */
     public function data(array $data): static;
 
     /**
-     * 获取数据
-     * @return array
+     * 获取数据.
+     * @return array<mixed>
      */
     public function getData(): array;
 
     /**
-     * 设置表名称
-     * @param string|array $name
-     * @return static
+     * 设置表名称.
+     * @param array<mixed>|string $name
      */
-    public function table(string|array $name): static;
+    public function table(array|string $name): static;
 
     /**
-     * 获取表名称
-     * @return string|array
+     * 获取表名称.
+     * @return array<mixed>|string
      */
-    public function getTable(): string|array;
+    public function getTable(): array|string;
 
     /**
      * 获取名称不含表前缀
-     * @return string
      */
     public function getName(): string;
 
     /**
-     * 设置表别名
-     * @param string|array $name
-     * @return static
+     * 设置表别名.
+     * @param array<mixed>|string $name
      */
-    public function alias(string|array $name): static;
+    public function alias(array|string $name): static;
 
     /**
      * 设置表名不含前缀
-     * @param string $name
-     * @return static
      */
     public function name(string $name): static;
 
     /**
-     * @param string $field
-     * @param array $bindings
-     * @return static
+     * @param array<mixed> $bindings
      */
     public function fieldRaw(string $field, array $bindings = []): static;
 
     /**
-     * @param string|array|ExpressionInterface $field
-     * @return static
+     * @param array<mixed>|ExpressionInterface|string $field
      */
-    public function field(string|array|ExpressionInterface $field): static;
+    public function field(array|ExpressionInterface|string $field): static;
 
-    /**
-     * @param mixed $field
-     * @param mixed|null $op
-     * @param mixed|null $value
-     * @param string $logic
-     * @return static
-     */
     public function where(mixed $field, mixed $op = null, mixed $value = null, string $logic = 'AND'): static;
 
-    /**
-     * @param mixed $field
-     * @param mixed|null $op
-     * @param mixed|null $value
-     * @return static
-     */
     public function orWhere(mixed $field, mixed $op = null, mixed $value = null): static;
 
     /**
-     * @param string $expression
-     * @param array $bindings
-     * @return static
+     * @param array<mixed> $bindings
      */
     public function whereRaw(string $expression, array $bindings = []): static;
 
-    /**
-     * @param string $field
-     * @param string $logic
-     * @return static
-     */
     public function whereNull(string $field, string $logic = 'AND'): static;
 
-    /**
-     * @param string $field
-     * @param string $logic
-     * @return static
-     */
     public function whereNotNull(string $field, string $logic = 'AND'): static;
 
-    /**
-     * @param string $field
-     * @param mixed $value
-     * @param string $logic
-     * @return static
-     */
     public function whereIn(string $field, mixed $value, string $logic = 'AND'): static;
 
-    /**
-     * @param string $field
-     * @param mixed $value
-     * @param string $logic
-     * @return static
-     */
     public function whereNotIn(string $field, mixed $value, string $logic = 'AND'): static;
 
-    /**
-     * @param string $field
-     * @param mixed $value
-     * @param string $logic
-     * @return static
-     */
     public function whereBetween(string $field, mixed $value, string $logic = 'AND'): static;
 
-    /**
-     * @param string $field
-     * @param mixed $value
-     * @param string $logic
-     * @return static
-     */
     public function whereNotBetween(string $field, mixed $value, string $logic = 'AND'): static;
 
-    /**
-     * @param string $field
-     * @param mixed $value
-     * @param string $logic
-     * @return static
-     */
     public function whereLike(string $field, mixed $value, string $logic = 'AND'): static;
 
-    /**
-     * @param string $field
-     * @param mixed $value
-     * @param string $logic
-     * @return static
-     */
     public function whereNotLike(string $field, mixed $value, string $logic = 'AND'): static;
 
     /**
-     * @param string $field
-     * @param mixed $value
-     * @param string $logic
-     * @return static
+     * @param mixed $value SQL 字符串或查询闭包
      */
-    public function whereExists(string $field, mixed $value, string $logic = 'AND'): static;
+    public function whereExists(mixed $value, string $logic = 'AND'): static;
 
     /**
-     * @param string $field
-     * @param mixed $value
-     * @param string $logic
-     * @return static
+     * @param mixed $value SQL 字符串或查询闭包
      */
-    public function whereNotExists(string $field, mixed $value, string $logic = 'AND'): static;
+    public function whereNotExists(mixed $value, string $logic = 'AND'): static;
+
+    public function whereColumn(string $field, int|string $op, ?string $value = null, string $logic = 'AND'): static;
 
     /**
-     * @param string $field
-     * @param string|int $op
-     * @param string|null $value
-     * @param string $logic
-     * @return static
-     */
-    public function whereColumn(string $field, string|int $op, ?string $value = null, string $logic = 'AND'): static;
-
-    /**
-     * WHERE CLOSURE
-     * @param Closure $closure
-     * @return static
+     * WHERE CLOSURE.
      */
     public function whereClosure(Closure $closure): static;
 
     /**
-     * 按条件设置查询
-     * @param mixed $condition
-     * @param mixed $query
-     * @param mixed|null $otherwise
-     * @return static
+     * 按条件设置查询.
      */
     public function when(mixed $condition, mixed $query, mixed $otherwise = null): static;
 
     /**
-     * @param array|string $table
-     * @param mixed $condition
-     * @param string $joinType
-     * @return static
+     * @param array<mixed>|string $table
      */
     public function join(array|string $table, mixed $condition, string $joinType = 'INNER'): static;
 
     /**
-     * @param array|string $table
-     * @param mixed $condition
-     * @return static
+     * @param array<mixed>|string $table
      */
     public function innerJoin(array|string $table, mixed $condition): static;
 
     /**
-     * @param array|string $table
-     * @param mixed $condition
-     * @return static
+     * @param array<mixed>|string $table
      */
     public function leftJoin(array|string $table, mixed $condition): static;
 
     /**
-     * @param array|string $table
-     * @param mixed $condition
-     * @return static
+     * @param array<mixed>|string $table
      */
     public function rightJoin(array|string $table, mixed $condition): static;
 
     /**
-     * @param array|string $field
-     * @return static
+     * @param array<mixed>|string $field
      */
     public function groupBy(array|string $field): static;
 
     /**
-     * @param string $expression
-     * @param array $bindings
-     * @return static
+     * @param array<mixed> $bindings
      */
     public function groupByRaw(string $expression, array $bindings = []): static;
 
     /**
-     * 设置排序查询
-     * @param array|string $field
-     * @param string|null $order
-     * @return static
+     * 设置排序查询.
+     * @param array<mixed>|string $field
      */
     public function orderBy(array|string $field, ?string $order = null): static;
 
     /**
-     * 设置原生排序查询
-     * @param string $expression
-     * @param array $bindings
-     * @return static
+     * 设置原生排序查询.
+     * @param array<mixed> $bindings
      */
     public function orderByRaw(string $expression, array $bindings = []): static;
 
     /**
-     * @param string $expression
-     * @param array $bindings
-     * @return static
+     * @param array<mixed> $bindings
      */
     public function having(string $expression, array $bindings = []): static;
 
     /**
-     * @param string $expression
-     * @param array $bindings
-     * @return static
+     * @param array<mixed> $bindings
      */
     public function orHaving(string $expression, array $bindings = []): static;
 
-    /**
-     * @param int $offset
-     * @return static
-     */
     public function offset(int $offset): static;
 
-    /**
-     * @param int $limit
-     * @return static
-     */
     public function limit(int $limit): static;
 
     /**
-     * 设置分页查询
-     * @param int $page
-     * @param int $perPage
-     * @return static
+     * 设置分页查询.
      */
     public function page(int $page, int $perPage): static;
 
     /**
-     * 设置递增
-     * @param string $field
-     * @param float $step
-     * @return static
+     * 设置递增.
      */
     public function incr(string $field, float $step = 1.0): static;
 
     /**
-     * 设置递减
-     * @param string $field
-     * @param float $step
-     * @return static
+     * 设置递减.
      */
     public function decr(string $field, float $step = 1.0): static;
 
     /**
-     * 设置软删除
-     * @param string $field
-     * @param array $condition
-     * @param mixed|null $softDelValue
-     * @return static
+     * 设置软删除.
+     * @param string $field 查询字段（支持 {table} 模板）
+     * @param array<mixed> $condition
+     * @param null|mixed $softDelValue
+     * @param null|string $column 写入列名，默认从 $field 推导
      */
-    public function useSoftDelete(string $field, array $condition, mixed $softDelValue): static;
+    public function useSoftDelete(string $field, array $condition, mixed $softDelValue, ?string $column = null): static;
 
     /**
      * 设置悲观锁
-     * @return static
      */
     public function lockForUpdate(): static;
 
     /**
      * 设置乐观锁
-     * @return static
      */
     public function sharedLock(): static;
 
     /**
-     * 设置UNION
-     * @param mixed $union
-     * @param bool $all
-     * @return static
+     * 设置UNION.
      */
     public function union(mixed $union, bool $all = false): static;
 
     /**
-     * 设置UNION ALL
-     * @param mixed $union
-     * @return static
+     * 设置UNION ALL.
      */
     public function unionAll(mixed $union): static;
 
     /**
-     * 设置distinct查询
-     * @param bool $distinct
-     * @return static
+     * 设置distinct查询.
      */
     public function distinct(bool $distinct = true): static;
 
     /**
-     * 设置强制索引
-     * @param string $index
-     * @return static
+     * 设置强制索引.
      */
     public function forceIndex(string $index): static;
 
     /**
-     * 设置查询注释
-     * @param string $comment
-     * @return static
+     * 设置查询注释.
      */
     public function comment(string $comment): static;
 
     /**
-     * 构建原生表达式
-     * @param string $sql
-     * @param array $bindings
-     * @return ExpressionInterface
+     * 构建原生表达式.
+     * @param array<mixed> $bindings
      */
     public function raw(string $sql, array $bindings = []): ExpressionInterface;
 
     /**
-     * 执行增改查语句
-     * @param string $sql
-     * @param array $bindings
-     * @return int
+     * 执行增改查语句.
+     * @param array<mixed> $bindings
      */
     public function execute(string $sql, array $bindings = []): int;
 
     /**
-     * 执行查询语句
-     * @param string $sql
-     * @param array $bindings
-     * @return array
+     * 执行查询语句.
+     * @param array<mixed> $bindings
+     * @return array<mixed>
      */
     public function query(string $sql, array $bindings = []): array;
 
     /**
-     * 插入数据返回影响条数
-     * @param array|null $data
-     * @return int
+     * 插入数据返回影响条数.
+     * @param null|array<mixed> $data
      */
     public function insert(?array $data = null): int;
 
     /**
-     * 插入数据返回新增id
-     * @param array|null $data
-     * @return string|null
+     * 插入数据返回新增id.
+     * @param null|array<mixed> $data
      */
     public function insertGetId(?array $data = null): ?string;
 
     /**
-     * 插入数据集返回影响条数
-     * @param array|null $data
-     * @return int
+     * 插入数据集返回影响条数.
+     * @param null|array<mixed> $data
      */
     public function insertAll(?array $data = null): int;
 
     /**
-     * 根据条件更新数据
-     * @param array|null $data
-     * @param mixed $condition
-     * @return int
+     * 根据条件更新数据.
+     * @param null|array<mixed> $data
      */
     public function update(?array $data = null, mixed $condition = null): int;
 
     /**
-     * 根据条件删除数据
-     * @param mixed $condition
-     * @return int
+     * 根据条件删除数据.
      */
     public function delete(mixed $condition = null): int;
 
     /**
-     * 分页查询
-     * @param int $perPage
-     * @param string $pageName
-     * @param int|null $page
-     * @param array $config
-     * @return PaginatorInterface
+     * 分页查询.
+     * @param array<mixed> $config
      */
     public function paginate(int $perPage = 25, string $pageName = 'page', ?int $page = null, array $config = []): PaginatorInterface;
 
     /**
-     * 数据分块查询
-     * @param int $count
-     * @param callable $callback
-     * @param string $column
-     * @param string $order
-     * @return bool
+     * 数据分块查询.
      */
     public function chunk(int $count, callable $callback, string $column = 'id', string $order = 'asc'): bool;
 
     /**
-     * 分批遍历（生成器，逐条产出）
-     * @param int $count
-     * @param string $column
-     * @param string $order
-     * @return \Generator
+     * 分批遍历（生成器，逐条产出）.
      */
-    public function lazy(int $count = 1000, string $column = 'id', string $order = 'asc'): \Generator;
+    public function lazy(int $count = 1000, string $column = 'id', string $order = 'asc'): Generator;
 
     /**
-     * 逐条遍历（生成器）
-     * @return \Generator
+     * 逐条遍历（生成器）.
      */
-    public function cursor(int $count = 1000, string $column = 'id', string $order = 'asc'): \Generator;
+    public function cursor(int $count = 1000, string $column = 'id', string $order = 'asc'): Generator;
 
     /**
-     * 逐条执行回调，返回 false 中断
-     * @param callable $callback
-     * @param int $count
-     * @param string $column
-     * @param string $order
-     * @return bool
+     * 逐条执行回调，返回 false 中断.
      */
     public function each(callable $callback, int $count = 1000, string $column = 'id', string $order = 'asc'): bool;
 
     /**
-     * 按主键升序分批
-     * @param int $count
-     * @param callable $callback
-     * @param string $column
-     * @return bool
+     * 按主键升序分批.
      */
     public function chunkById(int $count, callable $callback, string $column = 'id'): bool;
 
     /**
-     * 聚合查询条数
-     * @param string $field
-     * @return int
+     * 聚合查询条数.
      */
     public function count(string $field = '*'): int;
 
     /**
-     * 聚合查询求和
-     * @param string $field
-     * @return float
+     * 聚合查询求和.
      */
     public function sum(string $field): float;
 
     /**
      * 聚合查询求最小值
-     * @param string $field
      * @return float
      */
     public function min(string $field): mixed;
 
     /**
      * 聚合查询求最大值
-     * @param string $field
      * @return float
      */
     public function max(string $field): mixed;
 
     /**
      * 聚合查询求平均值
-     * @param string $field
-     * @return float
      */
     public function avg(string $field): float;
 
     /**
-     * 构建SQL
-     * @param int $buildType
-     * @param bool $sub
+     * 构建SQL.
      * @return string
      */
     /**
-     * 是否存在满足条件的记录
-     * @return bool
+     * 是否存在满足条件的记录.
      */
     public function exists(): bool;
 
     /**
-     * 是否不存在满足条件的记录
-     * @return bool
+     * 是否不存在满足条件的记录.
      */
     public function doesntExist(): bool;
 
     /**
-     * 构建 SQL 预处理（保留占位符，不内联绑定）
-     * @param int $buildType
-     * @return SqlPrepareInterface
+     * 构建 SQL 预处理（保留占位符，不内联绑定）.
      */
     public function buildPrepare(int $buildType = self::BUILD_SQL_SELECT): SqlPrepareInterface;
 
@@ -563,71 +376,43 @@ interface QueryInterface
 
     /**
      * 开启事务
-     * @return void
      */
     public function beginTransaction(): void;
 
     /**
-     * 事务提交
-     * @return void
+     * 事务提交.
      */
     public function commit(): void;
 
     /**
-     * 事务回滚
-     * @return void
+     * 事务回滚.
      */
     public function rollback(): void;
 
     /**
-     * 事务闭包
-     * @param Closure $callback
-     * @return mixed
+     * 事务闭包.
      */
     public function transaction(Closure $callback): mixed;
 
     /**
-     * @return array
+     * @return array<mixed>
      */
     public function getOptions(): array;
 
     /**
-     * @param array $options
-     * @param bool $merge
-     * @return static
+     * @param array<mixed> $options
      */
     public function setOptions(array $options, bool $merge = false): static;
 
-    /**
-     * @return string
-     */
     public function getPrimaryKey(): string;
 
-    /**
-     * @param string $primaryKey
-     * @return static
-     */
     public function setPrimaryKey(string $primaryKey): static;
 
-    /**
-     * @return ConnectionInterface
-     */
     public function getConnection(): ConnectionInterface;
 
-    /**
-     * @param ConnectionInterface $connection
-     * @return static
-     */
     public function setConnection(ConnectionInterface $connection): static;
 
-    /**
-     * @return BuilderInterface
-     */
     public function getBuilder(): BuilderInterface;
 
-    /**
-     * @param BuilderInterface $builder
-     * @return static
-     */
     public function setBuilder(BuilderInterface $builder): static;
 }

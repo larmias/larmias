@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace Larmias\Client\Traits;
 
 use InvalidArgumentException;
+
 use function preg_match;
 
 /**
- * 校验 HTTP 报文里的 token 与头值，阻止 CR/LF 注入
+ * 校验 HTTP 报文里的 token 与头值，阻止 CR/LF 注入.
  */
 trait AssertsHttpTokens
 {

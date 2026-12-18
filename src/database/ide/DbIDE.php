@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace Larmias\Database;
 
 use Closure;
+use Generator;
 use Larmias\Contracts\CollectionInterface;
 use Larmias\Contracts\PaginatorInterface;
 use Larmias\Database\Contracts\ConnectionInterface;
+use Larmias\Database\Contracts\ExpressionInterface;
 use Larmias\Database\Contracts\QueryInterface;
 use Larmias\Database\Contracts\TransactionInterface;
-use Larmias\Database\Contracts\ExpressionInterface;
 
 /**
  * @method static ConnectionInterface connection(string|null $name = null)
@@ -32,9 +33,9 @@ use Larmias\Database\Contracts\ExpressionInterface;
  * @method static QueryInterface whereNotBetween(string $field, mixed $value, string $logic = 'AND')
  * @method static QueryInterface whereLike(string $field, mixed $value, string $logic = 'AND')
  * @method static QueryInterface whereNotLike(string $field, mixed $value, string $logic = 'AND')
- * @method static QueryInterface whereExists(string $field, mixed $value, string $logic = 'AND')
- * @method static QueryInterface whereNotExists(string $field, mixed $value, string $logic = 'AND')
- * @method static QueryInterface whereColumn(string $field, mixed $op, mixed $value, string $logic = 'AND')
+ * @method static QueryInterface whereExists(mixed $value, string $logic = 'AND')
+ * @method static QueryInterface whereNotExists(mixed $value, string $logic = 'AND')
+ * @method static QueryInterface whereColumn(string $field, string|int $op, ?string $value = null, string $logic = 'AND')
  * @method static QueryInterface when(mixed $condition, mixed $query, mixed $otherwise = null)
  * @method static QueryInterface join(array|string $table, mixed $condition, string $joinType = 'INNER')
  * @method static QueryInterface innerJoin(array|string $table, mixed $condition)
@@ -51,7 +52,7 @@ use Larmias\Database\Contracts\ExpressionInterface;
  * @method static QueryInterface page(int $page, int $listRows = 25)
  * @method static QueryInterface incr(string $field, float $step)
  * @method static QueryInterface decr(string $field, float $step)
- * @method static QueryInterface useSoftDelete(string $field, array $condition)
+ * @method static QueryInterface useSoftDelete(string $field, array $condition, mixed $softDelValue, ?string $column = null)
  * @method static QueryInterface lockForUpdate()
  * @method static QueryInterface sharedLock()
  * @method static QueryInterface union(mixed $union, bool $all = false)
@@ -73,14 +74,20 @@ use Larmias\Database\Contracts\ExpressionInterface;
  * @method static int insertAll(?array $data = null)
  * @method static int update(?array $data = null, mixed $condition = null)
  * @method static CollectionInterface get()
- * @method static array first()
+ * @method static array|null first()
  * @method static array firstOrFail()
- * @method static array find(int|string $id)
+ * @method static array|null find(int|string $id)
  * @method static array findOrFail(int|string $id)
  * @method static mixed value(string $name, mixed $default = null)
- * @method static CollectionInterface pluck(string $value, ?string $key = null)
+ * @method static CollectionInterface pluck(?string $value, ?string $key = null)
  * @method static PaginatorInterface paginate(int $perPage = 25, string $pageName = 'page', ?int $page = null, array $config = [])
  * @method static bool chunk(int $count, callable $callback, string $column = 'id', string $order = 'asc')
+ * @method static Generator lazy(int $count = 1000, string $column = 'id', string $order = 'asc')
+ * @method static Generator cursor(int $count = 1000, string $column = 'id', string $order = 'asc')
+ * @method static bool each(callable $callback, int $count = 1000, string $column = 'id', string $order = 'asc')
+ * @method static bool chunkById(int $count, callable $callback, string $column = 'id')
+ * @method static bool exists()
+ * @method static bool doesntExist()
  * @method static TransactionInterface beginTransaction()
  * @method static mixed transaction(Closure $callback)
  */

@@ -13,64 +13,52 @@ interface QueryInterface extends BaseQueryInterface
 {
     /**
      * 设置查询作用域
-     * @param array|string|Closure $scope
-     * @param ...$args
-     * @return static
+     * @param array<mixed>|Closure|string $scope
+     * @param mixed ...$args
      */
-    public function scope(array|string|Closure $scope, ...$args): static;
+    public function scope(array|Closure|string $scope, ...$args): static;
 
     /**
-     * @return Model
+     * 设置查询模型.
      */
+    public function setModel(Model $model): static;
+
     public function getModel(): Model;
 
     /**
-     * 查询数据集合
-     * @return CollectionInterface
+     * 查询数据集合.
      */
     public function get(): CollectionInterface;
 
     /**
-     * 获取第一条数据
-     * @return Model|null
+     * 获取第一条数据.
      */
     public function first(): ?Model;
 
     /**
-     * 获取第一条数据失败抛出异常
-     * @return Model
+     * 获取第一条数据失败抛出异常.
      * @throws ResourceNotFoundException
      */
     public function firstOrFail(): Model;
 
     /**
-     * 根据主键查询数据
-     * @param int|string $id
-     * @return Model|null
+     * 根据主键查询数据.
      */
     public function find(int|string $id): ?Model;
 
     /**
-     * 根据主键查询数据 失败抛出异常
-     * @param int|string $id
-     * @return Model
+     * 根据主键查询数据 失败抛出异常.
      * @throws ResourceNotFoundException
      */
     public function findOrFail(int|string $id): Model;
 
     /**
      * 获取单列值
-     * @param string $name
-     * @param mixed|null $default
-     * @return mixed
      */
     public function value(string $name, mixed $default = null): mixed;
 
     /**
-     * 获取单列值集合
-     * @param string|null $value
-     * @param string|null $key
-     * @return CollectionInterface
+     * 获取单列值集合.
      */
     public function pluck(?string $value, ?string $key = null): CollectionInterface;
 }

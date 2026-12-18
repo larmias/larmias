@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Larmias\Database\Model\Concerns;
 
 use Closure;
-use Larmias\Database\Model;
 use Larmias\Stringable\Str;
 
 use function array_key_exists;
@@ -19,32 +18,30 @@ use function method_exists;
 trait ModelEvent
 {
     /**
-     * 是否需要事件响应
-     * @var bool
+     * 是否需要事件响应.
      */
     protected bool $withEvent = true;
 
     /**
-     * 观察者注册表：模型类 => 观察者（类名 / 实例 / 工厂）
-     * @var array
+     * 观察者注册表：模型类 => 观察者（类名 / 实例 / 工厂）.
+     * @var array<mixed>
      */
     protected static array $observers = [];
 
     /**
-     * 已解析的观察者缓存：模型类 => 实例列表
-     * @var array
+     * 已解析的观察者缓存：模型类 => 实例列表.
+     * @var array<mixed>
      */
     protected static array $resolvedObservers = [];
 
     /**
-     * 注册模型观察者
+     * 注册模型观察者.
      *
      * 支持类名、实例、闭包工厂，可一次注册多个；注册在父类上的观察者同样对子类生效。
      *
-     * @param string|object|array $observers
-     * @return void
+     * @param array<mixed>|object|string $observers
      */
-    public static function observe(string|object|array $observers): void
+    public static function observe(array|object|string $observers): void
     {
         $items = is_array($observers) ? $observers : [$observers];
 
@@ -56,8 +53,7 @@ trait ModelEvent
     }
 
     /**
-     * 清除当前模型的观察者
-     * @return void
+     * 清除当前模型的观察者.
      */
     public static function clearObservers(): void
     {
@@ -66,8 +62,7 @@ trait ModelEvent
     }
 
     /**
-     * 清空所有模型的观察者
-     * @return void
+     * 清空所有模型的观察者.
      */
     public static function flushObservers(): void
     {
@@ -76,9 +71,8 @@ trait ModelEvent
     }
 
     /**
-     * 设置当前操作是否需要事件响应
-     * @param bool $withEvent
-     * @return Model|ModelEvent
+     * 设置当前操作是否需要事件响应.
+     * @return static
      */
     public function withEvent(bool $withEvent): self
     {
@@ -87,21 +81,18 @@ trait ModelEvent
     }
 
     /**
-     * 触发事件
+     * 触发事件.
      *
      * 顺序：观察者（按注册顺序）→ 模型静态 on{Event} 方法；任一返回 false 立即中断。
-     *
-     * @param string $event
-     * @return bool
      */
     public function fireEvent(string $event): bool
     {
-        if (!$this->withEvent) {
+        if (! $this->withEvent) {
             return true;
         }
 
         foreach ($this->resolveObservers() as $observer) {
-            if (!method_exists($observer, $event)) {
+            if (! method_exists($observer, $event)) {
                 continue;
             }
 
@@ -120,8 +111,8 @@ trait ModelEvent
     }
 
     /**
-     * 解析当前模型的观察者（含父类注册）
-     * @return array
+     * 解析当前模型的观察者（含父类注册）.
+     * @return array<mixed>
      */
     protected function resolveObservers(): array
     {
@@ -154,11 +145,9 @@ trait ModelEvent
     }
 
     /**
-     * 实例化观察者
-     * @param string|object $observer
-     * @return object|null
+     * 实例化观察者.
      */
-    protected function makeObserver(string|object $observer): ?object
+    protected function makeObserver(object|string $observer): ?object
     {
         if ($observer instanceof Closure) {
             return $observer();

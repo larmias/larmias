@@ -8,6 +8,8 @@ use Larmias\Contracts\Castable;
 use Larmias\Database\Model;
 use Larmias\Database\Model\Contracts\CollectionInterface;
 use Larmias\Stringable\Str;
+use ReturnTypeWillChange;
+
 use function array_keys;
 use function array_merge;
 use function in_array;
@@ -19,33 +21,36 @@ use function json_encode;
 trait Conversion
 {
     /**
-     * 输出隐藏的属性
-     * @var array
+     * 输出隐藏的属性.
+     * @var array<mixed>
      */
     protected array $hidden = [];
 
     /**
-     * 输出显示的属性
-     * @var array
+     * 输出显示的属性.
+     * @var array<mixed>
      */
     protected array $visible = [];
 
     /**
-     * 输出要追加的属性
-     * @var array
+     * 输出要追加的属性.
+     * @var array<mixed>
      */
     protected array $append = [];
 
     /**
-     * 属性输出命名转换（1：下划线 2：小驼峰 3：大驼峰）
-     * @var int|null
+     * 属性输出命名转换（1：下划线 2：小驼峰 3：大驼峰）.
      */
     protected ?int $convertNameType = null;
 
+    public function __toString(): string
+    {
+        return $this->toJson();
+    }
+
     /**
-     * 设置属性输出命名转换
-     * @param int|null $convertNameType
-     * @return Conversion|Model
+     * 设置属性输出命名转换.
+     * @return static
      */
     public function convertNameType(?int $convertNameType = null): self
     {
@@ -54,10 +59,9 @@ trait Conversion
     }
 
     /**
-     * 设置需要隐藏的输出属性
-     * @param array $hidden
-     * @param bool $merge
-     * @return Conversion|Model
+     * 设置需要隐藏的输出属性.
+     * @param array<mixed> $hidden
+     * @return static
      */
     public function hidden(array $hidden = [], bool $merge = false): self
     {
@@ -65,12 +69,10 @@ trait Conversion
         return $this;
     }
 
-
     /**
-     * 设置需要输出的属性
-     * @param array $visible
-     * @param bool $merge
-     * @return Conversion|Model
+     * 设置需要输出的属性.
+     * @param array<mixed> $visible
+     * @return static
      */
     public function visible(array $visible = [], bool $merge = false): self
     {
@@ -79,10 +81,9 @@ trait Conversion
     }
 
     /**
-     * 设置需要追加的属性
-     * @param array $append
-     * @param bool $merge
-     * @return Conversion|Model
+     * 设置需要追加的属性.
+     * @param array<mixed> $append
+     * @return static
      */
     public function append(array $append = [], bool $merge = false): self
     {
@@ -90,16 +91,15 @@ trait Conversion
         return $this;
     }
 
-
     /**
-     * @return array
+     * @return array<mixed>
      */
     public function toArray(): array
     {
         $data = $this->getData();
         $result = [];
         foreach (array_keys($data) as $key) {
-            if (!$this->isVisible($key)) {
+            if (! $this->isVisible($key)) {
                 continue;
             }
 
@@ -113,7 +113,7 @@ trait Conversion
         }
 
         foreach ($this->relations as $key => $relation) {
-            if (!$this->isVisible($key)) {
+            if (! $this->isVisible($key)) {
                 continue;
             }
 
@@ -137,44 +137,43 @@ trait Conversion
         return $result;
     }
 
-    /**
-     * @param int $options
-     * @return string
-     */
     public function toJson(int $options = JSON_UNESCAPED_UNICODE): string
     {
         return json_encode($this->toArray(), $options | JSON_THROW_ON_ERROR);
     }
 
     /**
-     * 是否是显示输出的属性
-     * @param string $key
-     * @return bool
+     * 是否是显示输出的属性.
      */
     public function isVisible(string $key): bool
     {
         if (in_array($key, $this->visible)) {
             return true;
         }
-        return !$this->isHidden($key) && empty($this->visible);
+        return ! $this->isHidden($key) && empty($this->visible);
     }
 
     /**
-     * 是否是隐藏输出的属性
-     * @param string $key
-     * @return bool
+     * 是否是隐藏输出的属性.
      */
     public function isHidden(string $key): bool
     {
-        return !empty($this->hidden) && in_array($key, $this->hidden);
+        return ! empty($this->hidden) && in_array($key, $this->hidden);
     }
 
     /**
-     * 输出值归一化
+     * @return array<mixed>
+     */
+    #[ReturnTypeWillChange]
+    public function jsonSerialize(): array
+    {
+        return $this->toArray();
+    }
+
+    /**
+     * 输出值归一化.
      *
      * 模型/集合递归转换，时间对象等可转换的值统一输出为标量，保证 toArray / toJson 结构稳定。
-     * @param mixed $value
-     * @return mixed
      */
     protected function normalizeOutputValue(mixed $value): mixed
     {
@@ -183,20 +182,5 @@ trait Conversion
         }
 
         return $value instanceof Castable ? $value->castValue() : $value;
-    }
-
-    /**
-     * @return string
-     */
-    public function __toString(): string
-    {
-        return $this->toJson();
-    }
-
-    // JsonSerializable
-    #[\ReturnTypeWillChange]
-    public function jsonSerialize(): array
-    {
-        return $this->toArray();
     }
 }

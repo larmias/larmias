@@ -11,7 +11,6 @@ class BelongsTo extends OneToOne
 {
     /**
      * 获取父模型关联键值
-     * @return mixed
      */
     public function getParentKeyValue(): mixed
     {
@@ -19,25 +18,7 @@ class BelongsTo extends OneToOne
     }
 
     /**
-     * 父键约束
-     * @return void
-     */
-    protected function addConstraints(): void
-    {
-        $value = $this->getParentKeyValue();
-
-        if ($value === null) {
-            $this->query->setOptions(['empty_relation' => true], true);
-            return;
-        }
-
-        $this->query->where($this->localKey, $value);
-    }
-
-    /**
      * 预载入约束
-     * @param CollectionInterface $models
-     * @return void
      */
     public function addEagerConstraints(CollectionInterface $models): void
     {
@@ -52,11 +33,8 @@ class BelongsTo extends OneToOne
     }
 
     /**
-     * 回填预载入结果
-     * @param array $models
-     * @param CollectionInterface $results
-     * @param string $relation
-     * @return void
+     * 回填预载入结果.
+     * @param array<mixed> $models
      */
     public function match(array $models, CollectionInterface $results, string $relation): void
     {
@@ -73,18 +51,7 @@ class BelongsTo extends OneToOne
     }
 
     /**
-     * 存在性查询列
-     * @param string $outerTable
-     * @return array
-     */
-    protected function getExistenceColumns(string $outerTable): array
-    {
-        return [$this->getRelatedReference() . '.' . $this->localKey, $outerTable . '.' . $this->foreignKey];
-    }
-
-    /**
-     * 获取关联数据
-     * @return Model|null
+     * 获取关联数据.
      */
     public function getRelation(): ?Model
     {
@@ -92,16 +59,12 @@ class BelongsTo extends OneToOne
             return null;
         }
 
-        /** @var Model|null $model */
-        $model = $this->query()->first();
-
-        return $model;
+        /* @var null|Model $model */
+        return $this->query()->first();
     }
 
     /**
-     * 关联模型挂载到父模型
-     * @param Model|null $model
-     * @return Model|null
+     * 关联模型挂载到父模型.
      */
     public function associate(?Model $model): ?Model
     {
@@ -111,13 +74,36 @@ class BelongsTo extends OneToOne
     }
 
     /**
-     * 解除父模型的外键
-     * @return BelongsTo
+     * 解除父模型的外键.
      */
     public function dissociate(): self
     {
         $this->parent->setAttribute($this->foreignKey, null);
 
         return $this;
+    }
+
+    /**
+     * 父键约束
+     */
+    protected function addConstraints(): void
+    {
+        $value = $this->getParentKeyValue();
+
+        if ($value === null) {
+            $this->query->setOptions(['empty_relation' => true], true);
+            return;
+        }
+
+        $this->query->where($this->localKey, $value);
+    }
+
+    /**
+     * 存在性查询列.
+     * @return array<mixed>
+     */
+    protected function getExistenceColumns(string $outerTable): array
+    {
+        return [$this->getRelatedReference() . '.' . $this->localKey, $outerTable . '.' . $this->foreignKey];
     }
 }
