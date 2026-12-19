@@ -93,7 +93,8 @@ class AiToolAdapter implements McpToolHandlerInterface
      */
     protected function prototype(): Tool
     {
-        $tool = $this->container->make($this->class);
+        // 容器默认会缓存 make() 的结果；工具带有单次调用的 inputs / result，必须强制新建
+        $tool = $this->container->make($this->class, [], true);
 
         if (! $tool instanceof Tool) {
             throw new AiException(

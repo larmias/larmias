@@ -93,6 +93,28 @@ class SseHub
     }
 
     /**
+     * 结束指定会话的全部 SSE 流.
+     *
+     * @return int 关闭的流数量
+     */
+    public function closeSession(string $sessionId, string|Stringable $data = ''): int
+    {
+        $handlers = $this->streams[$sessionId] ?? [];
+
+        if ($handlers === []) {
+            return 0;
+        }
+
+        unset($this->streams[$sessionId]);
+
+        foreach ($handlers as $handler) {
+            $handler->end($data);
+        }
+
+        return count($handlers);
+    }
+
+    /**
      * 主动结束所有 SSE 流，用于进程退出前的优雅收尾。
      *
      * @return int 关闭的流数量

@@ -30,6 +30,9 @@ class WebSocketTransport implements TransportInterface
 {
     private WebSocketClient $client;
 
+    /**
+     * @var null|SplQueue<string>
+     */
     private ?SplQueue $buffer = null;
 
     /** 尚未收完的分片消息。 */
@@ -38,6 +41,9 @@ class WebSocketTransport implements TransportInterface
     /** 分片消息的首帧 opcode，用于判断重组完成后是否为文本消息。 */
     private ?int $fragmentOpcode = null;
 
+    /**
+     * @param array<string, mixed> $options
+     */
     public function __construct(string $url, array $options = [])
     {
         $options = array_merge([

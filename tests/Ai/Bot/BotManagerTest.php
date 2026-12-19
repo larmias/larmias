@@ -17,6 +17,7 @@ use Larmias\Di\Container;
 use LarmiasTest\Ai\Bot\Stub\FakeTransportFactory;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 
 #[Group('unit')]
 /**
@@ -118,6 +119,21 @@ class BotManagerTest extends TestCase
         self::assertSame('wecom', $manager->getConfig('default'));
         self::assertSame('bot-1', $manager->getConfig('bots.wecom.bot_id'));
         self::assertNull($manager->getConfig('missing'));
+    }
+
+    public function testDownloadConfigIsMergedIntoBotOptions(): void
+    {
+        $config = $this->config();
+        $config->set('ai.bot.download.max_bytes', 12345);
+        $config->set('ai.bot.download.allowed_hosts', ['files.example.com']);
+        $manager = new BotManager($config, new FakeTransportFactory());
+
+        $client = $manager->client();
+        /** @var array<string, mixed> $options */
+        $options = (new ReflectionProperty(BotClient::class, 'options'))->getValue($client);
+
+        self::assertSame(12345, $options['download']['max_bytes']);
+        self::assertSame(['files.example.com'], $options['download']['allowed_hosts']);
     }
 
     public function testContainerBindings(): void

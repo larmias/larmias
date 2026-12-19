@@ -41,7 +41,9 @@ return [
             // 数据库编号，大于 0 时连接后自动 select
             'db' => 0,
             // 连接超时（秒）
-            'timeout' => 0.0,
+            'timeout' => 3.0,
+            // 读取超时（秒）；0.0 沿用原生设置，-1 表示无限等待
+            'read_timeout' => 0.0,
             // 透传给 phpredis setOption() 的选项
             'options' => [],
             'pool' => [
@@ -53,12 +55,14 @@ return [
                 'max_lifetime' => 0.0,
             ],
         ],
-        'cache' => [
+        // 长轮询、订阅等阻塞命令使用的连接：读取超时为 -1，允许等待超过 default_socket_timeout
+        'blocking' => [
             'host' => '127.0.0.1',
             'port' => 6379,
             'auth' => null,
-            'db' => 1,
-            'timeout' => 1.0,
+            'db' => 0,
+            'timeout' => 3.0,
+            'read_timeout' => -1.0,
             'options' => [],
             'pool' => [
                 'min_active' => 1,
@@ -111,15 +115,19 @@ phpredis 的 `OPT_PREFIX` 会自动给所有键加前缀，`OPT_SERIALIZER` 负�
 
 | 参数 | 说明 |
 | --- | --- |
-| `min_active` | 启动时预创建的连接数 |
+| `min_active` | 首次使用连接池时预创建的连接数（协程环境按配置；同步环境最多 1 条） |
 | `max_active` | 连接池上限 |
-| `wait_timeout` | 池满时等待空闲连接的秒数，超时抛 `Larmias\Pool\Exceptions\PoolException` |
+| `wait_timeout` | 池满时等待空闲连接的秒数，超时抛 `Larmias\Contracts\Pool\PoolException` |
 | `heartbeat` | 心跳检测间隔（秒），`0` 关闭；开启后执行 `ping()`，清理失效/超龄连接 |
 | `max_idle_time` | 空闲连接最大存活秒数 |
 | `max_lifetime` | 连接最大生命周期秒数，`0` 不限制 |
 
-::: warning 非协程环境只有单连接
-`Larmias\Pool\Pool::initOptions()` 在非协程环境会把 `min_active` / `max_active` 强制设为 `1`。因此连接池参数只在协程运行时生效。
+::: warning 运行模式在首次 `get()` 时确定
+连接池不再在构造时强制单连接：`Pool` 在首次实际借用（`get()` / `getConnection()`）时根据当前上下文确定模式。协程内使用协程 Channel（可等待、按 `min_active` 预热全部连接）；协程外使用 `SplQueue`（无法等待，池耗尽立即抛 `PoolException`）。
+
+- 池先在协程外创建、后在协程内首次借用时：原有同步通道保留给协程外借用，协程内改用新建的协程通道，互不混用。
+- 同步阶段创建的连接是阻塞 socket，不会在协程内借出。
+- `Workerman` 的 Fiber 环境下 `inFiber()` 为 `true`，`Pool::isCoroutine()` 返回 `false`，因此按同步通道运行，但 `max_active` 等配置仍按配置生效（不再被强制改成 `1`）。
 :::
 
 ## 获取客户端
@@ -178,8 +186,8 @@ $cache = $container->get(CacheRedis::class); // 容器自动注入 RedisFactory
 `RedisFactory::get($name)` 会按名字缓存 `RedisProxy`，同一个名字返回同一个代理（内部同一个连接池）。首次 `get()` 后配置已固化，之后再修改配置数组不会生效。
 :::
 
-::: warning 未配置的连接名不会报错
-`RedisFactory::get()` 读取不到 `redis.connections.<name>` 时使用空配置，最终以 `RedisConnection` 的默认值（`127.0.0.1:6379`、无密码、db 0）连接。连接名写错时不会像数据库那样抛"未配置"异常，请自行确认配置。
+::: warning 未配置的连接名会直接报错
+`RedisFactory::get($name)` 读取不到 `redis.connections.<name>` 或配置不是数组时，会抛 `InvalidArgumentException`（`Redis connection [<name>] is not configured.`），不再静默回退到默认实例。`$name` 为 `null` 时使用 `redis.default`（缺省 `default`）。
 :::
 
 ## 连接对象
@@ -224,7 +232,8 @@ $connection->close();
 | `getConfig(): array` | 当前连接配置 |
 | `getDatabase(): int` | 当前跟踪的数据库编号 |
 | `setDatabase(int $db)` | 已连接时发送 `SELECT`，失败抛出 `RedisException` |
-| `reset(): bool` | 把数据库恢复到配置的 `db` |
+| `reset(): bool` | 执行 `DISCARD` 清理未提交事务/管道、`UNWATCH` 清除 WATCH，并把数据库恢复到配置的 `db` |
+| `isSessionClosed(): bool` | 会话是否已收尾：不在事务/管道中、没有 WATCH、库号与配置一致且未交出原生句柄 |
 
 ### 直接使用连接池
 
@@ -324,7 +333,9 @@ $redis->psubscribe(['channel:*'], function ($redis, $pattern, $channel, $message
 });
 ```
 
-事务、流水线、WATCH、订阅、切库和 `getRaw()` 使用同一条会话连接。协程内的会话持续到协程退出。同步调用使用代理持有的独立连接，调用 `close()` 即可结束会话。通过 `getConnection()` 手动借出的连接由调用方在 `finally` 中归还。
+事务、流水线、WATCH、订阅、切库和 `getRaw()` 使用同一条会话连接。协程内的会话在以下情况立即收尾并归还连接：`exec()` / `discard()` 结束事务、`unwatch()`、`select()` 切回配置库、调用 `close()` 或显式调用 `endSession()`；否则持续到协程退出。`close()` 在协程内表示结束当前会话并归还池连接（不关闭 socket），在协程外才关闭同步会话连接。同步调用使用代理持有的独立连接，事务收尾后会尽力归还池化路径，`close()` 结束同步会话。通过 `getConnection()` 手动借出的连接由调用方在 `finally` 中归还；`getConnection(true)` 返回的上下文固定连接只能读取，不得对其 `release()`，结束会话请用 `endSession()`。
+
+会话提前收尾后，之前保存的原生别名（例如 `$tx = $proxy->multi()`）不能继续使用，请始终通过代理发起命令。`getRaw()` 与订阅回调拿到的原生句柄在归还时会关闭连接，后续借用会建立新连接。
 
 长轮询或订阅可使用发布配置中的 `blocking` 连接。队列通过 `redis_name` 选择连接，新版发布配置也支持 `QUEUE_REDIS_CONNECTION=blocking`。该连接使用 phpredis 的读取超时 -1，允许等待超过 PHP 的 `default_socket_timeout`。普通连接可通过 `REDIS_READ_TIMEOUT` 设置有限超时。
 
@@ -352,15 +363,16 @@ RedisFactory
 
 | 成员 | 说明 |
 | --- | --- |
-| `getConnection(bool $hasContextConnection = false): RedisConnection` | `true` 时取 Context 中固定的连接；`false` 时从池取一条新连接（调用方负责 release 或由 `__call` 归还） |
-| `__call($name, $args)` | 取连接 → 执行命令 → 成功时派发 `CommandExecuted` → 归还或将连接固定到 Context |
+| `getConnection(bool $hasContextConnection = false): RedisConnection` | `true` 时取 Context 中固定的连接（返回值只读，不得 `release()`）；`false` 时从池取一条新连接（调用方负责 release 或由 `__call` 归还） |
+| `__call($name, $args)` | 取连接 → 执行命令 → 成功时派发 `CommandExecuted` → 会话收尾则立即归还，否则普通命令用完即还或固定到 Context |
 | `shouldUseSameConnection($name)` | 识别事务、流水线、WATCH、切库、订阅及原生连接访问 |
+| `endSession()` | 协程内结束当前绑定的会话并归还连接；没有会话时不做任何事 |
 | `getContextKey()` | `redis.connections.<name>` |
 | `connect/reconnect/close/getRaw/getDatabase/setDatabase` | 显式声明并转发到连接 |
 
 普通命令在当前会话或临时借用的连接上执行。协程结束时归还会话连接。已经交给调用方的原生句柄会在归还时关闭，后续借用会建立新连接。复用连接前会清理事务、流水线与 WATCH，再恢复配置的数据库。
 
-连接池的行为（预创建 `min_active`、池满等待 `wait_timeout`、心跳 `ping()` 清理失效/超龄连接、`max_lifetime` 等）与通用连接池一致，详见 [连接池](/components/pool)。
+连接池的行为（惰性确定运行模式、协程/同步双通道、首次使用时预热 `min_active`、池满等待 `wait_timeout`、心跳 `ping()` 清理失效/超龄连接、`max_lifetime` 等）与通用连接池一致，详见 [连接池](/components/pool)。
 
 ## 事件
 
@@ -405,7 +417,8 @@ $provider->on(CommandExecuted::class, function (CommandExecuted $event) {
 | --- | --- |
 | `RedisException` | phpredis 原生异常，如认证失败、命令错误、连接中断 |
 | `RuntimeException` | `RedisConnection::connect()` 返回失败时抛出 `Connection connect failed.` |
-| `Larmias\Pool\Exceptions\PoolException` | 连接池耗尽且等待 `wait_timeout` 超时 |
+| `Larmias\Contracts\Pool\PoolException` | 连接池耗尽且等待 `wait_timeout` 超时（同步环境无法等待，立即抛出） |
+| `InvalidArgumentException` | `RedisFactory::get()` 指定的连接名未配置 |
 | `Error` | 访问受保护的 `$name`、对未连接对象执行命令等 PHP 运行时错误 |
 
 ```php
@@ -425,4 +438,4 @@ try {
 - 事件注册用 `ListenerProviderInterface::on()`，不是 `listen()`。
 - 事件只在命令成功后派发。
 - 只支持单机 Redis，无 Cluster / Sentinel。
-- 未配置的连接名不会报错，会以默认 `127.0.0.1:6379` 连接。
+- 未配置的连接名会抛 `InvalidArgumentException`，不再静默回退到默认实例。

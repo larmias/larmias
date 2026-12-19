@@ -10,9 +10,10 @@ use Larmias\Ai\Mcp\Server\Http\Middleware\McpAuthMiddleware;
 use Larmias\Ai\Mcp\Server\Http\Middleware\McpRateLimitMiddleware;
 use Larmias\Ai\Mcp\Server\Http\RateLimit\RateLimiter;
 use Larmias\Ai\Mcp\Server\Protocol\ErrorCode;
-use Larmias\Config\Config;
 use Larmias\Cache\Cache;
 use Larmias\Cache\Driver\Memory;
+use Larmias\Config\Config;
+use Larmias\Contracts\Cache\AtomicStringStoreInterface;
 use Larmias\Di\Container;
 use Larmias\Http\Message\ServerRequest;
 use Larmias\Http\Message\ServerResponse;
@@ -29,6 +30,7 @@ use Psr\Http\Server\RequestHandlerInterface;
 use function dirname;
 use function hash_hmac;
 use function json_decode;
+use function str_repeat;
 use function time;
 
 use const JSON_THROW_ON_ERROR;
@@ -78,6 +80,102 @@ class McpServerSecurityTest extends TestCase
 
         $this->assertFalse($verifier->verify(self::BODY, 'abc', 'whatever'));
         $this->assertFalse((new SignatureVerifier('', 300))->verify(self::BODY, $timestamp, 'whatever'));
+    }
+
+    public function testSignatureNonceRejectsReplay(): void
+    {
+        $timestamp = (string) time();
+        $verifier = new SignatureVerifier('secret', 300);
+        $signature = $this->signNonce($timestamp, 'nonce-1', self::BODY, 'secret');
+
+        $this->assertTrue($verifier->verify(self::BODY, $timestamp, $signature, 'nonce-1'));
+        $this->assertFalse($verifier->verify(self::BODY, $timestamp, $signature, 'nonce-1'));
+        // 不同的 nonce 仍可通过
+        $this->assertTrue($verifier->verify(self::BODY, $timestamp, $this->signNonce($timestamp, 'nonce-2', self::BODY, 'secret'), 'nonce-2'));
+    }
+
+    public function testSignatureNonceIsBoundToRequest(): void
+    {
+        $timestamp = (string) time();
+        $verifier = new SignatureVerifier('secret', 300);
+        $signature = $this->signNonce($timestamp, 'nonce-1', self::BODY, 'secret');
+
+        // 带 nonce 的签名不能当无 nonce 的请求使用，反之亦然
+        $this->assertFalse($verifier->verify(self::BODY, $timestamp, $signature));
+        $this->assertFalse($verifier->verify(self::BODY, $timestamp, $this->sign($timestamp, self::BODY, 'secret'), 'nonce-1'));
+        // 空或超长 nonce 直接拒绝
+        $this->assertFalse($verifier->verify(self::BODY, $timestamp, $this->signNonce($timestamp, '', self::BODY, 'secret'), ''));
+        $long = str_repeat('a', 129);
+        $this->assertFalse($verifier->verify(self::BODY, $timestamp, $this->signNonce($timestamp, $long, self::BODY, 'secret'), $long));
+    }
+
+    public function testSignatureNonceKeepsFixedReplayTtlWhenWindowIsZero(): void
+    {
+        $store = new class implements AtomicStringStoreInterface {
+            public int $ttl = -1;
+
+            public function readAtomic(string $key): ?string
+            {
+                return null;
+            }
+
+            public function compareAndSwap(string $key, ?string $expected, ?string $replacement, int $ttl): bool
+            {
+                $this->ttl = $ttl;
+
+                return true;
+            }
+        };
+        $timestamp = (string) time();
+        $nonce = 'nonce-zero-window';
+        $signature = $this->signNonce($timestamp, $nonce, self::BODY, 'secret');
+
+        $this->assertTrue((new SignatureVerifier('secret', 0, $store))->verify(self::BODY, $timestamp, $signature, $nonce));
+        $this->assertSame(86400, $store->ttl);
+
+        $this->assertTrue((new SignatureVerifier('secret', 300, $store))->verify(self::BODY, $timestamp, $signature, $nonce));
+        $this->assertSame(300, $store->ttl);
+    }
+
+    public function testAuthMiddlewareRejectsReplayedNonceInProcess(): void
+    {
+        $timestamp = (string) time();
+        $signature = $this->signNonce($timestamp, 'nonce-1', self::BODY, 'secret');
+        $request = $this->request(headers: [
+            'X-MCP-Timestamp' => $timestamp,
+            'X-MCP-Signature' => $signature,
+            'X-MCP-Nonce' => 'nonce-1',
+        ]);
+        $middleware = $this->auth($this->config([
+            'mode' => 'signature',
+            'signature_secret' => 'secret',
+            'signature_window' => 300,
+        ]));
+
+        $this->assertSame(200, $middleware->process($request, $this->handler())->getStatusCode());
+        $this->assertSame(401, $middleware->process($request, $this->handler())->getStatusCode());
+    }
+
+    public function testAuthMiddlewareSharesNonceAcrossInstancesViaCache(): void
+    {
+        $cache = new Cache(new Memory(new Container(), ['prefix' => 'mcp-nonce-shared:']));
+        $config = $this->config([
+            'mode' => 'signature',
+            'signature_secret' => 'secret',
+            'signature_window' => 300,
+        ]);
+        $timestamp = (string) time();
+        $request = $this->request(headers: [
+            'X-MCP-Timestamp' => $timestamp,
+            'X-MCP-Signature' => $this->signNonce($timestamp, 'nonce-shared', self::BODY, 'secret'),
+            'X-MCP-Nonce' => 'nonce-shared',
+        ]);
+
+        $first = new McpAuthMiddleware($config, $this->response(), $cache);
+        $second = new McpAuthMiddleware($config, $this->response(), $cache);
+
+        $this->assertSame(200, $first->process($request, $this->handler())->getStatusCode());
+        $this->assertSame(401, $second->process($request, $this->handler())->getStatusCode());
     }
 
     public function testAuthMiddlewareAllowsWhenModeIsNone(): void
@@ -154,13 +252,27 @@ class McpServerSecurityTest extends TestCase
 
     public function testRateLimiterSharesCounterViaCache(): void
     {
-        $cache = new ArrayCache();
-        $first = new RateLimiter($cache);
-        $second = new RateLimiter($cache);
+        // 框架缓存驱动支持 CAS：多个限流器实例经缓存共享计数
+        $cache = new Cache(new Memory(Container::getInstance(), ['prefix' => 'mcp-rate-shared:']));
+        $first = new RateLimiter($cache, 'mcp:rate:shared:');
+        $second = new RateLimiter($cache, 'mcp:rate:shared:');
 
         $this->assertTrue($first->attempt('10.0.0.1', 2, 60));
         $this->assertTrue($second->attempt('10.0.0.1', 2, 60));
         $this->assertFalse($first->attempt('10.0.0.1', 2, 60));
+    }
+
+    public function testRateLimiterFallsBackToProcessCounterWithoutAtomicStore(): void
+    {
+        // 自定义缓存不支持 CAS：退回进程内计数，实例之间不共享
+        $cache = new ArrayCache();
+        $first = new RateLimiter($cache, 'mcp:rate:fallback:');
+        $second = new RateLimiter($cache, 'mcp:rate:fallback:');
+
+        $this->assertTrue($first->attempt('10.0.0.1', 2, 60));
+        $this->assertTrue($second->attempt('10.0.0.1', 2, 60));
+        $this->assertTrue($second->attempt('10.0.0.1', 2, 60));
+        $this->assertFalse($second->attempt('10.0.0.1', 2, 60));
     }
 
     public function testRateLimiterDoesNotLoseConcurrentFirstIncrement(): void
@@ -217,6 +329,72 @@ class McpServerSecurityTest extends TestCase
         $this->assertSame(ErrorCode::RATE_LIMITED, $payload['error']['code']);
     }
 
+    public function testRateLimitIgnoresForwardedHeaderFromUntrustedProxy(): void
+    {
+        $middleware = $this->rateLimit([
+            'enabled' => true,
+            'max' => 1,
+            'window' => 60,
+            'trusted_proxies' => [],
+        ]);
+
+        $first = $this->request(['X-Forwarded-For' => '203.0.113.1'], '10.0.0.1');
+        $second = $this->request(['X-Forwarded-For' => '203.0.113.2'], '10.0.0.1');
+
+        $this->assertSame(200, $middleware->process($first, $this->handler())->getStatusCode());
+        $this->assertSame(429, $middleware->process($second, $this->handler())->getStatusCode());
+    }
+
+    public function testRateLimitUsesFirstUntrustedClientIpBehindTrustedProxy(): void
+    {
+        $middleware = $this->rateLimit([
+            'enabled' => true,
+            'max' => 1,
+            'window' => 60,
+            'trusted_proxies' => ['127.0.0.1'],
+        ]);
+
+        $first = $this->request(['X-Forwarded-For' => '203.0.113.9, 10.0.0.2'], '127.0.0.1');
+        $sameClient = $this->request(['X-Forwarded-For' => '203.0.113.10, 10.0.0.2'], '127.0.0.1');
+        $otherClient = $this->request(['X-Forwarded-For' => '203.0.113.9, 10.0.0.3'], '127.0.0.1');
+
+        $this->assertSame(200, $middleware->process($first, $this->handler())->getStatusCode());
+        $this->assertSame(429, $middleware->process($sameClient, $this->handler())->getStatusCode());
+        $this->assertSame(200, $middleware->process($otherClient, $this->handler())->getStatusCode());
+    }
+
+    public function testRateLimitSkipsTrustedProxyCidrChain(): void
+    {
+        $middleware = $this->rateLimit([
+            'enabled' => true,
+            'max' => 1,
+            'window' => 60,
+            'trusted_proxies' => ['127.0.0.1', '10.0.0.0/8'],
+        ]);
+
+        $first = $this->request(['X-Forwarded-For' => '203.0.113.9, 10.0.0.2'], '127.0.0.1');
+        $second = $this->request(['X-Forwarded-For' => '203.0.113.9, 10.0.0.3'], '127.0.0.1');
+
+        $this->assertSame(200, $middleware->process($first, $this->handler())->getStatusCode());
+        $this->assertSame(429, $middleware->process($second, $this->handler())->getStatusCode());
+    }
+
+    public function testRateLimitFallsBackToRemoteWhenClientHeaderInvalid(): void
+    {
+        $middleware = $this->rateLimit([
+            'enabled' => true,
+            'max' => 1,
+            'window' => 60,
+            'trusted_proxies' => ['127.0.0.1'],
+        ]);
+
+        $first = $this->request(['X-Forwarded-For' => 'not-an-ip'], '127.0.0.1');
+        $second = $this->request(['X-Forwarded-For' => 'still-bad'], '127.0.0.1');
+
+        $this->assertSame(200, $middleware->process($first, $this->handler())->getStatusCode());
+        $this->assertSame(429, $middleware->process($second, $this->handler())->getStatusCode());
+    }
+
     public function testRateLimitMiddlewarePassesWhenDisabled(): void
     {
         $middleware = $this->rateLimit(['enabled' => false, 'max' => 1]);
@@ -263,6 +441,11 @@ class McpServerSecurityTest extends TestCase
     protected function sign(string $timestamp, string $body, string $secret): string
     {
         return hash_hmac('sha256', $timestamp . "\n" . $body, $secret);
+    }
+
+    protected function signNonce(string $timestamp, string $nonce, string $body, string $secret): string
+    {
+        return hash_hmac('sha256', $timestamp . "\n" . $nonce . "\n" . $body, $secret);
     }
 
     /**

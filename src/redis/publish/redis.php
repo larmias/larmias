@@ -11,7 +11,7 @@ $connection = [
     'db' => 0,
     // 读取超时可按用途配置；默认连接也支持长时间阻塞的命令。
     'timeout' => 3.0,
-    'read_timeout' => (float)env('REDIS_READ_TIMEOUT', 0.0),
+    'read_timeout' => (float) env('REDIS_READ_TIMEOUT', 0.0),
     'options' => [],
     'pool' => [
         'min_active' => 1,
@@ -20,7 +20,7 @@ $connection = [
         'heartbeat' => 60.0,
         'max_idle_time' => 60.0,
         'max_lifetime' => 0.0,
-    ]
+    ],
 ];
 
 return [

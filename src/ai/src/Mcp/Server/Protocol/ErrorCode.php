@@ -26,4 +26,6 @@ final class ErrorCode
     public const RATE_LIMITED = -32003;
 
     public const RESPONSE_TOO_LARGE = -32004;
+
+    public const SESSION_LIMIT = -32005;
 }

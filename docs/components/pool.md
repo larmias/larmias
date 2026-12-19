@@ -7,12 +7,13 @@
 ```text
 Pool（abstract）
  ├── 选项与生命周期：initOptions / initialize / close / __destruct
- ├── 连接策略：get / release / getConnection / disConnection
+ ├── 取还流程：get / release（幂等）/ getConnection / disConnection
+ ├── 运行模式：ensureChannel 首次使用时确定；非协程池进入协程后升级为双通道
  ├── 回收策略：startHeartbeat → checkLifetime / checkMaxIdleTime
  ├── Channel（容量 = max_active）
  │      ├── 协程：引擎 Channel（push 带 1ms 超时、pop 可阻塞等待）
- │      └── 非协程：SplQueue（push 恒成功、pop 不阻塞）
- └── Connection（abstract，保存 pool / connectTime / lastActiveTime，实现 release/reset/ping）
+ │      └── 非协程：SplQueue（push 恒成功、pop 不阻塞，空队列返回 null）
+ └── Connection（abstract，保存 pool / connectTime / lastActiveTime / inPool / coroutineIo，实现 release/reset/ping）
 ```
 
 契约都在 `larmias/contracts` 里：`Pool\PoolInterface`、`Pool\ConnectionInterface`、`Pool\PoolException`、`Coroutine\ChannelInterface`、`Coroutine\ChannelFactoryInterface`、`TimerInterface`、`ContextInterface`。
@@ -33,8 +34,8 @@ composer require larmias/pool
 |---|---|---|
 | `ContextInterface` | 构造时 | 判断是否处于协程（`inCoroutine()` / `inFiber()`） |
 | `TimerInterface` | 构造时 | 心跳定时器 `tick()` |
-| `CoroutineInterface` | 构造时，仅协程环境 | 异步预热、异步断连、`close()` 的 drain |
-| `ChannelFactoryInterface` | `initialize()` 时 | 创建容量为 `max_active` 的 Channel |
+| `ChannelFactoryInterface` | 首次 `ensureChannel()` 时 | 创建容量为 `max_active` 的 Channel |
+| `CoroutineInterface` | 协程环境执行异步预热 / 异步断连 / `close()` 的 drain 时 | 按需解析 |
 
 这些绑定由引擎的 `Worker::bind()` 统一完成——`ContextInterface` / `TimerInterface` / `CoroutineInterface` 指向当前引擎驱动（Swoole、WorkerMan）的实现，`ChannelFactoryInterface` 指向 `Larmias\Coroutine\ChannelFactory`，其底层 Channel 由驱动的 Channel 类提供。
 
@@ -58,7 +59,7 @@ composer require larmias/pool
 
 | 选项 | 类型 | 说明 |
 |---|---|---|
-| `min_active` | int | 构造时预建的连接数；空闲回收也不会让总数低于它 |
+| `min_active` | int | 首次确定运行模式时预建的连接数；协程环境按配置，同步环境最多预建 1 条；空闲回收也不会让总数低于它 |
 | `max_active` | int | 池容量，同时是 Channel 的 size，连接总数上限 |
 | `wait_timeout` | float（秒） | 池满时 `pop()` 的等待时间；心跳回收时 `pop()` 也用这个值 |
 | `max_idle_time` | float（秒） | 空闲超过该时长的连接会被回收（受 `min_active` 保护） |
@@ -68,28 +69,24 @@ composer require larmias/pool
 
 选项通过 `array_merge` 覆盖默认值，未传的键保持默认。
 
-::: warning 非协程环境会被强制改成单连接
-`initOptions()` 判定为非协程时，直接覆盖：
+## 运行模式：首次使用时确定，可升级为双通道
 
-```php
-if (!$this->isCoroutine()) {
-    $this->options['min_active'] = 1;
-    $this->options['max_active'] = 1;
-}
-```
+连接池不再在构造时判断环境并强制单连接。`initOptions()` 只合并默认值，通道与预热推迟到首次实际借用时由 `ensureChannel()` 处理：
 
-也就是说传统同步环境下面传 `min_active=5, max_active=10` 也不会生效（实测 `getOptions()` 返回 1/1），池退化成「一个连接排队用」，不存在并发复用。
+- 首次借用发生在协程内：`coroutineMode = true`，创建协程 Channel，并按配置异步预热 `min_active` 条连接。
+- 首次借用发生在协程外：`coroutineMode = false`，创建 `SplQueue`，预热 `min(1, min_active)` 条连接，不等待。
+- 池先在协程外使用、之后在协程内使用：`switchToCoroutineMode()` 把原同步通道整体挪作 `syncChannel`（只服务协程外借用），协程内改用新建的协程 Channel；已有的阻塞 socket 不会被协程内借出。
 
-判定函数是 `context->inCoroutine() && !context->inFiber()`，两个条件的含义要分开看：
+判定函数是 `context->inCoroutine() && !context->inFiber()`，同步阶段创建的连接对象会记录 `coroutineIo`，归还在 `syncChannel` 与协程通道之间按创建时机路由：
 
-| 环境 | `inCoroutine()` | `inFiber()` | 结果 |
-|---|---|---|---|
-| Swoole 协程内 | 当前协程 id > 0 | 恒 `false` | 正常池化 |
-| Swoole 主进程/非协程 | `false` | `false` | 单连接 |
-| WorkerMan + Fiber 事件循环 | 协程内 `true` | **`true`** | **被当作非协程，单连接** |
-| WorkerMan 其他模式 | 视 Workerman 版本 | 视事件循环 | 按上两行规则 |
+| 环境 | `inCoroutine()` | `inFiber()` | `Pool::isCoroutine()` | 结果 |
+|---|---|---|---|---|
+| Swoole 协程内 | `true` | 恒 `false` | `true` | 协程通道，可等待、按配置预热 |
+| Swoole 主进程/非协程 | `false` | `false` | `false` | 同步通道 `SplQueue` |
+| WorkerMan + Fiber 事件循环 | 协程内 `true` | `true` | `false` | 同步通道 `SplQueue`，但 `max_active` 等配置照常生效 |
 
-WorkerMan 用 Fiber 事件循环时 `inFiber()` 返回 `true`，于是连接池同样退化为单连接——这是当前实现的取舍，选型时要留意。
+::: warning 跨上下文借还连接
+连接需要在同一运行模式内借用和归还。在协程内借出、却在协程外归还时，连接会被路由回协程 Channel，而 Swoole 的协程 Channel 不能在协程外 `push`，会抛 `Swoole\Error`；反之同步池会从同步通道取连接，不存在该问题。业务代码应保证 `get()` / `release()` 成对出现在同一上下文。
 :::
 
 ## 创建连接池
@@ -124,12 +121,12 @@ $pool = new MyPool($container, [
 
 构造过程是固定顺序：
 
-1. 解析 `ContextInterface`、`TimerInterface`（协程环境再解析 `CoroutineInterface`）；
-2. `initOptions()` 合并默认值，必要时强制单连接；
-3. `initialize()`：创建 Channel → 启动心跳 → 预建 `min_active` 个连接。
+1. 解析 `ContextInterface`、`TimerInterface`；
+2. `initOptions()` 合并默认值；
+3. `initialize()`：仅启动心跳；通道创建与预热推迟到首次 `get()` 的 `ensureChannel()`。
 
-::: tip 协程下预热是异步的
-`initialize()` 在协程环境会把预建逻辑丢进 `coroutine->create()`，构造返回时预热可能还没跑完，紧接着读取 `getIdleCount()` / `getConnectionCount()` 会偏小。非协程环境是同步执行，构造完就能看到 `min_active` 个空闲连接。
+::: tip 首次使用时才预热
+同步环境在首次 `get()` 时同步预热 `min(1, min_active)` 条连接，之前 `getConnectionCount()` / `getIdleCount()` 都是 0。协程环境在首次 `get()` 时异步预热 `min_active` 条，`coroutine->create()` 执行，`get()` 返回时预热可能还没跑完，紧接着读取 `getIdleCount()` / `getConnectionCount()` 可能偏小。
 
 依赖预热结果的代码（健康检查、状态输出）应当放在首次业务请求之后，或自己先 `get()` 一次。
 :::
@@ -150,22 +147,23 @@ try {
 ### `get()` 的完整流程
 
 ```text
+ensureChannel() 确定/升级运行模式 → borrowLane() 选通道
 Channel 非空 ?
  ├── 是 → pop() 取一个
  │        ├── isConnected() → reset() 后返回
  │        └── 不健康 → disConnection() 并新建一个返回
  └── 否 → connectionCount < max_active ?
           ├── 是 → getConnection() 新建后直接返回（不调用 reset）
-          └── 否 → pop(wait_timeout) 阻塞等待
+          └── 否 → pop(wait_timeout) 等待（仅协程通道可等待）
                    ├── 拿到 → 同上做健康检查
-                   └── 超时 → 抛 PoolException
+                   └── 超时/空 → 抛 PoolException
 ```
 
 几个容易忽略的点：
 
 - **`reset()` 只在「从池里取出旧连接」时调用**，新建的连接不会走 `reset()`。
 - **`pop()` 回来的连接如果 `isConnected() === false`，会被关闭并立刻新建一个**，调用方无感知。
-- 新建连接的顺序固定：`setPool()` → `setLastActiveTime()` → `setConnectTime()` → `connect()` → `connectionCount++`。
+- 新建连接前先占用 `connectionCount`（`connect()` 在协程内会让出执行权，避免并发借连接突破 `max_active`），失败会回滚计数并关闭半成品；顺序为 `setPool()` → `setCoroutineIo()` → `setLastActiveTime()` → `setConnectTime()` → `connect()`。
 
 池耗尽时的异常：
 
@@ -173,27 +171,31 @@ Channel 非空 ?
 throw new PoolException('Connection pool exhausted. Cannot establish new connection before wait timeout.');
 ```
 
-`PoolException` 继承 `RuntimeException`，在 `Larmias\Contracts\Pool` 命名空间下。
+`PoolException` 继承 `RuntimeException`，在 `Larmias\Contracts\Pool` 命名空间下；同步环境与协程超时都抛它。
 
-::: danger 非协程下池耗尽抛的不是 PoolException
-非协程环境 Channel 退化为 `SplQueue`，`pop()` 直接 `shift()` 空队列，抛的是 `RuntimeException: Can't shift from an empty datastructure`，而且**不会等待** `wait_timeout`（实测耗时 0.1ms）。业务里如果同时要兼容两种环境，请统一捕获 `RuntimeException`，或先判断 `getIdleCount()`。
+::: warning 同步通道无法等待
+非协程环境使用 `SplQueue`：`get()` 在池满且没有空闲连接时，`Channel::pop()` 直接返回 `null`，`Pool` 立即抛出 `PoolException`（不会真的等 `wait_timeout`）。只有协程 Channel 支持按 `wait_timeout` 阻塞等待。
 :::
 
 ### `release()` 的行为
 
 ```text
-Channel 已满 ?
- ├── 是 → disConnection()，连接被关闭丢弃（不会放回池）
- └── 否 → setLastActiveTime(time()) → push()
-          └── push 失败 → disConnection()
+laneFor(connection) 选择归还通道（同步通道已存在时按 coroutineIo 分流）
+connection.inPool 已为 true ?
+ ├── 是 → 直接 return true（重复归还幂等忽略）
+ └── 否 → inPool = true → setLastActiveTime(time())
+          Channel 已满 ?
+           ├── 是 → disConnection()，连接被关闭丢弃（不会放回池）
+           └── 否 → push()
+                    └── push 失败 → disConnection()
 始终 return true
 ```
 
-注意三点：
+注意以下几点：
 
 1. **`release()` 不调用 `reset()`**，重置发生在下一次 `get()`。所以连接的脏状态（未提交事务、`SELECT` 切过的库、`MULTI` 未 `EXEC`）要由连接自己的 `reset()` 负责清理。
 2. **`release()` 永远返回 `true`**，即使连接被丢弃。不要用它判断「是否成功归还」。
-3. **重复 `release()` 不会报错，但会把同一个连接放进池里两次**（只在 Channel 未满时），之后两个调用方可能拿到同一个连接并发使用。请保证一次 `get()` 只对应一次 `release()`。
+3. **重复 `release()` 是幂等的**：`Connection::inPool` 标记会在借出（`markBorrowed()`）时复位，`checkLifetime()` / `checkMaxIdleTime()` 直接操作通道不改变标记；已归还/已丢弃的同一连接再次归还时直接忽略，不会重复入池。
 
 ## 心跳与回收
 
@@ -216,7 +218,7 @@ $this->heartbeatId = $this->timer->tick(intval($this->options['heartbeat'] * 100
 || ($lifetime > 0 && time() - $connection->getConnectTime() > $lifetime)
 ```
 
-不满足的放回 Channel。因为只在空闲连接上操作，正在被借用的连接不会被中途关闭。
+不满足的放回 Channel。因为只在空闲连接上操作，正在被借用的连接不会被中途关闭。清理逻辑对 `lanes()` 返回的全部通道逐条执行，但不在协程内时会跳过协程通道（协程 Channel 不能在协程外 `pop`）。
 
 ### `checkMaxIdleTime()`：空闲裁剪
 
@@ -248,16 +250,16 @@ public function ping(): bool
 
 ```php
 $pool->getConnectionCount();   // 已创建连接总数（含正在被借出的）
-$pool->getIdleCount();         // 空闲连接数 = Channel 当前长度
-$pool->getOptions();           // 生效后的配置（注意非协程已被改成 1/1）
+$pool->getIdleCount();         // 空闲连接数 = 全部通道当前长度之和
+$pool->getOptions();           // 生效后的配置
 $pool->close();
 ```
 
 | 方法 | 位置 | 说明 |
 |---|---|---|
-| `getConnectionCount(): int` | 仅 `Pool` 具体类 | 自增于 `getConnection()`，自减于 `disConnection()` |
-| `getIdleCount(): int` | 仅 `Pool` 具体类 | `Channel::length()` |
-| `getOptions(): array` | 仅 `Pool` 具体类 | 合并并修正后的选项 |
+| `getConnectionCount(): int` | 仅 `Pool` 具体类 | 建连前先占用，自减于 `disConnection()`；建连失败回滚 |
+| `getIdleCount(): int` | 仅 `Pool` 具体类 | `lanes()` 中各通道 `length()` 之和 |
+| `getOptions(): array` | 仅 `Pool` 具体类 | 合并后的选项（不再改写 `min_active` / `max_active`） |
 | `createConnection()` / `get()` / `release()` / `close()` | `PoolInterface` | 接口只声明了这四个 |
 
 用 `PoolInterface` 做类型约束时拿不到前三个方法，需要监控就按 `Pool` 或自定义接口约束。
@@ -269,7 +271,7 @@ $pool->close();
 标记 closed
 删除心跳定时器（heartbeatId > 0 时）
 协程：coroutine->create(drain)  非协程：同步 drain
-drain：循环 pop 直到 Channel 空 → 逐个 disConnection() → Channel::close()
+drain：对 lanes() 逐通道处理（不在协程内时协程通道直接 close）→ 循环 pop 直到通道空 → 逐个 disConnection() → Channel::close()
 ```
 
 未归还的连接（正被业务持有）不会在这次 drain 中被关闭，也不在 Channel 里；它们仍持有 `$pool` 引用，`release()` 时会发现 Channel 已满/已关闭而被丢弃。
@@ -371,14 +373,19 @@ public function setLastActiveTime(int $lastActiveTime): void;
 | 方法 | 协程实现 | 非协程实现 |
 |---|---|---|
 | `push($conn): bool` | 引擎 Channel，**超时 0.001 秒**，满则返回 `false` | `SplQueue::push()`，恒 `true`（上限由 `isFull()` 保护） |
-| `pop($timeout): ?ConnectionInterface` | 引擎 Channel，可阻塞 `$timeout` 秒 | `SplQueue::shift()`，空队列**抛 RuntimeException** |
+| `pop($timeout): ?ConnectionInterface` | 引擎 Channel，可阻塞 `$timeout` 秒 | `SplQueue::shift()`，空队列返回 `null`（不抛异常、不等待） |
 | `isEmpty()` / `isFull()` / `length()` | 透传 | `SplQueue` 的 `isEmpty()` / `count() >= size` / `count()` |
 | `close()` | 关闭引擎 Channel | 空操作 |
+| `isCoroutine(): bool` | `true` | `false`（表示底层是否为协程通道） |
 
-两个实现细节解释了前面的现象：
+两个实现细节：
 
 - `push()` 用 1ms 超时而不是 `wait_timeout`，所以 `release()` 遇到满池是「快速丢弃」而不是等 3 秒；
-- 非协程 `pop()` 没有超时概念，池满时立刻抛异常，不会等 `wait_timeout`。
+- 非协程 `pop()` 没有超时概念，空队列直接返回 `null`，由 `Pool::get()` 转为 `PoolException`。
+
+::: warning `Channel::isCoroutine()` 的含义
+它表示该 Channel 实例底层是否为协程 Channel（`$this->channel !== null`），不是查询当前上下文是否处于协程；上下文判定请用 `ContextInterface::inCoroutine() && !inFiber()`。
+:::
 
 ## 内置连接池
 
@@ -406,7 +413,7 @@ public function setLastActiveTime(int $lastActiveTime): void;
 ],
 ```
 
-数据库配置里 `mysql` 与 `sqlite` 各有一份 `pool`（模板中分别是 `max_active` 20 与 10）。这些默认值只是建议值，最终仍受运行环境约束：非协程下同样会被改成 1/1。
+数据库配置里 `mysql` 与 `sqlite` 各有一份 `pool`（模板中分别是 `max_active` 20 与 10）。这些默认值只是建议值，最终仍受运行模式影响：同步通道无法等待，协程通道按配置预热。
 
 `DbPool::createConnection()` 会按 `config['type']` 选择连接类：
 
@@ -426,30 +433,33 @@ if (!$class || !class_exists($class)) {
 
 ## 上层组件如何取还连接
 
-以 `RedisProxy::__call()` 为例，这是池在生产里最典型的用法——普通命令用完即还，`multi` / `pipeline` / `select` 这类需要固定连接的命令则把连接挂到当前协程上下文，协程结束时 `defer` 归还：
+以 `RedisProxy::__call()` 为例，这是池在生产里最典型的用法——普通命令用完即还，`multi` / `pipeline` / `select` / `watch` 这类需要固定连接的命令则把连接挂到当前协程上下文，会话收尾（`isSessionClosed()`）或协程退出时归还：
 
 ```php
-$hasContextConnection = $this->context->has($contextKey);
-$connection = $this->getConnection($hasContextConnection);
-try {
-    return $connection->{$name}(...$arguments);
-} finally {
-    if (!$hasContextConnection) {
-        if ($this->shouldUseSameConnection($name)) {      // multi / pipeline / select
-            $this->context->set($contextKey, $connection);
-            $handler = function () use ($contextKey, $connection) {
-                $this->context->destroy($contextKey);
-                $connection->release();
-            };
-            $this->coroutine ? $this->coroutine->defer($handler) : $handler();
-        } else {
-            $connection->release();
-        }
+$session = $this->shouldUseSameConnection($name);
+if (! $bound) {
+    $connection = $this->getConnection();
+    $this->borrowedConnections[$connection] = new stdClass(); // 本次借用的 token
+    if ($session) {
+        $this->context->set($key, $connection);
+        $this->container->get(CoroutineInterface::class)->defer(function () use ($key, $connection, $token) {
+            if (($this->borrowedConnections[$connection] ?? null) !== $token) {
+                return; // 已被提前归还
+            }
+            if ($this->context->get($key) === $connection) {
+                $this->context->destroy($key);
+            }
+            $this->releaseConnection($connection);
+        });
     }
+}
+$result = $this->execute($connection, $name, $arguments);
+if (($bound || $session) && $connection->isSessionClosed()) {
+    $this->releaseSession($key, $connection, $token);
 }
 ```
 
-这段代码同时说明了两件事：**归还一定要在 `finally` 里**、**需要独占连接时要在同一协程内自行标记并保证只归还一次**。
+这段代码同时说明了几件事：**归还一定要在 `finally` / `defer` 里**、**需要独占连接时要在同一协程内自行标记并保证只归还一次**、**提前归还后要靠 token 让 defer 自动跳过**。池侧 `release()` 另外通过 `Connection::inPool` 幂等地兜底重复归还。
 
 业务代码通常不需要直接操作 `Pool`，用 Redis / 数据库 / HTTP 客户端提供的代理即可。
 
@@ -457,14 +467,14 @@ try {
 
 | 现象 | 说明与规避 |
 |---|---|
-| 非协程池耗尽抛 `RuntimeException: Can't shift from an empty datastructure` | `SplQueue` 的 `shift()` 先抛异常，`PoolException` 在该分支不可达；捕获 `RuntimeException`，或先看 `getIdleCount()` |
-| 非协程 `wait_timeout` 不生效 | 非协程 `pop()` 不阻塞，立刻失败 |
+| 非协程池耗尽抛 `PoolException` | 同步通道空队列 `pop()` 返回 `null`，`Pool` 立即抛 `PoolException`（不等待） |
+| 非协程 `wait_timeout` 不生效 | 同步通道 `pop()` 不阻塞，立刻失败；等待只在协程通道生效 |
 | `connect()` 返回 `false` 仍算成功 | `Pool` 忽略返回值；连接内部必须抛异常 |
 | `close()` 之后还能 `get()` 到新连接 | `get()` 不检查 `closed`；池按一次性对象使用 |
-| 重复 `release()` 同一连接 | 同一连接会两次入池，可能被并发复用；严格一次 `get()` 一次 `release()` |
+| 跨上下文借还连接 | 协程内借出、协程外归还时会向协程 Channel `push`，Swoole 下抛 `Swoole\Error`；必须在同一运行模式内成对操作 |
 | 归还时不 reset | 脏状态（事务、`select` 切库）由下次 `get()` 的 `reset()` 处理，DB 的 `reset()` 目前是空实现，事务需业务自己回滚 |
-| 协程下预热异步 | 构造后立刻读 `getIdleCount()` 可能小于 `min_active` |
-| WorkerMan + Fiber 单连接 | `inCoroutine() && !inFiber()` 判定，Fiber 事件循环下退化为单连接 |
+| 协程下预热异步 | 首次 `get()` 时异步预热 `min_active`，返回后立刻读 `getIdleCount()` 可能偏小；同步环境首次 `get()` 时同步预热最多 1 条 |
+| WorkerMan + Fiber | `inFiber()` 为 `true`，按同步通道运行（不可等待），但 `max_active` 等配置照常生效，不再强制改成单连接 |
 | `ping()` 异常打断心跳 | 自定义连接必须自行 try/catch |
 | `PoolInterface` 缺监控方法 | 只有 `getConnectionCount()` 等在具体 `Pool` 上 |
 

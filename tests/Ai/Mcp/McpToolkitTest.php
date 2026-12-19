@@ -175,6 +175,22 @@ class McpToolkitTest extends McpTestCase
         $this->assertTrue(str_contains((string) $output, 'failed'));
     }
 
+    public function testRequiredToolCallFailureBecomesToolOutputError(): void
+    {
+        // 默认 required = true 只影响 tools/list；单次调用失败也要转成工具错误交给模型
+        $transport = $this->transport([$this->toolItem('search')], 1, 0);
+        $tool = $this->toolkit($transport)->tools()[0];
+
+        $tool->setInputs(['query' => 'hello']);
+        $tool->execute();
+
+        $output = $tool->getResult();
+
+        $this->assertInstanceOf(ToolOutput::class, $output);
+        $this->assertTrue($output->isError());
+        $this->assertTrue(str_contains((string) $output, 'failed'));
+    }
+
     public function testSanitizedToolNamesMustBeUnique(): void
     {
         $toolkit = new McpToolkit(
@@ -264,6 +280,37 @@ class McpToolkitTest extends McpTestCase
         $tool = $this->toolkit($this->transport([$item]))->tools()[0];
 
         $this->assertSame(false, $tool->requiresApproval());
+    }
+
+    public function testAutoApproveSkipsUnannotatedToolApproval(): void
+    {
+        $tool = $this->toolkit($this->transport([$this->toolItem('search')]))
+            ->autoApprove()
+            ->tools()[0];
+
+        $this->assertSame(false, $tool->requiresApproval());
+    }
+
+    public function testAutoApproveKeepsExplicitDestructiveApproval(): void
+    {
+        $item = $this->toolItem('search');
+        $item['annotations'] = ['destructiveHint' => true];
+
+        $tool = $this->toolkit($this->transport([$item]))
+            ->autoApprove()
+            ->tools()[0];
+
+        $this->assertSame(true, $tool->requiresApproval());
+    }
+
+    public function testExplicitApprovalOverridesAutoApprove(): void
+    {
+        $tool = $this->toolkit($this->transport([$this->toolItem('search')]))
+            ->autoApprove()
+            ->approveAll()
+            ->tools()[0];
+
+        $this->assertSame(true, $tool->requiresApproval());
     }
 
     public function testApproveAllMarksRemoteTools(): void

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Larmias\Ai\Mcp\Server\Session;
 
+use Larmias\Ai\Exceptions\AiException;
 use Larmias\Ai\Mcp\Server\Contracts\McpSessionStoreInterface;
+use Larmias\Ai\Mcp\Server\Protocol\ErrorCode;
 
 use function count;
 use function time;
@@ -21,7 +23,7 @@ class ArraySessionStore implements McpSessionStoreInterface
 
     protected int $lastSweep = 0;
 
-    public function __construct(protected int $ttl = 1800)
+    public function __construct(protected int $ttl = 1800, protected int $max = 10000)
     {
     }
 
@@ -45,6 +47,11 @@ class ArraySessionStore implements McpSessionStoreInterface
     public function put(McpSession $session): void
     {
         $this->sweep();
+
+        if (! isset($this->sessions[$session->id]) && count($this->sessions) >= $this->max) {
+            throw new AiException('Too many MCP sessions.', ErrorCode::SESSION_LIMIT);
+        }
+
         $this->sessions[$session->id] = $session;
     }
 

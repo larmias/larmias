@@ -59,6 +59,13 @@ class ProviderFactory implements ProviderFactoryInterface
         'dashscope' => DashScopeOpenAI::class,
     ];
 
+    /**
+     * 驱动类 => 反射构造元数据；Provider 实例仍每次新建，避免可变状态串用.
+     *
+     * @var array<string, array{reflection: ReflectionClass<object>, constructor: null|array<int, array{name: string, http: bool, has_default: bool, allows_null: bool}>}>
+     */
+    protected array $metadata = [];
+
     public function __construct(protected ConfigInterface $config, protected HttpClientFactory $httpClientFactory)
     {
     }
@@ -105,19 +112,18 @@ class ProviderFactory implements ProviderFactoryInterface
             throw new AiException(sprintf('AI provider [%s] must implement %s.', $class, AIProviderInterface::class));
         }
 
-        $reflection = new ReflectionClass($class);
-        $constructor = $reflection->getConstructor();
+        $metadata = $this->metadata($class);
 
-        if ($constructor === null) {
-            return $reflection->newInstance();
+        if ($metadata['constructor'] === null) {
+            return $metadata['reflection']->newInstance();
         }
 
         $args = [];
 
-        foreach ($constructor->getParameters() as $parameter) {
-            $parameterName = $parameter->getName();
+        foreach ($metadata['constructor'] as $parameter) {
+            $parameterName = $parameter['name'];
 
-            if ($this->isHttpClient($parameter)) {
+            if ($parameter['http']) {
                 $args[$parameterName] = $this->httpClientFactory->make();
                 continue;
             }
@@ -129,11 +135,11 @@ class ProviderFactory implements ProviderFactoryInterface
                 continue;
             }
 
-            if ($parameter->isDefaultValueAvailable()) {
+            if ($parameter['has_default']) {
                 continue;
             }
 
-            if ($parameter->allowsNull()) {
+            if ($parameter['allows_null']) {
                 $args[$parameterName] = null;
                 continue;
             }
@@ -146,6 +152,39 @@ class ProviderFactory implements ProviderFactoryInterface
         }
 
         return new $class(...$args);
+    }
+
+    /**
+     * @param class-string $class
+     * @return array{reflection: ReflectionClass<object>, constructor: null|array<int, array{name: string, http: bool, has_default: bool, allows_null: bool}>}
+     */
+    protected function metadata(string $class): array
+    {
+        if (isset($this->metadata[$class])) {
+            return $this->metadata[$class];
+        }
+
+        $reflection = new ReflectionClass($class);
+        $constructor = $reflection->getConstructor();
+        $parameters = null;
+
+        if ($constructor !== null) {
+            $parameters = [];
+
+            foreach ($constructor->getParameters() as $parameter) {
+                $parameters[] = [
+                    'name' => $parameter->getName(),
+                    'http' => $this->isHttpClient($parameter),
+                    'has_default' => $parameter->isDefaultValueAvailable(),
+                    'allows_null' => $parameter->allowsNull(),
+                ];
+            }
+        }
+
+        return $this->metadata[$class] = [
+            'reflection' => $reflection,
+            'constructor' => $parameters,
+        ];
     }
 
     /**

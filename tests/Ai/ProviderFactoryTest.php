@@ -16,6 +16,7 @@ use NeuronAI\Providers\OpenAI\OpenAI;
 use NeuronAI\Providers\OpenAILike;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 
 #[Group('unit')]
 /**
@@ -89,6 +90,20 @@ class ProviderFactoryTest extends TestCase
         $this->expectException(AiException::class);
 
         $this->factory()->make('not-configured');
+    }
+
+    public function testReflectionMetadataIsCachedWhileInstancesStayIsolated(): void
+    {
+        $factory = $this->factory();
+        $first = $factory->make('deepseek');
+        $second = $factory->make('deepseek');
+
+        $this->assertInstanceOf(Deepseek::class, $first);
+        $this->assertNotSame($first, $second);
+        $this->assertSame('deepseek-chat', $second->getModel());
+
+        $metadata = (new ReflectionProperty($factory, 'metadata'))->getValue($factory);
+        $this->assertArrayHasKey(Deepseek::class, $metadata);
     }
 
     protected function factory(): ProviderFactory

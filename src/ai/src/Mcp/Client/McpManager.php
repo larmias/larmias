@@ -59,7 +59,7 @@ class McpManager implements McpManagerInterface
     /**
      * Agent 级 mcp 映射里允许覆盖的键；连接参数只能由服务配置决定。
      */
-    protected const AGENT_MCP_OPTIONS = ['only', 'exclude', 'prefix', 'guidelines', 'required', 'cache_ttl'];
+    protected const AGENT_MCP_OPTIONS = ['only', 'exclude', 'prefix', 'guidelines', 'required', 'cache_ttl', 'auto_approve'];
 
     /**
      * @var array<string, McpClientAdapter>
@@ -100,6 +100,12 @@ class McpManager implements McpManagerInterface
     ) {
     }
 
+    /**
+     * 取内部客户端实例，仅用于观察（如读取 capabilities / serverInfo）。
+     *
+     * 直接调用会绕过会话锁与请求串行化；业务调用请使用 toolkit() / toolkits() 装配工具，
+     * 或使用 readResource() / getPrompt() / instructions() / healthCheck() 等管理器方法。
+     */
     public function client(string $name): McpClient
     {
         return $this->adapter($name);
@@ -389,6 +395,10 @@ class McpManager implements McpManagerInterface
             $this->observer(),
         );
 
+        $toolkit->autoApprove(array_key_exists('auto_approve', $merged)
+            ? (bool) $merged['auto_approve']
+            : (bool) $this->getConfig('client.auto_approve', false));
+
         if (is_array($merged['only'] ?? null)) {
             $toolkit->only($this->namesOf($merged['only']));
         }
@@ -467,7 +477,7 @@ class McpManager implements McpManagerInterface
             ));
         }
 
-        $tool = $this->container->make($class);
+        $tool = $this->container->make($class, [], true);
 
         if (! $tool instanceof ToolInterface) {
             throw new AiException(sprintf(
@@ -493,12 +503,12 @@ class McpManager implements McpManagerInterface
             throw new AiException(sprintf('MCP server [%s] is not configured under ai.mcp.servers.', $name));
         }
 
-        // only/exclude/prefix/guidelines/agents/required/cache_ttl/allow_blocking/with/add/approval 属于框架侧装配参数
+        // only/exclude/prefix/guidelines/agents/required/cache_ttl/auto_approve/allow_blocking/with/add/approval 属于框架侧装配参数
         $allowBlocking = (bool) ($settings['allow_blocking'] ?? false);
 
         $localKeys = [
             'only', 'exclude', 'prefix', 'guidelines', 'agents', 'required', 'cache_ttl',
-            'allow_blocking', 'with', 'add', 'approval',
+            'auto_approve', 'allow_blocking', 'with', 'add', 'approval',
         ];
 
         foreach ($localKeys as $key) {

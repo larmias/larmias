@@ -45,6 +45,9 @@ class CachePersistence implements PersistenceInterface
         return $this->commit($partition, $conditionKey, $expectedValue, null);
     }
 
+    /**
+     * @param null|array<string, string> $changes
+     */
     private function commit(string $partition, string $conditionKey, ?string $expected, ?array $changes): bool
     {
         $key = $this->prefix . md5($partition);
@@ -63,6 +66,9 @@ class CachePersistence implements PersistenceInterface
         return true;
     }
 
+    /**
+     * @return array<string, string>
+     */
     private function decode(?string $raw): array
     {
         if ($raw === null) {

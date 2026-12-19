@@ -284,6 +284,41 @@ class McpManagerTest extends McpTestCase
         });
     }
 
+    public function testAutoApproveConfigControlsDefaultApproval(): void
+    {
+        $this->runInCoroutine(function (): void {
+            $manager = $this->manager([
+                'fake' => [
+                    'transport' => $this->transport([$this->toolItem('search')]),
+                    'auto_approve' => true,
+                ],
+            ]);
+
+            $tools = $manager->toolkit('fake')->tools();
+            $this->assertSame(false, $tools[0]->requiresApproval());
+        });
+    }
+
+    public function testAgentAutoApproveOverrideWinsOverServerConfig(): void
+    {
+        $this->runInCoroutine(function (): void {
+            $manager = $this->manager(
+                [
+                    'fake' => [
+                        'transport' => $this->transport([$this->toolItem('search')], 2),
+                        'auto_approve' => true,
+                    ],
+                ],
+                [
+                    'strict' => ['mcp' => ['fake' => ['auto_approve' => false]]],
+                ]
+            );
+
+            $this->assertSame(false, $manager->toolkit('fake')->tools()[0]->requiresApproval());
+            $this->assertSame(true, $manager->toolkits('strict')[0]->tools()[0]->requiresApproval());
+        });
+    }
+
     public function testServerHooksAddToolsWithAndApproval(): void
     {
         $this->runInCoroutine(function (): void {

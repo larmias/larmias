@@ -50,7 +50,9 @@ class WorkflowManager implements WorkflowManagerInterface
      */
     public function make(string $name, ?string $runId = null, bool $requireRunId = false, bool $withRunSettings = true): Workflow
     {
-        $settings = (array) $this->config->get('ai.workflow.definitions.' . $name, []);
+        // 允许直接用类名装配，仍按配置里的别名命中 persistence / run / max_steps 等设置
+        $key = $this->resolveName($name);
+        $settings = (array) $this->config->get('ai.workflow.definitions.' . $key, []);
         $class = (string) ($settings['class'] ?? $name);
 
         if (! class_exists($class)) {
@@ -81,7 +83,7 @@ class WorkflowManager implements WorkflowManagerInterface
 
         $workflow->setWorkflowId($resolved);
         $workflow->setPersistence($persistence);
-        $workflow->setDefinitionName($name);
+        $workflow->setDefinitionName($key);
 
         if ($this->container->has(WorkflowAutoResumeInterface::class) || $this->container->exists(WorkflowAutoResumeInterface::class)) {
             $autoResume = $this->container->get(WorkflowAutoResumeInterface::class);
@@ -144,6 +146,24 @@ class WorkflowManager implements WorkflowManagerInterface
         }
 
         $workflow->acknowledge($snapshot->runId);
+    }
+
+    /**
+     * 配置别名或类名：类名能反查到别名时返回别名.
+     */
+    protected function resolveName(string $name): string
+    {
+        if ($this->config->get('ai.workflow.definitions.' . $name) !== null) {
+            return $name;
+        }
+
+        foreach ((array) $this->config->get('ai.workflow.definitions', []) as $alias => $settings) {
+            if (is_array($settings) && ($settings['class'] ?? null) === $name) {
+                return (string) $alias;
+            }
+        }
+
+        return $name;
     }
 
     /**

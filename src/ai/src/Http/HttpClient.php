@@ -197,7 +197,7 @@ class HttpClient implements HttpClientInterface
         if (is_resource($contents)) {
             if ($filename === null) {
                 $meta = stream_get_meta_data($contents);
-                $filename = isset($meta['uri']) ? basename((string) $meta['uri']) : $name;
+                $filename = $meta['uri'] !== '' ? basename($meta['uri']) : $name;
             }
 
             $contents = stream_get_contents($contents);

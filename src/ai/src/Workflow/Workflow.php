@@ -89,12 +89,17 @@ abstract class Workflow extends NeuronWorkflow
     public function stream(?ExecutionRequest $request = null): Generator
     {
         $this->autoResume?->cancel($this);
+        $state = null;
 
-        $state = yield from $this->events($request);
+        try {
+            $state = yield from $this->events($request);
 
-        $this->scheduleAutoResume($state);
-
-        return $state;
+            return $state;
+        } finally {
+            if ($state instanceof WorkflowState) {
+                $this->scheduleAutoResume($state);
+            }
+        }
     }
 
     /**

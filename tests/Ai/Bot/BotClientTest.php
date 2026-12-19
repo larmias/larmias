@@ -23,6 +23,8 @@ use ReflectionMethod;
 use ReflectionProperty;
 use RuntimeException;
 
+use function array_filter;
+use function array_values;
 use function mb_check_encoding;
 use function str_repeat;
 use function strlen;
@@ -400,7 +402,7 @@ class BotClientTest extends TestCase
         self::assertTrue($sent);
     }
 
-    public function testRejectedStreamUpdatesAndFinishCanBeRetried(): void
+    public function testStreamUpdatesReplaceQueuedFrameAndFinishIsNeverDropped(): void
     {
         $transport = new FakeTransport();
         $client = new BotClient(['bot_id' => 'test', 'secret' => 'test', 'max_reply_queue' => 1], $transport);
@@ -409,17 +411,48 @@ class BotClientTest extends TestCase
         $session = $client->stream($source);
         self::assertTrue($session->push('a'));
         self::assertTrue($session->push('b'));
-        self::assertFalse($session->update('abc'));
-        self::assertSame('ab', $session->content());
-        self::assertFalse($session->finish('final'));
-        self::assertFalse($session->isFinished());
-        $transport->push(['headers' => $source['headers'], 'errcode' => 0]);
-        $client->pump();
+        // 队列满时新的流式帧取代较早的未完成流式帧，不再被拒绝
+        self::assertTrue($session->update('abc'));
+        self::assertSame('abc', $session->content());
+        // 结束帧同样不会被丢弃
         self::assertTrue($session->finish('final'));
+        self::assertTrue($session->isFinished());
         $transport->push(['headers' => $source['headers'], 'errcode' => 0]);
         $client->pump();
+        self::assertCount(2, $transport->framesOf(Protocol::CMD_RESPOND_MSG));
         self::assertTrue($transport->lastFrame()['body']['stream']['finish']);
         self::assertSame('final', $transport->lastFrame()['body']['stream']['content']);
+    }
+
+    public function testStreamFinishSurvivesReplyQueueFlood(): void
+    {
+        $transport = new FakeTransport();
+        $client = new BotClient(['bot_id' => 'test', 'secret' => 'test', 'max_reply_queue' => 3], $transport);
+        $client->connect();
+        $source = ['headers' => ['req_id' => 'flood']];
+        $session = $client->stream($source);
+
+        foreach (['1', '2', '3', '4', '5'] as $delta) {
+            self::assertTrue($session->push($delta));
+        }
+
+        self::assertTrue($session->finish());
+        self::assertTrue($session->isFinished());
+        self::assertCount(1, $transport->framesOf(Protocol::CMD_RESPOND_MSG));
+
+        for ($i = 0; $i < 4; ++$i) {
+            $transport->push(['headers' => $source['headers'], 'errcode' => 0]);
+            $client->pump();
+        }
+
+        $frames = $transport->framesOf(Protocol::CMD_RESPOND_MSG);
+        self::assertCount(4, $frames);
+        $finishes = array_values(array_filter(
+            $frames,
+            static fn (array $frame): bool => ($frame['body']['stream']['finish'] ?? false) === true
+        ));
+        self::assertCount(1, $finishes);
+        self::assertSame('12345', $finishes[0]['body']['stream']['content']);
     }
 
     public function testEarlyMessagesRunInOrderAndCanSendCommandsAfterAuthentication(): void
@@ -513,7 +546,6 @@ class BotClientTest extends TestCase
         $client->start();
 
         $running = new ReflectionProperty(BotClient::class, 'running');
-        $running->setAccessible(true);
 
         // 消费协程异常退出后必须复位运行状态，否则 start() 会永远认为已经在运行
         self::assertFalse($running->getValue($client));
@@ -554,13 +586,10 @@ class BotClientTest extends TestCase
         $client->connect();
 
         $waiting = new ReflectionProperty(BotClient::class, 'waiting');
-        $waiting->setAccessible(true);
         $waiting->setValue($client, ['stale-req' => true]);
 
         $reconnect = new ReflectionMethod(BotClient::class, 'reconnect');
-        $reconnect->setAccessible(true);
         $running = new ReflectionProperty(BotClient::class, 'running');
-        $running->setAccessible(true);
         $running->setValue($client, true);
 
         self::assertTrue($reconnect->invoke($client));

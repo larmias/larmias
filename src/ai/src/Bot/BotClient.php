@@ -26,12 +26,15 @@ use Larmias\Contracts\TimerInterface;
 use Psr\Log\LoggerInterface;
 use Throwable;
 
+use function array_filter;
 use function array_merge;
 use function array_shift;
+use function array_splice;
 use function array_values;
 use function basename;
 use function count;
 use function file_get_contents;
+use function in_array;
 use function is_array;
 use function is_file;
 use function is_string;
@@ -76,6 +79,12 @@ class BotClient implements BotClientInterface
         'max_expired_replies' => 1024,
         'max_reply_queue' => Protocol::MAX_REPLY_QUEUE,
         'max_stream_bytes' => Protocol::MAX_STREAM_BYTES,
+        'download' => self::DEFAULT_DOWNLOAD,
+    ];
+
+    public const DEFAULT_DOWNLOAD = [
+        'max_bytes' => FileDownloader::DEFAULT_MAX_BYTES,
+        'allowed_hosts' => [],
     ];
 
     /** @var array<string, mixed> */
@@ -132,6 +141,10 @@ class BotClient implements BotClientInterface
         private readonly ?CoroutineInterface $coroutine = null,
         private readonly ?TimerInterface $timer = null,
     ) {
+        $options['download'] = array_merge(
+            self::DEFAULT_DOWNLOAD,
+            is_array($options['download'] ?? null) ? $options['download'] : []
+        );
         $this->options = array_merge(self::DEFAULT_OPTIONS, $options);
         $this->emitter = new Emitter();
 
@@ -145,6 +158,9 @@ class BotClient implements BotClientInterface
         return (string) $this->options['bot_id'];
     }
 
+    /**
+     * @param array<int, string>|string $events
+     */
     public function on(array|string $events, callable $listener): static
     {
         $this->emitter->on($events, $listener);
@@ -199,7 +215,7 @@ class BotClient implements BotClientInterface
 
         try {
             $this->coroutine->create(function (): void {
-                if (!$this->running) {
+                if (! $this->running) {
                     return;
                 }
                 try {
@@ -259,18 +275,6 @@ class BotClient implements BotClientInterface
         $this->clearConnectionState();
         $this->transport->close();
         $this->emit('disconnected', 'manual');
-    }
-
-    private function clearConnectionState(): void
-    {
-        $this->authenticated = false;
-        $this->authPendingFrames = [];
-        $this->inflight = [];
-        $this->inflightAt = [];
-        $this->queues = [];
-        $this->expiredReplies = [];
-        $this->acks = [];
-        $this->waiting = [];
     }
 
     public function isConnected(): bool
@@ -348,6 +352,9 @@ class BotClient implements BotClientInterface
         return $this->replyMessage($source, ['msgtype' => Protocol::REPLY_STREAM, 'stream' => $stream]);
     }
 
+    /**
+     * @param array<string, mixed>|IncomingEvent|IncomingMessage $source
+     */
     public function stream(array|IncomingEvent|IncomingMessage $source, ?string $streamId = null): StreamSession
     {
         return new StreamSession(
@@ -360,6 +367,10 @@ class BotClient implements BotClientInterface
         );
     }
 
+    /**
+     * @param array<string, mixed>|IncomingEvent|IncomingMessage $source
+     * @param array<string, mixed>|string|TemplateCard $content
+     */
     public function replyWelcome(array|IncomingEvent|IncomingMessage $source, array|string|TemplateCard $content): bool
     {
         if (is_string($content)) {
@@ -374,6 +385,10 @@ class BotClient implements BotClientInterface
         return $this->replyMessage($source, $body, Protocol::CMD_RESPOND_WELCOME);
     }
 
+    /**
+     * @param array<string, mixed>|IncomingEvent|IncomingMessage $source
+     * @param array<string, mixed>|TemplateCard $card
+     */
     public function replyTemplateCard(
         array|IncomingEvent|IncomingMessage $source,
         array|TemplateCard $card,
@@ -391,6 +406,10 @@ class BotClient implements BotClientInterface
         ]);
     }
 
+    /**
+     * @param array<string, mixed>|IncomingEvent|IncomingMessage $source
+     * @param array<string, mixed> $options
+     */
     public function replyStreamWithCard(
         array|IncomingEvent|IncomingMessage $source,
         string $streamId,
@@ -432,6 +451,11 @@ class BotClient implements BotClientInterface
         return $this->replyMessage($source, $body);
     }
 
+    /**
+     * @param array<string, mixed>|IncomingEvent|IncomingMessage $source
+     * @param array<string, mixed>|TemplateCard $card
+     * @param array<int, string> $userids
+     */
     public function updateTemplateCard(
         array|IncomingEvent|IncomingMessage $source,
         array|TemplateCard $card,
@@ -461,6 +485,10 @@ class BotClient implements BotClientInterface
         return true;
     }
 
+    /**
+     * @param array<string, mixed>|IncomingEvent|IncomingMessage $source
+     * @param array<string, string> $video
+     */
     public function replyMedia(
         array|IncomingEvent|IncomingMessage $source,
         string $type,
@@ -755,13 +783,7 @@ class BotClient implements BotClientInterface
         if ($serial && $reqId !== '' && (isset($this->inflight[$reqId]) || ! empty($this->queues[$reqId]))) {
             $queue = $this->queues[$reqId] ?? [];
 
-            if (count($queue) >= (int) $this->options['max_reply_queue']) {
-                $this->logger?->warning(sprintf(
-                    'req_id=%s 的回复队列已满(%d)，丢弃当前消息。',
-                    $reqId,
-                    $this->options['max_reply_queue']
-                ));
-
+            if (count($queue) >= (int) $this->options['max_reply_queue'] && ! $this->makeRoom($reqId, $queue, $frame)) {
                 return false;
             }
 
@@ -774,6 +796,57 @@ class BotClient implements BotClientInterface
         $this->writeFrameNow($frame, $serial);
 
         return true;
+    }
+
+    /**
+     * 队列已满时腾出一个位置：流式帧携带的是全量内容，较早的未完成帧可以被新帧取代；
+     * 其它消息彼此独立，只能丢弃当前这条。结束帧永远不会被淘汰。
+     *
+     * @param array<int, array<string, mixed>> $queue
+     * @param array<string, mixed> $frame
+     */
+    protected function makeRoom(string $reqId, array &$queue, array $frame): bool
+    {
+        $stale = null;
+
+        if ($this->isStreamFrame($frame)) {
+            foreach ($queue as $index => $queued) {
+                if ($this->isStreamFrame($queued) && ! $this->isStreamFinish($queued)) {
+                    $stale = $index;
+                    break;
+                }
+            }
+        }
+
+        if ($stale === null) {
+            $this->logger?->warning(sprintf(
+                'req_id=%s 的回复队列已满(%d)，丢弃当前消息。',
+                $reqId,
+                (int) $this->options['max_reply_queue']
+            ));
+
+            return false;
+        }
+
+        array_splice($queue, $stale, 1);
+
+        return true;
+    }
+
+    /**
+     * @param array<string, mixed> $frame
+     */
+    protected function isStreamFrame(array $frame): bool
+    {
+        return in_array($frame['body']['msgtype'] ?? null, [Protocol::REPLY_STREAM, Protocol::REPLY_STREAM_CARD], true);
+    }
+
+    /**
+     * @param array<string, mixed> $frame
+     */
+    protected function isStreamFinish(array $frame): bool
+    {
+        return (bool) ($frame['body']['stream']['finish'] ?? false);
     }
 
     /**
@@ -899,10 +972,10 @@ class BotClient implements BotClientInterface
             }
 
             $reqId = (string) $reqId;
-            unset($this->inflight[$reqId], $this->inflightAt[$reqId]);
-            unset($this->queues[$reqId]);
+            unset($this->inflight[$reqId], $this->inflightAt[$reqId], $this->queues[$reqId]);
+
             // 同一 req_id 的回执没有序号，只能在旧连接关闭后安全地忘记超时记录。
-            if (count($this->expiredReplies) >= max(1, (int)$this->options['max_expired_replies'])) {
+            if (count($this->expiredReplies) >= max(1, (int) $this->options['max_expired_replies'])) {
                 $this->transport->close();
                 $this->clearConnectionState();
                 throw new BotException('超时回复记录已达上限，已关闭连接以隔离迟到回执。');
@@ -1037,7 +1110,7 @@ class BotClient implements BotClientInterface
      */
     protected function read(?float $timeout): ?array
     {
-        if ($this->authenticated && !$this->authenticating && $this->authPendingFrames !== []) {
+        if ($this->authenticated && ! $this->authenticating && $this->authPendingFrames !== []) {
             return array_shift($this->authPendingFrames);
         }
         $payload = $this->transport->receive($timeout);
@@ -1202,6 +1275,28 @@ class BotClient implements BotClientInterface
 
     protected function downloader(): FileDownloader
     {
-        return $this->downloader ??= new FileDownloader();
+        if ($this->downloader === null) {
+            $download = is_array($this->options['download'] ?? null) ? $this->options['download'] : [];
+            $allowedHosts = is_array($download['allowed_hosts'] ?? null) ? $download['allowed_hosts'] : [];
+
+            $this->downloader = new FileDownloader(
+                maxBytes: (int) ($download['max_bytes'] ?? FileDownloader::DEFAULT_MAX_BYTES),
+                allowedHosts: array_values(array_filter($allowedHosts, 'is_string')),
+            );
+        }
+
+        return $this->downloader;
+    }
+
+    private function clearConnectionState(): void
+    {
+        $this->authenticated = false;
+        $this->authPendingFrames = [];
+        $this->inflight = [];
+        $this->inflightAt = [];
+        $this->queues = [];
+        $this->expiredReplies = [];
+        $this->acks = [];
+        $this->waiting = [];
     }
 }

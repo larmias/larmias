@@ -12,34 +12,22 @@ use SplQueue;
 
 class Channel
 {
-    /**
-     * @var ChannelInterface|null
-     */
     protected ?ChannelInterface $channel = null;
 
     /**
-     * @var SplQueue|null
+     * @var null|SplQueue<ConnectionInterface>
      */
     protected ?SplQueue $queue = null;
 
-    /**
-     * @param ContextInterface $context
-     * @param ChannelFactoryInterface $channelFactory
-     * @param int $size
-     */
     public function __construct(protected ContextInterface $context, protected ChannelFactoryInterface $channelFactory, protected int $size)
     {
-        if ($this->isCoroutine()) {
+        if ($this->context->inCoroutine() && ! $this->context->inFiber()) {
             $this->channel = $this->channelFactory->make($this->size);
         } else {
             $this->queue = new SplQueue();
         }
     }
 
-    /**
-     * @param ConnectionInterface $connection
-     * @return bool
-     */
     public function push(ConnectionInterface $connection): bool
     {
         if ($this->channel) {
@@ -49,54 +37,45 @@ class Channel
         return true;
     }
 
-    /**
-     * @param float $timeout
-     * @return ConnectionInterface|null
-     */
     public function pop(float $timeout = -1): ?ConnectionInterface
     {
-        $connection = $this->channel ? $this->channel->pop($timeout) : $this->queue->shift();
-        return $connection ?: null;
+        if ($this->channel) {
+            $connection = $this->channel->pop($timeout);
+            return $connection ?: null;
+        }
+        // SplQueue 空队列 shift() 会抛 RuntimeException；同步环境无法等待，返回 null 交给 Pool 抛 PoolException
+        if ($this->queue->isEmpty()) {
+            return null;
+        }
+        return $this->queue->shift();
     }
 
     /**
-     * @return bool
+     * 是否协程通道：Swoole 的协程 Channel 只能在协程内 pop/push。
      */
+    public function isCoroutine(): bool
+    {
+        return $this->channel !== null;
+    }
+
     public function isEmpty(): bool
     {
         return $this->channel ? $this->channel->isEmpty() : $this->queue->isEmpty();
     }
 
-    /**
-     * @return bool
-     */
     public function isFull(): bool
     {
         return $this->channel ? $this->channel->isFull() : $this->queue->count() >= $this->size;
     }
 
-    /**
-     * @return int
-     */
     public function length(): int
     {
         return $this->channel ? $this->channel->length() : $this->queue->count();
     }
 
-    /**
-     * @return bool
-     */
     public function close(): bool
     {
         $this->channel?->close();
         return true;
-    }
-
-    /**
-     * @return bool
-     */
-    protected function isCoroutine(): bool
-    {
-        return $this->context->inCoroutine() && !$this->context->inFiber();
     }
 }

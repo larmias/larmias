@@ -178,6 +178,53 @@ class McpResourceSubscriptionTest extends TestCase
         $this->assertSame(0, $protocol->notifyResourceUpdated('file:///readme'));
     }
 
+    public function testCloseSessionEndsOnlyThatSessionStreams(): void
+    {
+        $makeHandler = static function () {
+            return new class implements SseHandlerInterface {
+                /**
+                 * @var array<int, string>
+                 */
+                public array $ends = [];
+
+                public function write(string|Stringable $data): bool
+                {
+                    return true;
+                }
+
+                public function send(array|string|Stringable $data): bool
+                {
+                    return true;
+                }
+
+                public function end(string|Stringable $data = ''): void
+                {
+                    $this->ends[] = (string) $data;
+                }
+
+                public function isEnd(): bool
+                {
+                    return false;
+                }
+            };
+        };
+
+        $first = $makeHandler();
+        $second = $makeHandler();
+        $other = $makeHandler();
+        $hub = new SseHub();
+        $hub->attach('s1', $first);
+        $hub->attach('s1', $second);
+        $hub->attach('s2', $other);
+
+        $this->assertSame(2, $hub->closeSession('s1', 'bye'));
+        $this->assertSame(0, $hub->count('s1'));
+        $this->assertSame(1, $hub->count('s2'));
+        $this->assertSame(['bye'], $first->ends);
+        $this->assertSame(['bye'], $second->ends);
+        $this->assertSame([], $other->ends);
+    }
+
     public function testCloseAllEndsEveryStream(): void
     {
         $handler = new class implements SseHandlerInterface {

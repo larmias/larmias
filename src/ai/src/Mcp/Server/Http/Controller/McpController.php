@@ -17,6 +17,7 @@ use Larmias\HttpServer\Contracts\SseHandlerInterface;
 use Larmias\HttpServer\Message\ServerSentEvents;
 use Psr\Http\Message\ResponseInterface as PsrResponseInterface;
 
+use function array_is_list;
 use function in_array;
 use function is_array;
 use function is_string;
@@ -130,7 +131,13 @@ class McpController
         }
 
         $sessionId = $this->request->header('Mcp-Session-Id');
-        $this->protocol->endSession(is_string($sessionId) && $sessionId !== '' ? $sessionId : null);
+        $sessionId = is_string($sessionId) && $sessionId !== '' ? $sessionId : null;
+        $existed = $sessionId !== null && $this->protocol->hasSession($sessionId);
+        $this->protocol->endSession($sessionId);
+
+        if ($existed) {
+            $this->hub->closeSession($sessionId);
+        }
 
         return $this->response->raw('')->withStatus(204);
     }
@@ -169,6 +176,12 @@ class McpController
         }
 
         $key = $sessionId ?? 'anonymous';
+        $perSession = max(1, (int) $this->config->get('ai.mcp.server.sse.max_streams_per_session', 4));
+        $total = max(1, (int) $this->config->get('ai.mcp.server.sse.max_streams', 1000));
+
+        if ($this->hub->count($key) >= $perSession || $this->hub->count() >= $total) {
+            return $this->jsonError(null, ErrorCode::RATE_LIMITED, 'Too many SSE streams.', 429);
+        }
 
         return $this->response->sse(function (SseHandlerInterface $handler) use ($key): void {
             $this->hub->attach($key, $handler);
@@ -231,24 +244,31 @@ class McpController
             $result = $this->protocol->handle($message, $sessionId, new SseNotificationSender($handler));
 
             if ($result['payload'] !== null) {
-                try {
-                    // 编码失败时不能发出空 data 帧，客户端既拿不到结果也拿不到错误
-                    $data = json_encode(
-                        $result['payload'],
-                        JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
-                    );
-                } catch (JsonException) {
-                    $data = (string) json_encode([
-                        'jsonrpc' => '2.0',
-                        'id' => $result['payload']['id'] ?? null,
-                        'error' => ['code' => ErrorCode::INTERNAL_ERROR, 'message' => 'Response could not be encoded.'],
-                    ]);
-                }
+                // 批量请求的响应是数组：每条响应单独发一个事件，客户端才能按「一事件一消息」解析
+                $payloads = array_is_list($result['payload']) ? $result['payload'] : [$result['payload']];
 
-                $handler->write(ServerSentEvents::make([
-                    'event' => 'message',
-                    'data' => $data,
-                ]));
+                foreach ($payloads as $payload) {
+                    $payload = is_array($payload) ? $payload : [];
+
+                    try {
+                        // 编码失败时不能发出空 data 帧，客户端既拿不到结果也拿不到错误
+                        $data = json_encode(
+                            $payload,
+                            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+                        );
+                    } catch (JsonException) {
+                        $data = (string) json_encode([
+                            'jsonrpc' => '2.0',
+                            'id' => $payload['id'] ?? null,
+                            'error' => ['code' => ErrorCode::INTERNAL_ERROR, 'message' => 'Response could not be encoded.'],
+                        ]);
+                    }
+
+                    $handler->write(ServerSentEvents::make([
+                        'event' => 'message',
+                        'data' => $data,
+                    ]));
+                }
             }
 
             $handler->end();

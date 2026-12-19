@@ -19,6 +19,13 @@ use function sprintf;
  */
 class TruncatingTool implements ToolInterface
 {
+    /**
+     * 缓存最近一次截断结果：同一个原始值重复读取时不再重新截断.
+     *
+     * @var null|array{raw: string, result: string}
+     */
+    private ?array $truncated = null;
+
     public function __construct(protected ToolInterface $tool, protected int $maxChars)
     {
     }
@@ -129,7 +136,18 @@ class TruncatingTool implements ToolInterface
     {
         $result = $this->tool->getResult();
 
-        return $result instanceof ToolOutput ? $result : $this->truncate($result);
+        if ($result instanceof ToolOutput) {
+            return $result;
+        }
+
+        if ($this->truncated !== null && $this->truncated['raw'] === $result) {
+            return $this->truncated['result'];
+        }
+
+        $truncated = $this->truncate($result);
+        $this->truncated = ['raw' => $result, 'result' => $truncated];
+
+        return $truncated;
     }
 
     public function setResult(mixed $result): ToolInterface

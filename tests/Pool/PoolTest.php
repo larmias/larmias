@@ -12,6 +12,7 @@ use Larmias\Pool\Connection;
 use Larmias\Pool\Pool;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use ReflectionMethod;
 
 /**
  * @internal
@@ -69,7 +70,7 @@ class PoolTest extends TestCase
     {
         $pool = $this->newPool();
 
-        $this->assertEquals(1, $pool->getConnectionCount());
+        $this->assertEquals(0, $pool->getConnectionCount());
 
         // 获取连接后连接数不变
         $pool->get();
@@ -83,7 +84,7 @@ class PoolTest extends TestCase
     public function testGetIdleCount(): void
     {
         $pool = $this->newPool();
-        $this->assertEquals(1, $pool->getIdleCount());
+        $this->assertEquals(0, $pool->getIdleCount());
 
         // 获取连接后空闲数减少
         $connection = $pool->get();
@@ -98,9 +99,17 @@ class PoolTest extends TestCase
     {
         $pool = $this->newPool([
             'max_lifetime' => 1,
+            'heartbeat' => 0.0,
         ]);
-        sleep(2);
+        $connection = $pool->get();
+        $connection->setConnectTime(time() - 2);
+        $pool->release($connection);
+
+        $method = new ReflectionMethod($pool, 'checkLifetime');
+        $method->invoke($pool);
+
         $this->assertEquals(0, $pool->getIdleCount());
+        $this->assertEquals(0, $pool->getConnectionCount());
     }
 
     public function testCheckMaxIdleTime(): void
@@ -108,11 +117,17 @@ class PoolTest extends TestCase
         $pool = $this->newPool([
             'max_idle_time' => 1,
             'min_active' => 0,
+            'heartbeat' => 0.0,
         ]);
         $connection = $pool->get();
         $pool->release($connection);
-        sleep(2);
+        $connection->setLastActiveTime(time() - 2);
+
+        $method = new ReflectionMethod($pool, 'checkMaxIdleTime');
+        $method->invoke($pool);
+
         $this->assertEquals(0, $pool->getIdleCount());
+        $this->assertEquals(0, $pool->getConnectionCount());
     }
 
     public function testClose()

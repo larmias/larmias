@@ -23,6 +23,8 @@ interface BotClientInterface
      *
      * 事件：message、message.{type}、event、event.{eventtype}、
      * connected、authenticated、disconnected、reconnecting、error。
+     *
+     * @param array<int, string>|string $events
      */
     public function on(array|string $events, callable $listener): static;
 
@@ -87,16 +89,24 @@ interface BotClientInterface
 
     /**
      * 创建流式会话，自动累积增量并结束。
+     *
+     * @param array<string, mixed>|IncomingEvent|IncomingMessage $source
      */
     public function stream(array|IncomingEvent|IncomingMessage $source, ?string $streamId = null): StreamSession;
 
     /**
      * 回复欢迎语（进入会话事件），支持文本或模板卡片。
+     *
+     * @param array<string, mixed>|IncomingEvent|IncomingMessage $source
+     * @param array<string, mixed>|string|TemplateCard $content
      */
     public function replyWelcome(array|IncomingEvent|IncomingMessage $source, array|string|TemplateCard $content): bool;
 
     /**
      * 回复模板卡片。
+     *
+     * @param array<string, mixed>|IncomingEvent|IncomingMessage $source
+     * @param array<string, mixed>|TemplateCard $card
      */
     public function replyTemplateCard(
         array|IncomingEvent|IncomingMessage $source,
@@ -109,6 +119,7 @@ interface BotClientInterface
      *
      * options: image_items、feedback、card、card_feedback
      *
+     * @param array<string, mixed>|IncomingEvent|IncomingMessage $source
      * @param array<string, mixed> $options
      */
     public function replyStreamWithCard(
@@ -122,6 +133,8 @@ interface BotClientInterface
     /**
      * 更新模板卡片，task_id 必须与回调中的一致。
      *
+     * @param array<string, mixed>|IncomingEvent|IncomingMessage $source
+     * @param array<string, mixed>|TemplateCard $card
      * @param array<int, string> $userids
      */
     public function updateTemplateCard(
@@ -140,6 +153,7 @@ interface BotClientInterface
     /**
      * 回复媒体消息（需先上传临时素材）。
      *
+     * @param array<string, mixed>|IncomingEvent|IncomingMessage $source
      * @param array<string, string> $video title / description
      */
     public function replyMedia(

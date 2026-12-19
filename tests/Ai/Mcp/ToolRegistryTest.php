@@ -10,6 +10,7 @@ use Larmias\Ai\Mcp\Server\Registry\ToolRegistry;
 use Larmias\Di\Container;
 use LarmiasTest\Ai\Fixtures\SampleTool;
 use LarmiasTest\Ai\Mcp\Server\Fixtures\EchoTool;
+use LarmiasTest\Ai\Mcp\Server\Fixtures\StatefulTool;
 use LarmiasTest\TestCase;
 use PHPUnit\Framework\Attributes\Group;
 
@@ -63,5 +64,22 @@ class ToolRegistryTest extends TestCase
         $this->assertNotNull($tool);
         $this->assertSame('object', $tool->schema['type']);
         $this->assertSame('from-container', ($tool->handler)([]));
+    }
+
+    public function testAiToolAdapterCreatesFreshInstancePerCall(): void
+    {
+        StatefulTool::$instances = 0;
+        $registry = new ToolRegistry(new Container());
+        $registry->registerClass(StatefulTool::class);
+
+        $tool = $registry->find('stateful');
+        $this->assertNotNull($tool);
+
+        // 读取元数据会实例化一次，之后每次调用都必须新建实例
+        $before = StatefulTool::$instances;
+
+        $this->assertSame('A', ($tool->handler)(['text' => 'A']));
+        $this->assertSame('B', ($tool->handler)(['text' => 'B']));
+        $this->assertSame($before + 2, StatefulTool::$instances);
     }
 }

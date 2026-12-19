@@ -57,8 +57,9 @@ class VectorStoreFactory
             $directory = (string) ($settings['directory'] ?? '');
             $directory = $directory !== '' ? $directory : $this->defaultDirectory($name);
 
-            if (! is_dir($directory)) {
-                mkdir($directory, 0755, true);
+            // 并发创建同一目录时 mkdir 会先报 File exists，抑制告警后再用 is_dir() 判断结果
+            if (! is_dir($directory) && ! @mkdir($directory, 0755, true) && ! is_dir($directory)) {
+                throw new AiException(sprintf('Failed to create AI vector store directory [%s].', $directory));
             }
 
             return new FileVectorStore(

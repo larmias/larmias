@@ -15,6 +15,7 @@ use NeuronAI\Tools\ToolInterface;
 use NeuronAI\Tools\Toolkits\ToolkitInterface;
 use Throwable;
 
+use function array_key_exists;
 use function array_merge;
 use function array_values;
 use function implode;
@@ -62,6 +63,11 @@ class McpToolkit implements ToolkitInterface
     protected array $added = [];
 
     protected bool $approveAll = false;
+
+    /**
+     * 未声明注解的远端工具是否默认自动批准（不要求审批）.
+     */
+    protected bool $autoApprove = false;
 
     /**
      * @var array<int, string>
@@ -176,16 +182,20 @@ class McpToolkit implements ToolkitInterface
                 $name,
                 isset($item['description']) && is_string($item['description']) ? $item['description'] : null,
                 $annotations,
-                $this->required,
                 $this->observer,
             );
 
             // 显式审批配置优先；未配置时按协议注解自动审批，with() 回调仍可覆盖
-            // 协议默认 destructiveHint 为 true、readOnlyHint 为 false：没声明注解的工具按「可能破坏」处理
+            // 协议默认 destructiveHint 为 true、readOnlyHint 为 false：没声明注解的工具按「可能破坏」处理，
+            // 但 auto_approve 开启时未声明注解的工具不再默认要求审批
+            $hasHint = array_key_exists('readOnlyHint', $annotations) || array_key_exists('destructiveHint', $annotations);
+            $destructive = ($annotations['readOnlyHint'] ?? false) !== true
+                && ($annotations['destructiveHint'] ?? true) === true;
+
             if (
                 $this->approveAll
                 || in_array($remote, $this->approveNames, true)
-                || (($annotations['readOnlyHint'] ?? false) !== true && ($annotations['destructiveHint'] ?? true) === true)
+                || ($destructive && ($hasHint || ! $this->autoApprove))
             ) {
                 $tool->requireApproval();
             }
@@ -255,6 +265,16 @@ class McpToolkit implements ToolkitInterface
     public function approveAll(bool $approve = true): ToolkitInterface
     {
         $this->approveAll = $approve;
+
+        return $this;
+    }
+
+    /**
+     * 未声明注解的远端工具是否默认自动批准（不要求审批）.
+     */
+    public function autoApprove(bool $approve = true): ToolkitInterface
+    {
+        $this->autoApprove = $approve;
 
         return $this;
     }

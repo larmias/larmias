@@ -75,6 +75,10 @@ return [
     // 同一机器人只能保持一条有效连接，多副本部署请使用主备切换而非同时多连接
     'bot' => [
         'default' => env('AI_BOT', ''),
+        'download' => [
+            'max_bytes' => (int) env('AI_BOT_DOWNLOAD_MAX_BYTES', 20 * 1024 * 1024), // 0 表示不限制
+            'allowed_hosts' => [], // 允许下载的主机白名单，空表示不限制；支持精确主机与 *.example.com
+        ],
 
         'bots' => [
             // 'wecom' => [
@@ -180,8 +184,10 @@ return [
             'timeout' => (float) env('AI_MCP_TIMEOUT', '30'),
             // tools/list 缓存秒数，0 表示每次都拉取；服务配置里的 cache_ttl 优先
             'cache_ttl' => (float) env('AI_MCP_CACHE_TTL', '60'),
-            // 服务不可用时是否中断对话；服务配置里的 required 优先
+            // 服务不可用时是否中断对话；服务配置里的 required 优先（只影响 tools/list 阶段）
             'required' => (bool) env('AI_MCP_REQUIRED', 'true'),
+            // 未声明注解的远端工具是否默认自动批准；默认 false 保持需要审批
+            'auto_approve' => (bool) env('AI_MCP_AUTO_APPROVE', 'false'),
         ],
 
         // MCP Server 端：把 Larmias 工具以 MCP 协议暴露给外部客户端
@@ -198,10 +204,12 @@ return [
                 'token' => env('MCP_TOKEN', ''),
                 'header' => env('MCP_AUTH_HEADER', 'Authorization'),
                 // signature：请求头传时间戳与 hex(hmac_sha256(timestamp . "\n" . body, secret))
+                // 带上 X-MCP-Nonce 时签名串为 timestamp . "\n" . nonce . "\n" . body，并在窗口内去重防重放
                 'signature_secret' => env('MCP_SIGNATURE_SECRET', ''),
                 'signature_window' => 300,                // 允许的时间偏差，秒；0 表示不校验
                 'signature_header' => 'X-MCP-Signature',
                 'timestamp_header' => 'X-MCP-Timestamp',
+                'nonce_header' => 'X-MCP-Nonce',          // 可选；请求带 nonce 时启用重放防护
             ],
             'rate_limit' => [
                 'enabled' => (bool) env('MCP_RATE_LIMIT_ENABLED', 'false'),
@@ -209,13 +217,17 @@ return [
                 'window' => 60,        // 窗口长度，秒
                 'store' => null,       // 为空时使用默认缓存，缓存不可用时退化为进程内计数
                 'prefix' => 'mcp:rate:',
+                // 可信反向代理 IP 或 CIDR；只有在列表中的 remote_addr 才采用 client_ip_header
+                'trusted_proxies' => [],
+                'client_ip_header' => 'X-Forwarded-For',
             ],
             'origin' => ['allow' => []],
             'session' => [
                 'driver' => env('MCP_SESSION_DRIVER', 'none'), // none|memory|cache
                 'store' => null,
                 'prefix' => 'mcp:session:',
-                'ttl' => 1800,
+                'ttl' => 1800,           // 会话绝对存活时间（从创建时间算起，不随活动续期），秒
+                'max' => 10000,          // memory 驱动单进程会话数上限
             ],
             'stdio' => [
                 'max_line_length' => 1048576,
@@ -224,6 +236,8 @@ return [
                 'enabled' => (bool) env('MCP_SSE_ENABLED', 'true'),
                 'keep_alive' => 15,
                 'max_stream_seconds' => 300,
+                'max_streams' => 1000,            // 单 worker 的 SSE 流总数上限
+                'max_streams_per_session' => 4,   // 单个会话的 SSE 流上限
             ],
             'protocol' => [
                 'versions' => ['2025-06-18', '2025-03-26', '2024-11-05'],
@@ -250,8 +264,9 @@ return [
             //     'only' => [],            // 只暴露这些远端工具名
             //     'exclude' => [],         // 排除这些远端工具名
             //     'guidelines' => '',      // 追加到系统提示词的用法说明
-            //     'required' => true,      // false 时服务不可用则跳过该服务工具，不中断对话
+            //     'required' => true,      // false 时服务不可用则跳过该服务工具，不中断对话（只影响 tools/list）
             //     'cache_ttl' => 60,       // 覆盖全局 tools/list 缓存秒数，0 表示不缓存
+            //     'auto_approve' => false, // true 时未声明注解的远端工具默认不要求审批
             //     'with' => [],            // 远端工具名 => 回调，可就地修改工具或返回替代实例
             //     'add' => [],             // 本地工具类名列表，追加到该服务工具包
             //     'approval' => false,     // true=全部远端工具审批；['tool']=指定工具审批
@@ -283,7 +298,7 @@ return [
                 'driver' => CacheMessageStore::class,
                 'store' => env('AI_MEMORY_STORE'),  // 为空时使用默认缓存
                 'prefix' => 'ai:chat:',
-                'ttl' => (int) env('AI_MEMORY_TTL', '604800'),
+                'ttl' => (int) env('AI_MEMORY_TTL', '604800'), // 会话空闲过期时间（秒）；已归档的消息在写入 ttl 秒后清理
                 // 会话列表索引：让界面能列出历史线程，关闭后 Ai::threads() 返回空数组
                 'index' => [
                     'enabled' => (bool) env('AI_THREAD_INDEX', 'false'),
@@ -291,6 +306,7 @@ return [
                     'max' => 200,          // 最多保留多少个会话
                     'title_length' => 40,  // 标题截断长度
                     'ttl' => (int) env('AI_MEMORY_TTL', '604800'),
+                    'max_retries' => 32,   // 单键 CAS 冲突时的最大重试次数
                 ],
             ],
 

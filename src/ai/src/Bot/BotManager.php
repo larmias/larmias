@@ -73,6 +73,10 @@ class BotManager implements BotManagerInterface
         }
 
         $config = array_merge($config, $options);
+        $config['download'] = array_merge(
+            (array) $this->getConfig('download', []),
+            is_array($config['download'] ?? null) ? $config['download'] : []
+        );
         $driver = (string) ($config['driver'] ?? 'wecom');
 
         if ($driver !== 'wecom') {
@@ -118,7 +122,7 @@ class BotManager implements BotManagerInterface
      */
     protected function service(string $id): ?object
     {
-        if ($this->container === null || ! $this->container->has($id)) {
+        if ($this->container === null || (! $this->container->has($id) && ! $this->container->exists($id))) {
             return null;
         }
 

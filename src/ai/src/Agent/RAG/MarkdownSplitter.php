@@ -4,12 +4,22 @@ declare(strict_types=1);
 
 namespace Larmias\Ai\Agent\RAG;
 
+use function array_pop;
+use function count;
+use function explode;
+use function implode;
+use function intdiv;
+use function max;
 use function mb_strlen;
 use function mb_substr;
+use function min;
 use function preg_match;
-use function preg_match_all;
+use function preg_quote;
+use function preg_replace;
 use function preg_split;
 use function str_replace;
+use function strlen;
+use function substr;
 use function trim;
 
 /**
@@ -34,9 +44,9 @@ class MarkdownSplitter
      */
     public function split(string $content): array
     {
-        $content = trim(str_replace(["\r\n", "\r"], "\n", $content));
+        $content = $this->trimBlankLines(str_replace(["\r\n", "\r"], "\n", $content));
 
-        if ($content === '') {
+        if (trim($content) === '') {
             return [];
         }
 
@@ -48,7 +58,7 @@ class MarkdownSplitter
                     ? $section['title'] . "\n\n" . $text
                     : $text;
 
-                $chunks[] = ['title' => $section['title'], 'content' => trim($body)];
+                $chunks[] = ['title' => $section['title'], 'content' => $this->trimBlankLines($body)];
             }
         }
 
@@ -61,35 +71,78 @@ class MarkdownSplitter
      */
     protected function sections(string $content): array
     {
-        $sections = [];
+        $headings = $this->headings($content);
 
-        if (preg_match_all('/^(#{1,6})\s+(.+)$/m', $content, $matches, PREG_OFFSET_CAPTURE) === 0) {
+        if ($headings === []) {
             return [['title' => '', 'content' => $content]];
         }
 
+        // 偏移都是字节位置，下面的切片必须同样按字节进行，否则多字节文本会错位
+        $sections = [];
+        $firstOffset = $headings[0]['offset'];
+
         // 第一个标题之前的内容作为无标题小节
-        $firstOffset = $matches[0][0][1];
-
         if ($firstOffset > 0) {
-            $intro = trim(mb_substr($content, 0, $firstOffset));
+            $intro = $this->trimBlankLines(substr($content, 0, $firstOffset));
 
-            if ($intro !== '') {
+            if (trim($intro) !== '') {
                 $sections[] = ['title' => '', 'content' => $intro];
             }
         }
 
-        $count = count($matches[0]);
+        $count = count($headings);
 
         for ($i = 0; $i < $count; ++$i) {
-            $title = trim($matches[2][$i][0]);
-            $start = $matches[0][$i][1];
-            $end = $i + 1 < $count ? $matches[0][$i + 1][1] : mb_strlen($content);
-            $body = trim(mb_substr($content, $start + mb_strlen($matches[0][$i][0]), $end - $start - mb_strlen($matches[0][$i][0])));
+            $heading = $headings[$i];
+            $start = $heading['offset'];
+            $end = $i + 1 < $count ? $headings[$i + 1]['offset'] : strlen($content);
+            $length = strlen($heading['line']);
+            $body = $this->trimBlankLines(substr($content, $start + $length, $end - $start - $length));
 
-            $sections[] = ['title' => $title, 'content' => $body];
+            $sections[] = ['title' => $heading['title'], 'content' => $body];
         }
 
         return $sections;
+    }
+
+    /**
+     * 只去掉首尾空行，保留行首缩进（缩进代码块依赖它，也避免缩进的 # 被当成标题）.
+     */
+    protected function trimBlankLines(string $content): string
+    {
+        $content = preg_replace('/\A(?:[ \t]*\n)+/', '', $content) ?? $content;
+
+        return preg_replace('/(?:\n[ \t]*)+\z/', '', $content) ?? $content;
+    }
+
+    /**
+     * 逐行扫描标题，跳过围栏代码块里的 # 行.
+     *
+     * @return array<int, array{offset: int, line: string, title: string}>
+     */
+    protected function headings(string $content): array
+    {
+        $headings = [];
+        $offset = 0;
+        $fence = null;
+
+        foreach (explode("\n", $content) as $line) {
+            $length = strlen($line);
+
+            if ($fence !== null) {
+                if (preg_match('/^[ \t]*' . preg_quote($fence['char'], '/') . '{' . $fence['length'] . ',}[ \t]*$/', $line) === 1) {
+                    $fence = null;
+                }
+            } elseif (preg_match('/^[ \t]*(`{3,}|~{3,})/', $line, $match) === 1) {
+                $fence = ['char' => $match[1][0], 'length' => strlen($match[1])];
+            } elseif (preg_match('/^(#{1,6})[ \t]+(.+)$/', $line, $match) === 1) {
+                $headings[] = ['offset' => $offset, 'line' => $line, 'title' => trim($match[2])];
+            }
+
+            $offset += $length + 1;
+        }
+
+        return $headings;
     }
 
     /**
@@ -97,9 +150,9 @@ class MarkdownSplitter
      */
     protected function chunkText(string $text): array
     {
-        $text = trim($text);
+        $text = $this->trimBlankLines($text);
 
-        if ($text === '') {
+        if (trim($text) === '') {
             return [];
         }
 
@@ -125,9 +178,9 @@ class MarkdownSplitter
                 }
             }
 
-            $piece = trim($piece);
+            $piece = $this->trimBlankLines($piece);
 
-            if ($piece !== '') {
+            if (trim($piece) !== '') {
                 $chunks[] = $piece;
             }
 

@@ -28,6 +28,9 @@ class CacheMessageStore implements MessageStoreInterface
 
     private AtomicStringStoreInterface $atomic;
 
+    /**
+     * @param array<string, mixed> $config
+     */
     public function __construct(CacheInterface $cache, array $config = [])
     {
         $this->atomic = AtomicStore::from($cache);
@@ -83,6 +86,9 @@ class CacheMessageStore implements MessageStoreInterface
         });
     }
 
+    /**
+     * @return array<int, Message>
+     */
     private function messages(string $threadId, bool $active): array
     {
         $raw = $this->atomic->readAtomic($this->key($threadId));
@@ -118,6 +124,9 @@ class CacheMessageStore implements MessageStoreInterface
         } while (! $this->atomic->compareAndSwap($key, $raw, $replacement, $ttl));
     }
 
+    /**
+     * @param array<string, array{expires: int, archived: bool, data: array<string, mixed>}> $entries
+     */
     private function retention(array $entries): int
     {
         $expires = array_column($entries, 'expires');
@@ -135,6 +144,9 @@ class CacheMessageStore implements MessageStoreInterface
         return $this->prefix . ($this->agent === '' ? '' : $this->agent . ':') . md5($threadId);
     }
 
+    /**
+     * @return array{generation: string, entries: array<string, array{expires: int, archived: bool, data: array<string, mixed>}>}
+     */
     private function decode(?string $raw): array
     {
         if ($raw === null) {
@@ -143,7 +155,8 @@ class CacheMessageStore implements MessageStoreInterface
         $state = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
         $now = time();
         foreach ($state['entries'] as $id => $entry) {
-            if ($entry['expires'] !== 0 && $entry['expires'] <= $now) {
+            // 只有归档消息按写入时间过期；活跃消息是当前上下文，随缓存键的空闲时间一起过期
+            if (! empty($entry['archived']) && $entry['expires'] !== 0 && $entry['expires'] <= $now) {
                 unset($state['entries'][$id]);
             }
         }

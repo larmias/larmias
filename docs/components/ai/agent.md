@@ -257,7 +257,7 @@ $agent = Ai::agent('support');                     // 按配置从 Context 解�
             'driver' => \Larmias\Ai\Agent\Memory\CacheMessageStore::class,
             'store' => null,        // 空则使用默认缓存实例
             'prefix' => 'ai:chat:',
-            'ttl' => 604800,
+            'ttl' => 604800,        // 会话空闲过期时间（秒）；已归档的消息在写入 ttl 秒后清理
         ],
         'database' => [
             'driver' => \Larmias\Ai\Agent\Memory\DatabaseMessageStore::class,
@@ -276,7 +276,7 @@ $agent = Ai::agent('support');                     // 按配置从 Context 解�
 | `cache` | 生产默认，Redis 时天然跨机 | 依赖原子比较并交换 | File、Memory 和 Redis 驱动支持 |
 | `database` | 需要审计、按线程查询、长期留存 | 唯一键 + 自增主键 | 需先建表 |
 
-缓存驱动按线程比较并交换消息索引，消息 ID 用于去重，每条消息保留独立到期时间。自定义缓存驱动需实现 `AtomicStringStoreInterface`。
+缓存驱动按线程比较并交换消息索引，消息 ID 用于去重，每条消息保留独立到期时间。自定义缓存驱动需实现 `AtomicStringStoreInterface`。会话索引的单键 CAS 写入默认最多重试 32 次并带短随机退避，超过后抛 `AiException`。
 
 `database` 后端把消息顺序交给表主键，`(thread_id, message_id)` 唯一键保证追加幂等。建表语句随包提供（`publish/sql/ai_chat_messages.mysql.sql` 与 `ai_chat_messages.sqlite.sql`）：
 
@@ -328,7 +328,7 @@ $usage = Ai::usage('support', 'user:42');
 // ['input' => 1200, 'output' => 340, 'cached' => 0, 'reasoning' => 0, 'total' => 1540, 'messages' => 8]
 ```
 
-读历史与用量不会装配 Agent，只按 `agents.{别名}.memory` 取会话存储，因此不会创建提供者实例。
+读历史与用量不会装配 Agent，只按 `agents.{别名}.memory` 取会话存储，因此不会创建提供者实例。数据库存储实现了用量聚合接口，直接以 SQL 聚合已写入消息的 token 用量（不支持 JSON 提取时回退分块累加），不会加载整段消息对象。
 
 ### 会话列表
 
@@ -343,6 +343,7 @@ $usage = Ai::usage('support', 'user:42');
                 'enabled' => true,
                 'max' => 200,          // 最多保留多少个会话
                 'title_length' => 40,  // 标题截断长度
+                'max_retries' => 32,   // 单键 CAS 冲突时的最大重试次数
             ],
         ],
     ],
@@ -666,5 +667,6 @@ $state = Ai::submitToolResults('support', 'user:42', [
 ## 注意事项
 
 - 每次调用 `Ai::agent()` 都会新建实例，不要缓存 Agent。
+- 机器人下载媒体资源默认单文件上限 `ai.bot.download.max_bytes`（20MB，0 表示不限制），并可通过 `ai.bot.download.allowed_hosts` 配置主机白名单（支持 `*.example.com`）；配置白名单时重定向会逐跳校验目标主机。
 - Agent 节点里触发工具审批不能直接用于 Workflow；人工卡点请放在工作流层，见 [Workflow](/components/ai/workflow)。
 - 缺少提供者配置、未知存储驱动、不可恢复的审批都会抛出 `Larmias\Ai\Exceptions\AiException`。

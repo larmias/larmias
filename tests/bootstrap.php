@@ -63,9 +63,7 @@ $app = $container->make(ApplicationInterface::class, ['rootPath' => __DIR__ . DI
 $app->setRuntimePath(LARMIAS_RUNTIME_PATH);
 putenv('LARMIAS_TEST_RUNTIME_PATH=' . LARMIAS_RUNTIME_PATH);
 
-if (getenv('LARMIAS_TEST_DISCOVER') === 'true') {
-    $app->discover();
-}
+$app->discover();
 
 if (getenv('LARMIAS_TEST_ENGINE') === 'none') {
     $app->initialize();

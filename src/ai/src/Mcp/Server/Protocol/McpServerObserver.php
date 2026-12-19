@@ -68,6 +68,9 @@ class McpServerObserver
      */
     public function failure(string $method, Throwable $e): void
     {
-        $this->logger?->error(sprintf('MCP request [%s] threw %s: %s', $method, $e::class, $e->getMessage()));
+        $this->logger?->error(
+            sprintf('MCP request [%s] threw %s: %s', $method, $e::class, $e->getMessage()),
+            ['exception' => $e]
+        );
     }
 }

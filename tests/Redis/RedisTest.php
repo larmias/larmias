@@ -33,20 +33,24 @@ class RedisTest extends TestCase
         $this->assertTrue($redis->del($key) > 0);
         $redis->setex($key2, 1, $value);
         $this->assertSame($value, $redis->get($key2));
-        sleep(2);
+        usleep(1100000);
         $this->assertFalse($redis->exists($key2) > 0);
     }
 
     public function testTrans(): void
     {
         $redis = $this->getRedis();
+        $key1 = 'larmias_redis_1';
+        $key2 = 'larmias_redis_2';
+        $value1 = uniqid();
+        $value2 = uniqid();
         $redis->multi();
-        $redis->set('larmias_redis_1', uniqid());
-        $redis->set('larmias_redis_2', uniqid());
-        $redis->exec();
-        var_dump($redis->get('larmias_redis_1'));
-        var_dump($redis->get('larmias_redis_2'));
-        $this->assertTrue(true);
+        $redis->set($key1, $value1);
+        $redis->set($key2, $value2);
+        $this->assertIsArray($redis->exec());
+        $this->assertSame($value1, $redis->get($key1));
+        $this->assertSame($value2, $redis->get($key2));
+        $redis->del($key1, $key2);
     }
 
     public function testSet(): void

@@ -107,7 +107,7 @@ class McpServerObserverTest extends TestCase
             static fn (array $record): bool => $record['level'] === 'warning'
         );
 
-        $this->assertCount(6, $logger->records);
+        $this->assertCount(7, $logger->records);
         $this->assertCount(2, $warnings);
     }
 

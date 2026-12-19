@@ -32,7 +32,7 @@ trait AgentLifecycle
             $state = parent::chat($messages, $stream);
         } catch (Throwable $e) {
             // 失败的会话也要出现在线程列表里
-            $this->touchThread($title);
+            $this->safeTouchThread($title);
 
             throw $e;
         }
@@ -46,18 +46,28 @@ trait AgentLifecycle
     {
         $startedAt = microtime(true);
         $title = $this->titleOf($messages);
+        $state = null;
+        $thrown = null;
 
         try {
             $state = yield from parent::stream($messages);
+
+            return $state;
         } catch (Throwable $e) {
-            $this->touchThread($title);
+            $thrown = $e;
+            $this->safeTouchThread($title);
 
             throw $e;
+        } finally {
+            if ($state instanceof AgentState) {
+                $this->finishRun($state, $startedAt, $title);
+            } elseif ($thrown === null) {
+                // 消费方提前停止迭代（例如 SSE 客户端断开）时生成器被销毁，拿不到最终状态；
+                // 至少要记下线程活跃时间，否则这条会话不会出现在会话列表里。
+                // 收尾失败不能从生成器销毁点冒泡，否则会打断调用方的清理流程
+                $this->safeTouchThread($title);
+            }
         }
-
-        $this->finishRun($state, $startedAt, $title);
-
-        return $state;
     }
 
     /**
@@ -76,7 +86,7 @@ trait AgentLifecycle
         try {
             $state = $this->run(ExecutionRequest::start($event));
         } catch (Throwable $e) {
-            $this->touchThread($title);
+            $this->safeTouchThread($title);
 
             throw $e;
         }
@@ -113,6 +123,18 @@ trait AgentLifecycle
 
         if ($threadId !== null) {
             $this->threadIndex?->touch($threadId, $title ?? '');
+        }
+    }
+
+    /**
+     * 忽略线程活跃记录失败，避免收尾异常覆盖原异常或打断生成器销毁流程.
+     */
+    protected function safeTouchThread(?string $title = null): void
+    {
+        try {
+            $this->touchThread($title);
+        } catch (Throwable) {
+            // 索引属于观测数据，写入失败不能影响主流程
         }
     }
 

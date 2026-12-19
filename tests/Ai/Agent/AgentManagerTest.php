@@ -60,6 +60,7 @@ use stdClass;
 
 use function array_column;
 use function bin2hex;
+use function gc_collect_cycles;
 use function random_bytes;
 
 #[Group('unit')]
@@ -166,7 +167,6 @@ class AgentManagerTest extends TestCase
         $agent = $this->manager()->make('sample', 'thread-1');
 
         $method = new ReflectionMethod($agent, 'newState');
-        $method->setAccessible(true);
 
         // 容器会把 WorkflowState 注入构造函数，装配时需纠正为 AgentState
         $this->assertInstanceOf(AgentState::class, $method->invoke($agent));
@@ -313,6 +313,18 @@ class AgentManagerTest extends TestCase
         iterator_to_array($manager->stream('sample', 'hello', 'stream-thread'));
 
         self::assertCount(1, $dispatcher->of(AgentRunFinished::class));
+    }
+
+    public function testAbandonedStreamStillRecordsThreadActivity(): void
+    {
+        $manager = $this->manager($this->indexedConfig());
+        $stream = $manager->stream('sample', 'early-stop', 'stream-break');
+
+        $stream->current();
+        unset($stream);
+        gc_collect_cycles();
+
+        self::assertSame(['stream-break'], array_column($manager->threads('sample'), 'id'));
     }
 
     public function testStructuredDispatchesRunFinishedEvent(): void

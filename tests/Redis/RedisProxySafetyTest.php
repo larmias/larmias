@@ -9,6 +9,7 @@ use Larmias\Contracts\ConfigInterface;
 use Larmias\Contracts\ContextInterface;
 use Larmias\Contracts\Redis\ConnectionInterface;
 use Larmias\Contracts\Redis\RedisFactoryInterface;
+use Larmias\Redis\Pool\RedisConnection;
 use Larmias\Redis\Providers\RedisServiceProvider;
 use Larmias\Redis\RedisFactory;
 use Larmias\Redis\RedisProxy;
@@ -151,9 +152,36 @@ class RedisProxySafetyTest extends TestCase
             $proxy->watch('larmias:safety:binding');
 
             $contextKey = 'redis.connections.' . $name;
-            $this->assertTrue($context->has($contextKey), 'watch 后连接应绑定在上下文中');
+            $this->assertInstanceOf(RedisConnection::class, $context->get($contextKey), 'watch 后连接应绑定在上下文中');
             $this->assertInstanceOf(Redis::class, $context->get($contextKey)->getRaw());
         });
+    }
+
+    /**
+     * PHP 8.5 下 SplObjectStorage::attach()/detach() 已废弃，协程命令路径不能再触发 E_DEPRECATED。
+     */
+    public function testNoDeprecatedNotificationsDuringCoroutineCommands(): void
+    {
+        $proxy = $this->prepareProxy('safety_deprecations');
+        $deprecations = [];
+        set_error_handler(static function (int $errno, string $errstr) use (&$deprecations): bool {
+            if ($errno === E_DEPRECATED) {
+                $deprecations[] = $errstr;
+                return true;
+            }
+            return false;
+        }, E_DEPRECATED);
+        try {
+            $this->runInCoroutine(function () use ($proxy): void {
+                for ($i = 0; $i < 20; ++$i) {
+                    $this->assertTrue($proxy->ping());
+                }
+            });
+        } finally {
+            restore_error_handler();
+        }
+
+        $this->assertSame([], $deprecations);
     }
 
     /**

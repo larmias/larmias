@@ -15,6 +15,7 @@ use LarmiasTest\Ai\Mcp\Server\Fixtures\EchoTool;
 use LarmiasTest\TestCase;
 use PHPUnit\Framework\Attributes\Group;
 
+use function count;
 use function explode;
 use function fclose;
 use function fopen;
@@ -71,7 +72,50 @@ class StdioServerTest extends TestCase
         fclose($output);
     }
 
-    protected function protocol(): McpProtocol
+    public function testServeReusesSessionWhenSessionCheckEnabled(): void
+    {
+        $store = new class(60) extends ArraySessionStore {
+            public function size(): int
+            {
+                return count($this->sessions);
+            }
+        };
+        $input = fopen('php://temp', 'w+');
+        $output = fopen('php://temp', 'w+');
+
+        fwrite($input, json_encode([
+            'jsonrpc' => '2.0',
+            'id' => 1,
+            'method' => 'initialize',
+            'params' => ['protocolVersion' => '2025-06-18'],
+        ], JSON_THROW_ON_ERROR) . "\n");
+
+        fwrite($input, json_encode([
+            'jsonrpc' => '2.0',
+            'id' => 2,
+            'method' => 'tools/list',
+            'params' => [],
+        ], JSON_THROW_ON_ERROR) . "\n");
+
+        rewind($input);
+
+        (new StdioServer($this->protocol(true, $store)))->serve($input, $output);
+
+        rewind($output);
+        $lines = explode("\n", trim((string) stream_get_contents($output)));
+        $list = json_decode($lines[1], true, 512, JSON_THROW_ON_ERROR);
+
+        $this->assertCount(2, $lines);
+        $this->assertArrayHasKey('result', $list);
+        $this->assertSame('echo', $list['result']['tools'][0]['name']);
+        // 连接结束后清理会话，共享缓存里不会留下垃圾
+        $this->assertSame(0, $store->size());
+
+        fclose($input);
+        fclose($output);
+    }
+
+    protected function protocol(bool $sessionEnabled = false, ?ArraySessionStore $store = null): McpProtocol
     {
         $container = new Container();
         $tools = new ToolRegistry($container);
@@ -81,8 +125,8 @@ class StdioServerTest extends TestCase
             $tools,
             new ResourceRegistry($container),
             new PromptRegistry($container),
-            new ArraySessionStore(60),
-            false,
+            $store ?? new ArraySessionStore(60),
+            $sessionEnabled,
             ['name' => 'test', 'version' => '1.0.0'],
             ['2025-06-18']
         );

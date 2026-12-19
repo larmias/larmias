@@ -111,6 +111,9 @@ class McpProtocol
         $this->subscriptions = $subscriptions ?? new SubscriptionRegistry();
         $this->clientRequests = $clientRequests ?? new ServerRequestRegistry();
         $this->observer = $observer ?? new McpServerObserver();
+
+        // page_size 配成 0 或负数会让 nextCursor 停在原地，客户端无限翻页
+        $this->pageSize = max(1, $this->pageSize);
     }
 
     /**
@@ -139,38 +142,6 @@ class McpProtocol
         }
 
         return $result;
-    }
-
-    /**
-     * @param array<int, mixed> $messages
-     * @return array{payload: null|array<array-key, mixed>, session: null|McpSession}
-     */
-    protected function handleBatch(array $messages, ?string $sessionId, ?NotificationSenderInterface $sender): array
-    {
-        if ($messages === []) {
-            return ['payload' => $this->error(null, ErrorCode::INVALID_REQUEST, 'Invalid JSON-RPC request.'), 'session' => null];
-        }
-
-        $payloads = [];
-        $session = null;
-
-        foreach ($messages as $message) {
-            if (! is_array($message) || array_is_list($message)) {
-                $payloads[] = $this->error(null, ErrorCode::INVALID_REQUEST, 'Invalid JSON-RPC request.');
-
-                continue;
-            }
-
-            $result = $this->handle($message, $sessionId, $sender);
-
-            if ($result['payload'] !== null) {
-                $payloads[] = $result['payload'];
-            }
-
-            $session ??= $result['session'];
-        }
-
-        return ['payload' => $payloads === [] ? null : $payloads, 'session' => $session];
     }
 
     public function endSession(?string $sessionId): void
@@ -256,27 +227,6 @@ class McpProtocol
     }
 
     /**
-     * 会话设置的级别低于消息级别时丢弃该消息。
-     */
-    protected function levelAllowed(string $sessionId, string $level): bool
-    {
-        $configured = $this->loggingLevels[$sessionId] ?? null;
-
-        if ($configured === null) {
-            return true;
-        }
-
-        $configuredRank = array_search($configured, self::LOG_LEVELS, true);
-        $levelRank = array_search($level, self::LOG_LEVELS, true);
-
-        if ($configuredRank === false || $levelRank === false) {
-            return true;
-        }
-
-        return $levelRank >= $configuredRank;
-    }
-
-    /**
      * 某个会话当前的日志级别，未设置时为 null。
      */
     public function loggingLevel(?string $sessionId = null): ?string
@@ -298,6 +248,59 @@ class McpProtocol
     }
 
     /**
+     * 会话设置的级别低于消息级别时丢弃该消息。
+     */
+    protected function levelAllowed(string $sessionId, string $level): bool
+    {
+        $configured = $this->loggingLevels[$sessionId] ?? null;
+
+        if ($configured === null) {
+            return true;
+        }
+
+        $configuredRank = array_search($configured, self::LOG_LEVELS, true);
+        $levelRank = array_search($level, self::LOG_LEVELS, true);
+
+        if ($configuredRank === false || $levelRank === false) {
+            return true;
+        }
+
+        return $levelRank >= $configuredRank;
+    }
+
+    /**
+     * @param array<int, mixed> $messages
+     * @return array{payload: null|array<array-key, mixed>, session: null|McpSession}
+     */
+    protected function handleBatch(array $messages, ?string $sessionId, ?NotificationSenderInterface $sender): array
+    {
+        if ($messages === []) {
+            return ['payload' => $this->error(null, ErrorCode::INVALID_REQUEST, 'Invalid JSON-RPC request.'), 'session' => null];
+        }
+
+        $payloads = [];
+        $session = null;
+
+        foreach ($messages as $message) {
+            if (! is_array($message) || array_is_list($message)) {
+                $payloads[] = $this->error(null, ErrorCode::INVALID_REQUEST, 'Invalid JSON-RPC request.');
+
+                continue;
+            }
+
+            $result = $this->handle($message, $sessionId, $sender);
+
+            if ($result['payload'] !== null) {
+                $payloads[] = $result['payload'];
+            }
+
+            $session ??= $result['session'];
+        }
+
+        return ['payload' => $payloads === [] ? null : $payloads, 'session' => $session];
+    }
+
+    /**
      * @param array<string, mixed> $message
      * @return array{payload: null|array<string, mixed>, session: null|McpSession}
      */
@@ -310,8 +313,8 @@ class McpProtocol
         $method = $message['method'] ?? null;
         $hasId = array_key_exists('id', $message);
 
-        // 客户端对服务端反向请求的响应：只有 id 与 result/error，没有 method
-        if ($method === null && $hasId && (isset($message['result']) || isset($message['error']))) {
+        // 客户端对服务端反向请求的响应：只有 id 与 result/error，没有 method（result 为 null 也是合法响应）
+        if ($method === null && $hasId && (array_key_exists('result', $message) || array_key_exists('error', $message))) {
             $this->clientRequests->resolve($id, $message, $sessionId);
 
             return ['payload' => null, 'session' => null];
@@ -373,6 +376,7 @@ class McpProtocol
                     ErrorCode::INVALID_PARAMS,
                     ErrorCode::RESOURCE_NOT_FOUND,
                     ErrorCode::RESPONSE_TOO_LARGE,
+                    ErrorCode::SESSION_LIMIT,
                 ], true)
                 ? $e->getCode()
                 : ErrorCode::INTERNAL_ERROR;
@@ -806,6 +810,8 @@ class McpProtocol
             return $payload;
         } catch (Throwable $e) {
             $this->observer->tool($name, microtime(true) - $startedAt, true);
+            // 异常原文可能带 SQL、路径等信息，只进日志
+            $this->observer->failure('tools/call ' . $name, $e);
 
             // 工具执行失败交给模型恢复，不升级成协议错误
             return $this->normalize(ToolResult::error($e->getMessage()));
@@ -932,8 +938,9 @@ class McpProtocol
         if ($method === 'notifications/cancelled') {
             $requestId = $params['requestId'] ?? null;
 
-            if ((is_int($requestId) || is_string($requestId)) && $this->cancellations !== null) {
-                $this->cancellations->cancel(($sessionId ?? '') . ':' . (string) $requestId);
+            // 非法的 requestId 不进入取消表：键会被原样保存，长度必须有上限
+            if (is_int($requestId) || (is_string($requestId) && $requestId !== '' && strlen($requestId) <= 128)) {
+                $this->cancellations?->cancel(($sessionId ?? '') . ':' . (string) $requestId);
             }
 
             return;

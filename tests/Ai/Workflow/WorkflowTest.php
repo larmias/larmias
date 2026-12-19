@@ -11,7 +11,9 @@ use Larmias\Ai\Exceptions\AiException;
 use Larmias\Ai\Workflow\Contracts\WorkflowAutoResumeInterface;
 use Larmias\Ai\Workflow\Contracts\WorkflowManagerInterface;
 use Larmias\Ai\Workflow\Middleware\RetryMiddleware;
+use Larmias\Ai\Workflow\Nodes\AgentNode;
 use Larmias\Ai\Workflow\Nodes\ParallelNode;
+use Larmias\Ai\Workflow\Workflow;
 use Larmias\Ai\Workflow\WorkflowManager;
 use Larmias\Ai\Workflow\WorkflowTimer;
 use Larmias\Cache\Cache;
@@ -62,10 +64,13 @@ use NeuronAI\Agent\Interrupt\ApprovalRequest;
 use NeuronAI\Chat\Messages\Stream\Chunks\TextChunk;
 use NeuronAI\Exceptions\WorkflowException;
 use NeuronAI\Workflow\Events\ParallelEvent;
+use NeuronAI\Workflow\Events\StartEvent;
+use NeuronAI\Workflow\Events\StopEvent;
 use NeuronAI\Workflow\Executor\SequentialBranchRunner;
 use NeuronAI\Workflow\Interrupt\SleepUntilRequest;
 use NeuronAI\Workflow\Interrupt\WaitForEventRequest;
 use NeuronAI\Workflow\Persistence\InMemoryPersistence;
+use NeuronAI\Workflow\WorkflowState;
 use NeuronAI\Workflow\WorkflowStatus;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -154,6 +159,36 @@ class WorkflowTest extends TestCase
         $this->assertSame('run-1:writer', $agents->made[1]['thread']);
     }
 
+    public function testAgentNodeAppendsInstructionToAgentInstructions(): void
+    {
+        $agents = new FakeAgentManager();
+        $container = $this->container([], $agents);
+        ApplicationContext::setContainer($container);
+
+        $workflow = new class extends Workflow {
+            protected function nodes(): array
+            {
+                return [
+                    new class('researcher', '只输出中文') extends AgentNode {
+                        public function __invoke(StartEvent $event, WorkflowState $state): StopEvent
+                        {
+                            $this->runAgent($event, $state);
+
+                            return new StopEvent();
+                        }
+                    },
+                ];
+            }
+        };
+        $workflow->setWorkflowId('instruction-1');
+        $workflow->setPersistence(new InMemoryPersistence());
+
+        $workflow->start(['input' => '主题']);
+
+        $instructions = $agents->made[0]['agent']->getInstructions()->getContent();
+        $this->assertStringContainsString('只输出中文', (string) $instructions);
+    }
+
     public function testDownstreamAgentReceivesUpstreamEvent(): void
     {
         $agents = new FakeAgentManager();
@@ -194,6 +229,16 @@ class WorkflowTest extends TestCase
 
         $this->assertNotEmpty($workflow->getWorkflowId());
         $this->assertStringStartsWith('wf-', (string) $workflow->getWorkflowId());
+    }
+
+    public function testManagerResolvesSettingsByWorkflowClass(): void
+    {
+        $container = $this->container(['report' => ['class' => TextWorkflow::class]]);
+
+        $workflow = $this->manager($container)->make(TextWorkflow::class, 'run-class');
+
+        $this->assertInstanceOf(TextWorkflow::class, $workflow);
+        $this->assertSame('report', $workflow->getDefinitionName());
     }
 
     public function testRetryReusesCompletedSteps(): void

@@ -8,6 +8,7 @@ use Generator;
 use Larmias\Ai\Agent\Contracts\AgentInterface;
 use Larmias\Ai\Agent\Contracts\AgentManagerInterface;
 use Larmias\Ai\Agent\Events\AgentRunFinished;
+use Larmias\Ai\Agent\Memory\MessageUsageStoreInterface;
 use Larmias\Ai\Agent\Memory\StoreFactory;
 use Larmias\Ai\Agent\Memory\ThreadIndexInterface;
 use Larmias\Ai\Agent\Persistence\PersistenceFactory;
@@ -234,9 +235,15 @@ class AgentManager implements AgentManagerInterface
      */
     public function usage(string $name, string $threadId): array
     {
+        $store = $this->store($name);
+
+        if ($store instanceof MessageUsageStoreInterface) {
+            return $store->usage($threadId);
+        }
+
         $usage = ['input' => 0, 'output' => 0, 'cached' => 0, 'reasoning' => 0, 'total' => 0, 'messages' => 0];
 
-        foreach ($this->history($name, $threadId) as $message) {
+        foreach ($store->loadAll($threadId) as $message) {
             ++$usage['messages'];
 
             $item = $message->getUsage();
@@ -543,7 +550,7 @@ class AgentManager implements AgentManagerInterface
 
     protected function context(): ?ContextInterface
     {
-        if (! $this->container->has(ContextInterface::class)) {
+        if (! $this->container->has(ContextInterface::class) && ! $this->container->exists(ContextInterface::class)) {
             return null;
         }
 

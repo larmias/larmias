@@ -16,6 +16,7 @@ use PHPUnit\Framework\TestCase;
 
 use function mb_strlen;
 use function sprintf;
+use function str_repeat;
 
 #[Group('unit')]
 /**
@@ -90,9 +91,40 @@ class ToolTruncationTest extends TestCase
         self::assertInstanceOf(TruncatingTool::class, $tools[1]);
     }
 
+    public function testTruncationResultIsCachedUntilInnerResultChanges(): void
+    {
+        $inner = new LongResultTool();
+        $inner->execute();
+        $tool = new CountingTruncatingTool($inner, 10);
+
+        $first = $tool->getResult();
+        $second = $tool->getResult();
+
+        self::assertSame($first, $second);
+        self::assertSame(1, $tool->calls);
+
+        $inner->setResult(str_repeat('x', 30));
+        $third = $tool->getResult();
+
+        self::assertSame(2, $tool->calls);
+        self::assertStringContainsString('[truncated 20 chars]', $third);
+    }
+
     protected function config(int $maxChars): Config
     {
         return new Config(['ai' => ['tools' => ['result_max_chars' => $maxChars]]]);
+    }
+}
+
+class CountingTruncatingTool extends TruncatingTool
+{
+    public int $calls = 0;
+
+    protected function truncate(string $result): string
+    {
+        ++$this->calls;
+
+        return parent::truncate($result);
     }
 }
 

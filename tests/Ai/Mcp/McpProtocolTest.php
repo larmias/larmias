@@ -173,7 +173,28 @@ class McpProtocolTest extends TestCase
         $this->assertSame(ErrorCode::SESSION_NOT_FOUND, $after['payload']['error']['code']);
     }
 
-    protected function protocol(int $pageSize = 50, bool $sessionEnabled = false): McpProtocol
+    public function testZeroPageSizeStillPaginates(): void
+    {
+        $protocol = $this->protocol(0);
+
+        $first = $protocol->handle($this->request('tools/list'));
+
+        $this->assertCount(1, $first['payload']['result']['tools']);
+        $this->assertSame('1', $first['payload']['result']['nextCursor']);
+    }
+
+    public function testInitializeRejectsSessionWhenStoreIsFull(): void
+    {
+        $protocol = $this->protocol(50, false, new ArraySessionStore(60, 1));
+
+        $first = $protocol->handle($this->request('initialize', ['protocolVersion' => '2025-06-18'], 1));
+        $second = $protocol->handle($this->request('initialize', ['protocolVersion' => '2025-06-18'], 2));
+
+        $this->assertNotNull($first['session']);
+        $this->assertSame(ErrorCode::SESSION_LIMIT, $second['payload']['error']['code']);
+    }
+
+    protected function protocol(int $pageSize = 50, bool $sessionEnabled = false, ?ArraySessionStore $store = null): McpProtocol
     {
         $registry = new ToolRegistry(new Container());
         $registry->registerClass(EchoTool::class);
@@ -183,7 +204,7 @@ class McpProtocolTest extends TestCase
             $registry,
             new ResourceRegistry(new Container()),
             new PromptRegistry(new Container()),
-            new ArraySessionStore(60),
+            $store ?? new ArraySessionStore(60),
             $sessionEnabled,
             ['name' => 'test', 'version' => '1.0.0'],
             ['2025-06-18', '2024-11-05'],

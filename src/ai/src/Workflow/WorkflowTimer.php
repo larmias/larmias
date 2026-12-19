@@ -14,9 +14,11 @@ use NeuronAI\Workflow\Interrupt\InterruptRequest;
 use NeuronAI\Workflow\Interrupt\SleepUntilRequest;
 use NeuronAI\Workflow\Interrupt\WaitForEventRequest;
 use NeuronAI\Workflow\WorkflowState;
+use Psr\Log\LoggerInterface;
 use Throwable;
 
 use function max;
+use function sprintf;
 use function time;
 
 /**
@@ -141,9 +143,14 @@ class WorkflowTimer implements WorkflowAutoResumeInterface
 
             $manager->resume($name, null, $runId);
             unset($this->attempts[$runId]);
-        } catch (Throwable) {
+        } catch (Throwable $e) {
             // 运行已不存在或已被其他 worker 推进时无需重试；其余失败必须重新排程，
             // 否则运行开头的 cancel() 已经摘掉定时器，一次失败就永久失去自动恢复
+            $this->logger()?->warning(
+                sprintf('Workflow [%s] run [%s] auto resume failed: %s', $name, $runId, $e->getMessage()),
+                ['exception' => $e]
+            );
+
             $this->reschedule($name, $runId);
         }
     }
@@ -156,6 +163,14 @@ class WorkflowTimer implements WorkflowAutoResumeInterface
         $attempt = ($this->attempts[$runId] ?? 0) + 1;
 
         if ($attempt > self::MAX_ATTEMPTS) {
+            unset($this->attempts[$runId]);
+            $this->logger()?->error(sprintf(
+                'Workflow [%s] run [%s] auto resume abandoned after %d attempts.',
+                $name,
+                $runId,
+                self::MAX_ATTEMPTS
+            ));
+
             return;
         }
 
@@ -184,7 +199,11 @@ class WorkflowTimer implements WorkflowAutoResumeInterface
 
                 $this->resume($name, $runId);
             });
-        } catch (Throwable) {
+        } catch (Throwable $e) {
+            $this->logger()?->warning(
+                sprintf('Workflow [%s] run [%s] auto reschedule failed: %s', $name, $runId, $e->getMessage()),
+                ['exception' => $e]
+            );
         }
     }
 
@@ -234,5 +253,16 @@ class WorkflowTimer implements WorkflowAutoResumeInterface
     protected function available(string $abstract): bool
     {
         return $this->container->has($abstract) || $this->container->exists($abstract);
+    }
+
+    protected function logger(): ?LoggerInterface
+    {
+        if (! $this->available(LoggerInterface::class)) {
+            return null;
+        }
+
+        $logger = $this->container->get(LoggerInterface::class);
+
+        return $logger instanceof LoggerInterface ? $logger : null;
     }
 }

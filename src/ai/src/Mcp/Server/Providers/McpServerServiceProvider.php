@@ -45,6 +45,7 @@ use Throwable;
 
 use function is_array;
 use function is_string;
+use function max;
 use function register_shutdown_function;
 
 /**
@@ -74,7 +75,10 @@ class McpServerServiceProvider extends ServiceProvider
                     $ttl = (int) $config->get('ai.mcp.server.session.ttl', 1800);
 
                     if ((string) $config->get('ai.mcp.server.session.driver', 'none') !== 'cache') {
-                        return new ArraySessionStore($ttl);
+                        return new ArraySessionStore(
+                            $ttl,
+                            max(1, (int) $config->get('ai.mcp.server.session.max', 10000))
+                        );
                     }
 
                     $store = $config->get('ai.mcp.server.session.store');

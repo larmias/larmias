@@ -89,6 +89,86 @@ class FileDownloaderTest extends TestCase
         $downloader->download('https://example.com/media', base64_encode(random_bytes(32)));
     }
 
+    public function testFetchRejectsHostOutsideWhitelist(): void
+    {
+        $downloader = new FileDownloader($this->client(new Response(200, [], 'ok')), allowedHosts: ['files.example.com']);
+
+        $this->expectException(BotException::class);
+        $this->expectExceptionMessage('不在白名单');
+
+        $downloader->fetch('https://evil.example.net/media');
+    }
+
+    public function testFetchAcceptsWildcardHostAndRejectsApex(): void
+    {
+        $downloader = new FileDownloader(
+            $this->client(new Response(200, [], 'ok')),
+            allowedHosts: ['*.example.com']
+        );
+
+        self::assertSame('ok', $downloader->fetch('https://cdn.example.com/media')['content']);
+
+        $this->expectException(BotException::class);
+        $this->expectExceptionMessage('不在白名单');
+        $downloader->fetch('https://example.com/media');
+    }
+
+    public function testFetchRejectsBodyExceedingMaxBytes(): void
+    {
+        $downloader = new FileDownloader($this->client(new Response(200, [], '1234567890')), maxBytes: 5);
+
+        $this->expectException(BotException::class);
+        $this->expectExceptionMessage('过大');
+
+        $downloader->fetch('https://example.com/media');
+    }
+
+    public function testFetchRejectsContentLengthExceedingMaxBytes(): void
+    {
+        $downloader = new FileDownloader(
+            $this->client(new Response(200, ['Content-Length' => '100'], 'ok')),
+            maxBytes: 10
+        );
+
+        $this->expectException(BotException::class);
+        $this->expectExceptionMessage('过大');
+
+        $downloader->fetch('https://example.com/media');
+    }
+
+    public function testFetchRejectsRedirectToHostOutsideWhitelist(): void
+    {
+        $client = $this->createMock(HttpClient::class);
+        $client->expects($this->once())->method('get')->willReturn(
+            new Response(302, ['Location' => 'https://evil.example.net/file'], '')
+        );
+        $downloader = new FileDownloader($client, allowedHosts: ['allowed.example.com']);
+
+        $this->expectException(BotException::class);
+        $this->expectExceptionMessage('不在白名单');
+
+        $downloader->fetch('https://allowed.example.com/start');
+    }
+
+    public function testFetchFollowsRedirectWithinWhitelist(): void
+    {
+        $client = $this->createMock(HttpClient::class);
+        $client->expects($this->exactly(2))->method('get')->willReturnCallback(
+            static function (string $url, array $options): Response {
+                if ($url === 'https://allowed.example.com/start') {
+                    self::assertFalse($options['allow_redirects']);
+
+                    return new Response(302, ['Location' => '/files/media'], '');
+                }
+
+                return new Response(200, [], 'final');
+            }
+        );
+        $downloader = new FileDownloader($client, allowedHosts: ['allowed.example.com']);
+
+        self::assertSame('final', $downloader->fetch('https://allowed.example.com/start')['content']);
+    }
+
     private function client(Response $response): HttpClient
     {
         $client = $this->createMock(HttpClient::class);

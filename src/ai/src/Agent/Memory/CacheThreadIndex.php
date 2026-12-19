@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larmias\Ai\Agent\Memory;
 
+use Larmias\Ai\Exceptions\AiException;
 use Larmias\Contracts\Cache\AtomicStringStoreInterface;
 use Larmias\Contracts\CacheInterface;
 
@@ -15,8 +16,12 @@ use function json_decode;
 use function json_encode;
 use function max;
 use function mb_substr;
+use function min;
+use function random_int;
+use function sprintf;
 use function time;
 use function uasort;
+use function usleep;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -33,11 +38,15 @@ class CacheThreadIndex implements ThreadIndexInterface
 
     public const DEFAULT_TITLE_LENGTH = 40;
 
+    public const DEFAULT_MAX_RETRIES = 32;
+
     protected string $prefix;
 
     protected int $max;
 
     protected int $titleLength;
+
+    protected int $maxRetries;
 
     protected int $ttl;
 
@@ -54,6 +63,7 @@ class CacheThreadIndex implements ThreadIndexInterface
         $this->prefix = (string) ($config['prefix'] ?? self::DEFAULT_PREFIX);
         $this->max = max(1, (int) ($config['max'] ?? self::DEFAULT_MAX));
         $this->titleLength = max(1, (int) ($config['title_length'] ?? self::DEFAULT_TITLE_LENGTH));
+        $this->maxRetries = max(1, (int) ($config['max_retries'] ?? self::DEFAULT_MAX_RETRIES));
         $this->ttl = (int) ($config['ttl'] ?? 0);
         $this->agent = (string) ($config['agent'] ?? '');
     }
@@ -62,8 +72,9 @@ class CacheThreadIndex implements ThreadIndexInterface
     {
         $key = $this->key();
         $now = time();
+        $attempt = 0;
 
-        do {
+        while (true) {
             $raw = $this->atomic->readAtomic($key);
             $threads = $this->decode($raw);
             $updated = $this->touched($threads, $threadId, $title, $now);
@@ -72,14 +83,29 @@ class CacheThreadIndex implements ThreadIndexInterface
             if ($updated === $threads && $this->ttl <= 0) {
                 return;
             }
-        } while (! $this->atomic->compareAndSwap($key, $raw, json_encode($updated, JSON_THROW_ON_ERROR), $this->ttl));
+
+            if ($this->atomic->compareAndSwap($key, $raw, json_encode($updated, JSON_THROW_ON_ERROR), $this->ttl)) {
+                return;
+            }
+
+            if (++$attempt >= $this->maxRetries) {
+                throw new AiException(sprintf(
+                    'Cache thread index [%s] could not be updated after %d attempts.',
+                    $this->prefix,
+                    $this->maxRetries
+                ));
+            }
+
+            $this->backoff($attempt);
+        }
     }
 
     public function forget(string $threadId): void
     {
         $key = $this->key();
+        $attempt = 0;
 
-        do {
+        while (true) {
             $raw = $this->atomic->readAtomic($key);
             $threads = $this->decode($raw);
 
@@ -88,7 +114,21 @@ class CacheThreadIndex implements ThreadIndexInterface
             }
 
             unset($threads[$threadId]);
-        } while (! $this->atomic->compareAndSwap($key, $raw, json_encode($threads, JSON_THROW_ON_ERROR), $this->ttl));
+
+            if ($this->atomic->compareAndSwap($key, $raw, json_encode($threads, JSON_THROW_ON_ERROR), $this->ttl)) {
+                return;
+            }
+
+            if (++$attempt >= $this->maxRetries) {
+                throw new AiException(sprintf(
+                    'Cache thread index [%s] could not be removed after %d attempts.',
+                    $this->prefix,
+                    $this->maxRetries
+                ));
+            }
+
+            $this->backoff($attempt);
+        }
     }
 
     public function all(?int $limit = null): array
@@ -108,6 +148,14 @@ class CacheThreadIndex implements ThreadIndexInterface
         }
 
         return $items;
+    }
+
+    /**
+     * CAS 冲突后的短随机退避，避免多个 worker 同步重试.
+     */
+    protected function backoff(int $attempt): void
+    {
+        usleep(random_int(0, min(2000, $attempt * 100)));
     }
 
     /**

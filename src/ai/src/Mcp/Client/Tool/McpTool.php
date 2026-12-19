@@ -64,7 +64,6 @@ class McpTool extends Tool
         string $name,
         ?string $description = null,
         array $annotations = [],
-        protected bool $required = true,
         protected ?McpObserver $observer = null,
     ) {
         $this->client = $client;
@@ -106,10 +105,7 @@ class McpTool extends Tool
 
             $this->observer?->tool($this->server, $tool, $arguments, microtime(true) - $startedAt, null, $e);
 
-            if ($this->required) {
-                throw $e;
-            }
-
+            // 调用失败统一转成工具错误交给模型恢复，服务级 required 只影响 tools/list
             return ToolOutput::error(sprintf(
                 'MCP server [%s] tool [%s] failed: %s',
                 $this->server,
@@ -131,10 +127,6 @@ class McpTool extends Tool
         } catch (Throwable $e) {
             // 内容块解析失败按工具错误处理，可选服务同样降级
             $this->observer?->tool($this->server, $tool, $arguments, microtime(true) - $startedAt, null, $e);
-
-            if ($this->required) {
-                throw $e;
-            }
 
             return ToolOutput::error(sprintf(
                 'MCP server [%s] tool [%s] returned malformed content: %s',

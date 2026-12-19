@@ -26,10 +26,15 @@ use PHPUnit\Framework\TestCase;
 
 use function array_column;
 use function bin2hex;
+use function defined;
 use function explode;
 use function file_get_contents;
+use function is_file;
+use function random_bytes;
 use function sort;
+use function sys_get_temp_dir;
 use function trim;
+use function unlink;
 
 #[Group('unit')]
 /**
@@ -38,6 +43,32 @@ use function trim;
  */
 class DatabaseThreadIndexTest extends TestCase
 {
+    /**
+     * @var array<int, string>
+     */
+    protected array $files = [];
+
+    /**
+     * @var array<int, DbManager>
+     */
+    protected array $dbs = [];
+
+    protected function tearDown(): void
+    {
+        foreach ($this->dbs as $db) {
+            $db->connection()->close();
+        }
+
+        foreach ($this->files as $file) {
+            if (is_file($file)) {
+                unlink($file);
+            }
+        }
+
+        $this->files = [];
+        $this->dbs = [];
+    }
+
     public function testAllAggregatesThreadsFromMessages(): void
     {
         $factory = $this->factory();
@@ -71,6 +102,7 @@ class DatabaseThreadIndexTest extends TestCase
     {
         $dir = defined('LARMIAS_RUNTIME_PATH') ? LARMIAS_RUNTIME_PATH : sys_get_temp_dir();
         $file = $dir . '/larmias-ai-threads-' . bin2hex(random_bytes(6)) . '.db';
+        $this->files[] = $file;
         $container = new Container();
         $container->bind(ContextInterface::class, new ArrayContext());
         $container->bind(TimerInterface::class, new NullTimer());
@@ -85,6 +117,7 @@ class DatabaseThreadIndexTest extends TestCase
                 'sqlite' => ['type' => 'sqlite', 'database' => $file, 'prefix' => ''],
             ],
         ]);
+        $this->dbs[] = $db;
         $db->setEventDispatcher(new EventDispatcher(new ListenerProvider()));
 
         $schema = (string) file_get_contents(dirname(__DIR__, 3) . '/src/ai/publish/sql/ai_chat_messages.sqlite.sql');

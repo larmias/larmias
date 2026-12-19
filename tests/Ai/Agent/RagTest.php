@@ -87,6 +87,27 @@ class RagTest extends TestCase
         $this->assertSame('安装', $chunks[1]['title']);
     }
 
+    public function testSplitterSkipsHeadingsInsideCodeFences(): void
+    {
+        $splitter = new MarkdownSplitter(400, 20);
+        $chunks = $splitter->split("# 示例\n\n```bash\n# 这是注释\ncomposer install\n```\n\n## 下一节\n\n正文");
+        $titles = array_column($chunks, 'title');
+
+        $this->assertSame(['示例', '下一节'], $titles);
+        $this->assertStringContainsString('# 这是注释', $chunks[0]['content']);
+        $this->assertStringContainsString('正文', $chunks[1]['content']);
+        $this->assertStringNotContainsString('# 这是注释', $chunks[1]['content']);
+    }
+
+    public function testSplitterDoesNotTreatIndentedLeadingCodeAsHeading(): void
+    {
+        $splitter = new MarkdownSplitter(400, 20);
+        $chunks = $splitter->split("    # 注释\n    echo 1\n\n# 真正标题\n\n正文");
+
+        $this->assertSame(['', '真正标题'], array_column($chunks, 'title'));
+        $this->assertStringStartsWith('    # 注释', $chunks[0]['content']);
+    }
+
     public function testIndexerIndexesAndSkipsUnchanged(): void
     {
         $this->write('guide/install.md', "# 安装\n\n执行 composer install。");
@@ -121,6 +142,68 @@ class RagTest extends TestCase
 
         $this->assertSame(1, $stats['indexed']);
         $this->assertSame($before, $this->countChunks($indexer));
+    }
+
+    public function testIndexerRemovesDeletedSources(): void
+    {
+        $this->write('a.md', "# 协程\n\n协程是用户态的轻量线程。");
+        $this->write('b.md', "# 缓存\n\n缓存使用文件或 Redis 存储会话。");
+
+        $indexer = $this->indexer();
+        $indexer->indexDirectory($this->dir);
+        $this->assertSame(2, $this->countChunks($indexer));
+
+        unlink($this->dir . '/a.md');
+        $stats = $indexer->indexDirectory($this->dir);
+
+        $this->assertSame(1, $stats['removed']);
+        $this->assertSame(1, $this->countChunks($indexer));
+    }
+
+    public function testIndexerClearsChunksWhenSourceBecomesEmpty(): void
+    {
+        $this->write('a.md', "# 协程\n\n协程是用户态的轻量线程。");
+
+        $indexer = $this->indexer();
+        $indexer->indexDirectory($this->dir);
+        $this->assertSame(1, $this->countChunks($indexer));
+
+        $this->write('a.md', '');
+        $stats = $indexer->indexDirectory($this->dir);
+
+        $this->assertSame(0, $stats['removed']);
+        $this->assertSame(0, $this->countChunks($indexer));
+    }
+
+    public function testIndexerKeepsOldChunksWhenSourceCannotBeRead(): void
+    {
+        $container = new Container();
+        $indexer = new class(new MemoryVectorStore(50, RagDocumentSchema::make()), new FakeEmbeddings(), new MarkdownSplitter(200, 40), new Cache(new MemoryCache($container, ['prefix' => 'rag-read-fail:']), 'memory', new EventDispatcher(new ListenerProvider()))) extends RagIndexer {
+            public bool $fail = false;
+
+            protected function readSource(string $file): ?string
+            {
+                return $this->fail ? null : parent::readSource($file);
+            }
+        };
+
+        $this->write('a.md', "# 标题\n\n第一版内容。");
+        $indexer->indexDirectory($this->dir);
+        $this->assertSame(1, $this->countChunks($indexer));
+
+        $this->write('a.md', "# 标题\n\n第二版内容。");
+        $indexer->fail = true;
+        $failed = $indexer->indexDirectory($this->dir);
+
+        $this->assertSame(0, $failed['indexed']);
+        $this->assertSame(1, $failed['skipped']);
+        $this->assertSame(1, $this->countChunks($indexer));
+
+        $indexer->fail = false;
+        $retried = $indexer->indexDirectory($this->dir);
+
+        $this->assertSame(1, $retried['indexed']);
+        $this->assertSame(1, $this->countChunks($indexer));
     }
 
     public function testRetrievalFindsMatchingSection(): void

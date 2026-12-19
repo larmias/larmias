@@ -11,16 +11,12 @@ use Throwable;
 
 class RedisServiceProvider extends ServiceProvider
 {
-    /**
-     * @return void
-     */
     public function register(): void
     {
         $this->container->bindIf(RedisFactoryInterface::class, RedisFactory::class);
     }
 
     /**
-     * @return void
      * @throws Throwable
      */
     public function boot(): void

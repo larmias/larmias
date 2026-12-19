@@ -12,33 +12,22 @@ use Larmias\Contracts\Redis\RedisFactoryInterface;
  */
 class Redis
 {
-    /**
-     * @var string|null
-     */
     protected ?string $name = null;
 
-    /**
-     * @param RedisFactoryInterface $factory
-     */
     public function __construct(protected RedisFactoryInterface $factory)
     {
     }
 
     /**
-     * @return ConnectionInterface
-     */
-    public function getConnection(): ConnectionInterface
-    {
-        return $this->factory->get($this->name);
-    }
-
-    /**
-     * @param string $name
-     * @param array $arguments
-     * @return mixed
+     * @param array<int, mixed> $arguments
      */
     public function __call(string $name, array $arguments): mixed
     {
         return $this->getConnection()->{$name}(...$arguments);
+    }
+
+    public function getConnection(): ConnectionInterface
+    {
+        return $this->factory->get($this->name);
     }
 }

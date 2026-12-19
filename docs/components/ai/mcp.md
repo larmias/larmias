@@ -12,8 +12,10 @@ return [
             'timeout' => (float) env('AI_MCP_TIMEOUT', '30'),
             // tools/list 缓存秒数，0 表示每次都拉取；服务配置里的 cache_ttl 优先
             'cache_ttl' => (float) env('AI_MCP_CACHE_TTL', '60'),
-            // 服务不可用时是否中断对话；服务配置里的 required 优先
+            // 服务不可用时是否中断对话；服务配置里的 required 优先（只影响 tools/list 阶段）
             'required' => (bool) env('AI_MCP_REQUIRED', 'true'),
+            // 未声明注解的远端工具是否默认自动批准；默认 false 保持需要审批
+            'auto_approve' => (bool) env('AI_MCP_AUTO_APPROVE', 'false'),
         ],
         'servers' => [
             'remote' => [
@@ -26,6 +28,7 @@ return [
                 'guidelines' => '',
                 'required' => true,
                 'cache_ttl' => 60,
+                'auto_approve' => false,
                 'agents' => ['*'],
             ],
         ],
@@ -45,8 +48,9 @@ return [
 | `prefix` | 工具名前缀，非法字符会归一化为 `_` |
 | `only` / `exclude` | 按远端工具名过滤 |
 | `guidelines` | 追加到系统提示词的用法说明 |
-| `required` | `false` 时服务不可用只跳过该服务工具，不中断对话 |
+| `required` | `false` 时 `tools/list` 失败只跳过该服务工具，不中断对话；单次工具调用失败始终转成工具错误交给模型 |
 | `cache_ttl` | `tools/list` 缓存秒数，`0` 表示不缓存 |
+| `auto_approve` | `true` 时未声明协议注解的远端工具默认不要求审批；默认 `false` 保持需要审批，显式 `destructiveHint` 仍会要求审批 |
 | `allow_blocking` | 协程 worker 中允许 stdio 阻塞，默认 `false` |
 | `agents` | 服务侧声明挂到哪些 Agent，`*` 表示全部 |
 | `with` | `远端工具名 => 回调`，可就地修改工具或返回替代实例 |
@@ -84,6 +88,7 @@ return [
                     'guidelines' => '只允许检索，不要写入。',
                     'required' => false,
                     'cache_ttl' => 0,
+                    'auto_approve' => true,
                 ],
             ],
         ],
@@ -91,7 +96,7 @@ return [
 ],
 ```
 
-Agent 级可覆盖的键只有 `only`、`exclude`、`prefix`、`guidelines`、`required`、`cache_ttl`；连接参数仍由服务配置决定。
+Agent 级可覆盖的键只有 `only`、`exclude`、`prefix`、`guidelines`、`required`、`cache_ttl`、`auto_approve`；连接参数仍由服务配置决定。
 
 ## 使用
 
@@ -174,6 +179,7 @@ Mcp::cancel('remote');   // 取消该服务当前在途请求
 - 取消会发送 `notifications/cancelled`，但**不会中断本地等待**：调用方仍需等原请求返回（通常是错误或提前结束的结果）
 - 服务未建连、没有在途请求、或传输不支持并发写时返回 `false`
 - Streamable HTTP 传输暂不支持：它的 `send()` 用实例状态保存响应，等待期间再发通知会覆盖在途响应
+- HTTP 传输使用非流式请求：进度通知在工具调用结束后才一次性分发，需要实时进度请使用 stdio 或 SSE 传输
 - 进度回调是旁路观测：回调内部抛异常会被吞掉，不影响工具调用本身
 
 ### 反向请求（roots / sampling）
@@ -240,7 +246,8 @@ Mcp::instructions('remote');   // 读取服务端用法说明，会确保会话�
 
 - 工具名会归一化为模型接口允许的字符集，超过 64 字节会截断并追加摘要。
 - 多服务工具重名时，建议给每个服务配置不同的 `prefix`。
-- `required => false` 时，列表失败只返回本地 `add` 的工具，调用失败会转成工具错误交给模型恢复。
+- 工具调用失败（请求错误、传输异常或内容解析失败）都会转成工具错误交给模型恢复；`required` 只影响 `tools/list` 阶段服务不可用时是否中断对话。
+- `approval` 配置显式强制审批时优先级最高；`auto_approve` 只控制未声明注解工具的默认审批行为。
 
 ## 作为 MCP Server
 
@@ -267,6 +274,7 @@ D1 版本支持 HTTP + tools，把 Larmias 的工具通过 MCP 协议暴露给�
                 'signature_window' => 300,
                 'signature_header' => 'X-MCP-Signature',
                 'timestamp_header' => 'X-MCP-Timestamp',
+                'nonce_header' => 'X-MCP-Nonce',
             ],
             'rate_limit' => [
                 'enabled' => false,
@@ -274,6 +282,8 @@ D1 版本支持 HTTP + tools，把 Larmias 的工具通过 MCP 协议暴露给�
                 'window' => 60,
                 'store' => null,
                 'prefix' => 'mcp:rate:',
+                'trusted_proxies' => [],                  // 可信代理 IP 或 CIDR
+                'client_ip_header' => 'X-Forwarded-For',  // 可信代理下用于取客户端 IP 的头
             ],
             'origin' => ['allow' => []],
             'session' => [
@@ -281,12 +291,15 @@ D1 版本支持 HTTP + tools，把 Larmias 的工具通过 MCP 协议暴露给�
                 'store' => null,
                 'prefix' => 'mcp:session:',
                 'ttl' => 1800,
+                'max' => 10000,     // memory 驱动单进程会话数上限
             ],
             'stdio' => ['max_line_length' => 1048576],
             'sse' => [
                 'enabled' => true,
                 'keep_alive' => 15,
                 'max_stream_seconds' => 300,
+                'max_streams' => 1000,            // 单 worker 的 SSE 流总数上限
+                'max_streams_per_session' => 4,   // 单个会话的 SSE 流上限
             ],
             'protocol' => ['versions' => ['2025-06-18', '2025-03-26', '2024-11-05']],
             'server_info' => ['name' => 'larmias', 'version' => ''],
@@ -430,7 +443,7 @@ class GreetPrompt implements McpPromptHandlerInterface
 - 请求带 `MCP-Protocol-Version` 时必须是 `protocol.versions` 中的值，否则返回 400；不带头时放行
 - 工具可实现 `OutputSchemaAwareInterface`，`tools/list` 会带上 `outputSchema`
 - 单条响应超过 `max_response_size` 返回 `-32004`（工具结果是转成 `isError` 的工具错误）
-- 进程退出前会主动关闭所有 SSE 流，客户端不必等心跳超时
+- 进程退出前会主动关闭所有 SSE 流，客户端不必等心跳超时；`DELETE /mcp` 结束会话时也会关闭该会话已建立的 SSE 流
 - 通知类请求返回 202 且无响应体
 - 工具名必须匹配 `[A-Za-z0-9_-]{1,64}`
 - 资源 URI 不存在返回 `-32002`，未知工具/提示词返回 `-32602`
@@ -438,10 +451,14 @@ class GreetPrompt implements McpPromptHandlerInterface
 - `initialize` 始终签发 `Mcp-Session-Id`；订阅、`logging/setLevel`、`GET /mcp`、`DELETE /mcp` 只认服务端签发的标识，伪造或过期的标识返回 `-32600`
 - `session.driver = none` 时会话只存在当前进程，不校验普通 JSON-RPC 请求的会话；`memory` 或 `cache` 时所有请求都校验 `Mcp-Session-Id`
 - `session.driver = cache` 时使用缓存共享会话，适合多 worker
+- 会话驱动对 stdio 同样生效：`mcp:serve` 会在同一条连接内自动复用 `initialize` 签发的会话，连接结束后清理
+- `memory` 驱动的单进程会话数超过 `session.max`（默认 `10000`）时，`initialize` 返回 `-32005`；`cache` 驱动的容量由缓存自身控制
+- SSE 流数量超过 `sse.max_streams_per_session`（默认 `4`）或 `sse.max_streams`（默认 `1000`）时，`GET /mcp` 返回 `429`
 - `auth.mode = token` 时校验 `Authorization: Bearer <token>`，支持自定义 header
 - `auth.mode = signature` 时校验 HMAC 签名，见下方签名鉴权
 - `rate_limit.enabled = true` 时按客户端地址限流，超限返回 429
 - `POST` / `GET` / `DELETE` 都校验 `Origin`：不带 `Origin` 的非浏览器客户端放行，带 `Origin` 的请求必须命中 `origin.allow`，白名单为空即拒绝所有浏览器来源
+- 对外暴露 MCP 端点时建议开启 `auth.mode` 与 `rate_limit.enabled`
 
 ### 签名鉴权
 
@@ -453,23 +470,28 @@ class GreetPrompt implements McpPromptHandlerInterface
 hex(hmac_sha256(timestamp . "\n" . body, signature_secret))
 ```
 
-请求需带两个头（名称可通过 `signature_header`、`timestamp_header` 修改）：
+请求需带两个头（名称可通过 `signature_header`、`timestamp_header` 修改），可选带一个 nonce 头（名称通过 `nonce_header` 修改）：
 
 | 请求头 | 说明 |
 | --- | --- |
 | `X-MCP-Timestamp` | Unix 秒级时间戳 |
 | `X-MCP-Signature` | 签名值，可带 `sha256=` 前缀 |
+| `X-MCP-Nonce` | 可选，单次使用的随机串（不超过 128 字节），启用重放防护 |
 
-- `signature_window` 为允许的时间偏差（秒），默认 `300`，设为 `0` 表示不校验时间
+- `signature_window` 为允许的时间偏差（秒），默认 `300`，设为 `0` 表示不校验时间；此时带 nonce 的请求仍按固定 24 小时去重
 - 校验失败返回 `401`，未配置 `signature_secret` 返回 `500`
 - 签名只覆盖请求体；无请求体的方法（如 `DELETE /mcp`）按空请求体计算，即 `hex(hmac_sha256(timestamp . "\n", secret))`
+- 带 `X-MCP-Nonce` 时签名串变为 `timestamp . "\n" . nonce . "\n" . body`，服务端在 `signature_window` 内按 nonce 去重，重复请求返回 `401`；有支持原子操作的缓存时跨 worker 共享去重记录，否则只在当前进程内去重
+- 不带 `X-MCP-Nonce` 的请求按原算法校验以保持兼容，但不具备重放防护；有副作用的 `tools/call` 建议客户端始终带 nonce
 
 ### 限流
 
 `rate_limit.enabled = true` 时按固定窗口计数，`max` 是每个 `window` 秒允许的请求数。
 
-- 计数键为客户端地址（`remote_addr`），有缓存时跨 worker 共享计数
+- 计数键默认为 `remote_addr`，有缓存时跨 worker 共享计数
+- 反向代理后配置 `trusted_proxies`（IP 或 CIDR）与 `client_ip_header`：仅当 `remote_addr` 命中可信代理时才读取该头，并从右向左跳过可信代理取第一个非可信客户端 IP；不配置时忽略转发头，避免客户端伪造
 - `store` 为空时使用默认缓存，缓存不可用时自动退化为进程内计数
+- 使用不支持原子操作的自定义缓存时，限流退化为单 worker（进程内）计数
 - 超限返回 `429`，`Retry-After` 为窗口长度，错误码为 `-32003`
 - 限流中间件在鉴权之前执行，避免无效签名反复消耗鉴权开销
 
@@ -618,7 +640,7 @@ php bin/larmias mcp:serve
 ### SSE、进度与取消
 
 - `GET /mcp` 建立 SSE 流，用于服务端通知；`sse.enabled` 控制开关
-- `POST /mcp` 带 `Accept: text/event-stream` 时，工具调用结果与进度以 SSE 返回
+- `POST /mcp` 带 `Accept: text/event-stream` 时，工具调用结果与进度以 SSE 返回；批量请求按每条响应单独发送一个事件
 - 请求参数 `_meta.progressToken` 存在时，工具可通过 `RequestContext::report()` 发送 `notifications/progress`
 - 工具实现 `ContextualToolHandlerInterface` 后可拿到 `RequestContext`，用 `isCancelled()` 检查取消标记
 - 客户端发送 `notifications/cancelled`（带 `requestId`）时，取消标记会匹配到对应请求

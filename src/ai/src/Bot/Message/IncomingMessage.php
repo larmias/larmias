@@ -221,6 +221,9 @@ final class IncomingMessage
         return is_array($child) ? self::value($child, $second) : '';
     }
 
+    /**
+     * @param array<string, mixed> $data
+     */
     private static function value(array $data, string $key): string
     {
         $value = $data[$key] ?? null;

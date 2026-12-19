@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larmias\Ai\Workflow\Nodes;
 
 use Generator;
+use Larmias\Ai\Agent\Contracts\AgentInterface;
 use Larmias\Ai\Agent\Contracts\AgentManagerInterface;
 use Larmias\Ai\Exceptions\AiException;
 use Larmias\Ai\Workflow\Contracts\WorkflowInput;
@@ -64,9 +65,7 @@ abstract class AgentNode extends Node
     {
         $agent = $this->agents()->make($this->agent, $this->threadId($state));
 
-        if ($this->instruction !== null && $this->instruction !== '') {
-            $agent->getInstructions()->addContent(new TextContent($this->instruction));
-        }
+        $this->applyInstruction($agent);
 
         $result = $agent->chat(new UserMessage($this->prompt($event, $state)));
 
@@ -104,9 +103,7 @@ abstract class AgentNode extends Node
     {
         $agent = $this->agents()->make($this->agent, $this->threadId($state));
 
-        if ($this->instruction !== null && $this->instruction !== '') {
-            $agent->getInstructions()->addContent(new TextContent($this->instruction));
-        }
+        $this->applyInstruction($agent);
 
         $stream = $agent->stream(new UserMessage($this->prompt($event, $state)));
         $output = '';
@@ -141,6 +138,22 @@ abstract class AgentNode extends Node
         $this->recordOutput($output, $state);
 
         return $output;
+    }
+
+    /**
+     * 把本阶段说明追加到系统提示词之后.
+     *
+     * neuron 的 getInstructions() 在 Agent 未固化提示词时每次返回新实例，修改后必须写回才会生效.
+     */
+    protected function applyInstruction(AgentInterface $agent): void
+    {
+        if ($this->instruction === null || $this->instruction === '') {
+            return;
+        }
+
+        $instructions = $agent->getInstructions();
+        $instructions->addContent(new TextContent($this->instruction));
+        $agent->setInstructions($instructions);
     }
 
     /**

@@ -14,6 +14,7 @@ use Larmias\HttpServer\Routing\Router;
 
 use function array_merge;
 use function is_array;
+use function trim;
 
 /**
  * 应用启动时把 MCP 端点挂到 HTTP 路由。
@@ -45,12 +46,13 @@ class RegisterRoutesListener implements ListenerInterface
             $middleware = array_merge($middleware, [McpAuthMiddleware::class]);
         }
 
+        // 路由器会把分组前缀与 '/' 拼成 /mcp/，而请求路径是原样分发的：必须按配置路径逐条注册
+        $path = '/' . trim($path, '/');
+
         Router::addServer($server, function () use ($path, $middleware) {
-            Router::group($path, function () {
-                Router::post('/', [McpController::class, 'handle']);
-                Router::delete('/', [McpController::class, 'end']);
-                Router::get('/', [McpController::class, 'stream']);
-            })->middleware($middleware);
+            Router::post($path, [McpController::class, 'handle'])->middleware($middleware);
+            Router::delete($path, [McpController::class, 'end'])->middleware($middleware);
+            Router::get($path, [McpController::class, 'stream'])->middleware($middleware);
         });
     }
 }

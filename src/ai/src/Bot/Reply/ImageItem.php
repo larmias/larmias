@@ -80,6 +80,8 @@ final class ImageItem
 
     /**
      * 统一成协议数组，接受 ImageItem、base64 字符串或 {base64, md5} 数组。
+     *
+     * @return null|array<string, mixed>
      */
     public static function normalize(mixed $item): ?array
     {
