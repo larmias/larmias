@@ -13,7 +13,6 @@ use function is_array;
 use function ob_start;
 use function imagepng;
 use function ob_get_clean;
-use function imagedestroy;
 use function imagecreatetruecolor;
 use function imageline;
 use function mt_rand;
@@ -83,7 +82,6 @@ class Captcha
         // 输出图像
         imagepng($this->image);
         $content = ob_get_clean();
-        imagedestroy($this->image);
 
         return new Result($content, $code);
     }

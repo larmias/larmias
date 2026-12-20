@@ -90,6 +90,7 @@ export default defineConfig({
                     text: '数据存储',
                     items: [
                         {text: '数据库', link: '/components/database'},
+                        {text: '数据库迁移', link: '/components/database-migration'},
                         {text: 'Redis', link: '/components/redis'},
                         {text: '缓存', link: '/components/cache'},
                         {text: '文件系统', link: '/components/file-system'},
