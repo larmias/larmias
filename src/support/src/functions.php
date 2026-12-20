@@ -32,13 +32,12 @@ function make(string $abstract, array $params = [], bool $newInstance = false): 
  * 调用反射执行callable 支持参数绑定
  * @param mixed $callable
  * @param array $params
- * @param bool $accessible
  * @return mixed
  */
-function invoke(mixed $callable, array $params = [], bool $accessible = false): mixed
+function invoke(mixed $callable, array $params = []): mixed
 {
     if (ApplicationContext::hasContainer()) {
-        return ApplicationContext::getContainer()->invoke($callable, $params, $accessible);
+        return ApplicationContext::getContainer()->invoke($callable, $params);
     }
 
     return is_callable($callable) ? $callable(...$params) : throw new RuntimeException('invoke callable is not callable.');

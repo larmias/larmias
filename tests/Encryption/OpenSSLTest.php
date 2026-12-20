@@ -147,7 +147,6 @@ class OpenSSLTest extends TestCase
     {
         $reflection = new ReflectionClass(OpenSSL::class);
         $supportedCiphersProperty = $reflection->getProperty('supportedCiphers');
-        $supportedCiphersProperty->setAccessible(true);
         $supportedCiphers = $supportedCiphersProperty->getValue();
 
         $this->assertIsArray($supportedCiphers);
@@ -171,7 +170,6 @@ class OpenSSLTest extends TestCase
 
         $reflection = new ReflectionClass($driver);
         $configProperty = $reflection->getProperty('config');
-        $configProperty->setAccessible(true);
         $actualConfig = $configProperty->getValue($driver);
 
         $this->assertEquals('aes-128-cbc', $actualConfig['cipher']);
@@ -269,7 +267,6 @@ class OpenSSLTest extends TestCase
     {
         $reflection = new ReflectionClass($this->driver);
         $method = $reflection->getMethod($methodName);
-        $method->setAccessible(true);
         return $method->invokeArgs($this->driver, $params);
     }
 }

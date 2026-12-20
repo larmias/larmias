@@ -26,7 +26,7 @@ use Larmias\Config\Config;
 use Larmias\Contracts\CacheInterface;
 use Larmias\Contracts\ConfigInterface;
 use Larmias\Di\Container;
-use LarmiasTest\Ai\Assistant\Support\MockProvider;
+use LarmiasTest\Ai\Fixtures\MockProvider;
 use LarmiasTest\Ai\Assistant\Tools\CalcTool;
 use LarmiasTest\Ai\Fixtures\CollectingDispatcher;
 use LarmiasTest\Ai\Fixtures\RecordingLogger;

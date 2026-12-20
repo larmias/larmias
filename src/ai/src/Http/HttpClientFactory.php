@@ -44,7 +44,7 @@ class HttpClientFactory
         $supported = $this->supported();
 
         $client = match ($driver) {
-            'larmias', 'native' => $this->native($supported),
+            'native' => $this->native($supported),
             'guzzle' => $this->guzzle(),
             'curl' => $this->curl(),
             'auto' => $supported ? $this->native($supported) : $this->curl(),

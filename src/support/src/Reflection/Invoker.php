@@ -72,11 +72,10 @@ class Invoker
     /**
      * @param string|array $method
      * @param array $params
-     * @param bool $accessible
      * @return mixed
      * @throws Throwable
      */
-    public function invokeMethod(string|array $method, array $params = [], bool $accessible = false): mixed
+    public function invokeMethod(string|array $method, array $params = []): mixed
     {
         if (is_string($method) && str_contains($method, '@')) {
             $method = explode('@', $method, 2);
@@ -94,8 +93,8 @@ class Invoker
         $type = $isObject ? self::INVOKE_METHOD : self::INVOKE_STATIC_METHOD;
         return $this->invoke(
             $type,
-            fn() => $isObject ? ClassInvoker::invokeMethod([$class, $reflectMethod], $params, $accessible)
-                : StaticClassInvoker::invokeMethod($reflectMethod, $params, $accessible),
+            fn() => $isObject ? ClassInvoker::invokeMethod([$class, $reflectMethod], $params)
+                : StaticClassInvoker::invokeMethod($reflectMethod, $params),
             ['type' => $type, 'class' => $isObject ? get_class($class) : $class, 'method' => $method, 'parameter' => $params]
         );
     }

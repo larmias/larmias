@@ -30,7 +30,7 @@ class StaticClassInvokerTest extends TestCase
     public function testInvoke(): void
     {
         $this->assertSame(7, StaticClassInvoker::invoke(StaticInvokerTarget::class . '::sum', [3, 4]));
-        $this->assertSame('secret', StaticClassInvoker::invoke([StaticInvokerTarget::class, 'secret'], [], true));
+        $this->assertSame('secret', StaticClassInvoker::invoke([StaticInvokerTarget::class, 'secret']));
     }
 
     public function testInvokeMethod(): void

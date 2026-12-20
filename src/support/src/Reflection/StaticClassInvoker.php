@@ -27,27 +27,22 @@ class StaticClassInvoker
     /**
      * @param ReflectionMethod $reflect
      * @param array $args
-     * @param bool $accessible
      * @return mixed
      * @throws ReflectionException
      */
-    public static function invokeMethod(ReflectionMethod $reflect, array $args = [], bool $accessible = false): mixed
+    public static function invokeMethod(ReflectionMethod $reflect, array $args = []): mixed
     {
-        if ($accessible) {
-            $reflect->setAccessible($accessible);
-        }
         return $reflect->invokeArgs(null, $args);
     }
 
     /**
      * @param string|array $object
      * @param array $args
-     * @param bool $accessible
      * @return mixed
      * @throws ReflectionException
      */
-    public static function invoke(string|array $object, array $args = [], bool $accessible = false): mixed
+    public static function invoke(string|array $object, array $args = []): mixed
     {
-        return static::invokeMethod(static::getMethodReflect($object), $args, $accessible);
+        return static::invokeMethod(static::getMethodReflect($object), $args);
     }
 }

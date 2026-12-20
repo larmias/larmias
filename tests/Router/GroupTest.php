@@ -171,7 +171,6 @@ class GroupTest extends TestCase
         // 测试内部计数器正确递增
         $reflection = new ReflectionClass($this->group);
         $groupNumberProperty = $reflection->getProperty('groupNumber');
-        $groupNumberProperty->setAccessible(true);
         $this->assertEquals(2, $groupNumberProperty->getValue($this->group));
     }
 

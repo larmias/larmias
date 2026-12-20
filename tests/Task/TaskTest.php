@@ -345,7 +345,6 @@ class TaskTest extends TestCase
         }
 
         $method = new ReflectionMethod(TaskCommand::class, 'collectBatch');
-        $method->setAccessible(true);
         /** @var array<int, array{id: string, attempts: int}> $batch */
         $batch = $method->invoke(null, $store, 3);
 

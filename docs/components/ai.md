@@ -59,7 +59,7 @@ return [
 
     // HTTP 传输
     'http' => [
-        'client' => env('AI_HTTP_CLIENT', 'auto'), // auto|larmias|native|guzzle|curl
+        'client' => env('AI_HTTP_CLIENT', 'auto'), // auto|native|guzzle|curl
         'headers' => [],
         'timeout' => (float) env('AI_HTTP_TIMEOUT', '120'),
         'connect_timeout' => (float) env('AI_HTTP_CONNECT_TIMEOUT', '10'),

@@ -168,11 +168,11 @@ $container->invoke(function (Service $service, string $name = 'guest') {
 $container->invoke([Service::class, 'handle']);          // 类名会自动实例化
 $container->invoke([$serviceInstance, 'handle'], [1, 2]);
 $container->invoke('App\Service\Handler@handle');        // 字符串形式
-$container->invokeMethod([Service::class, 'privateMethod'], [], accessible: true);
+$container->invokeMethod([Service::class, 'privateMethod']); // PHP 8.1 起反射可直接调用非公开方法
 ```
 
 - `invokeMethod([Service::class, 'method'])` 每次都会通过反射**新建** Service 实例，且该过程绕开容器绑定表与解析回调；若要用已有实例，请传 `[$object, 'method']`。
-- `$accessible = true` 时允许调用非公开方法。
+- PHP 8.1 起反射默认可调用非公开方法，无需额外参数。
 
 ### 属性注入
 
@@ -335,8 +335,8 @@ $count = count($container);
 | `getAlias(string $abstract): string` | 解析别名链 |
 | `exists(string $abstract): bool` | 是否已有实例 |
 | `unbind(string $name): bool` | 移除实例 |
-| `invoke(mixed $callable, array $params = [], bool $accessible = false): mixed` | 调用 callable |
+| `invoke(mixed $callable, array $params = []): mixed` | 调用 callable |
 | `invokeFunction(callable $function, array $params = []): mixed` | 调用闭包/函数 |
 | `invokeClass(string $class, array $params = []): object` | 反射实例化 |
-| `invokeMethod(string|array $method, array $params = [], bool $accessible = false): mixed` | 调用方法 |
+| `invokeMethod(string|array $method, array $params = []): mixed` | 调用方法 |
 | `resolving(string|Closure $abstract, ?Closure $callback = null, int $priority = 999): void` | 注册解析回调 |

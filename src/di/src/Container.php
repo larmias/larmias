@@ -279,17 +279,16 @@ class Container implements ContainerInterface, ArrayAccess, IteratorAggregate, C
      * 调用反射执行callable
      * @param mixed $callable
      * @param array $params
-     * @param bool $accessible
      * @return mixed
      * @throws Throwable
      */
-    public function invoke(mixed $callable, array $params = [], bool $accessible = false): mixed
+    public function invoke(mixed $callable, array $params = []): mixed
     {
         if ($callable instanceof Closure || (is_string($callable) && is_callable($callable))) {
             return $this->invokeFunction($callable, $params);
         }
 
-        return $this->invokeMethod($callable, $params, $accessible);
+        return $this->invokeMethod($callable, $params);
     }
 
     /**
@@ -345,13 +344,12 @@ class Container implements ContainerInterface, ArrayAccess, IteratorAggregate, C
      * 调用反射执行类的方法
      * @param string|array $method
      * @param array $params
-     * @param bool $accessible
      * @return mixed
      * @throws Throwable
      */
-    public function invokeMethod(string|array $method, array $params = [], bool $accessible = false): mixed
+    public function invokeMethod(string|array $method, array $params = []): mixed
     {
-        return $this->invoker->invokeMethod($method, $params, $accessible);
+        return $this->invoker->invokeMethod($method, $params);
     }
 
     /**

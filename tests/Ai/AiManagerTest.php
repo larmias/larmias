@@ -10,7 +10,7 @@ use Larmias\Ai\Http\HttpClientFactory;
 use Larmias\Ai\ProviderFactory;
 use Larmias\Config\Config;
 use Larmias\Di\Container;
-use LarmiasTest\Ai\Assistant\Support\MockProvider;
+use LarmiasTest\Ai\Fixtures\MockProvider;
 use LarmiasTest\Ai\Assistant\Tools\ClockTool;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;

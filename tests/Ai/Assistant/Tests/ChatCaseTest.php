@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace LarmiasTest\Ai\Assistant;
+namespace LarmiasTest\Ai\Assistant\Tests;
 
 use Closure;
 use Larmias\Ai\Agent\Contracts\AgentManagerInterface;
@@ -21,14 +21,11 @@ use Larmias\Event\ListenerProvider;
 use LarmiasTest\Ai\Assistant\Agent\ChatAgent;
 use LarmiasTest\Ai\Assistant\Support\ChatHistory;
 use LarmiasTest\Ai\Assistant\Support\DemoConfig;
-use LarmiasTest\Ai\Assistant\Support\MockProvider;
 use LarmiasTest\Ai\Assistant\Support\ThreadIndex;
 use LarmiasTest\Ai\Assistant\Tools\CalcTool;
 use LarmiasTest\Ai\Assistant\Tools\ClockTool;
 use LarmiasTest\TestCase;
 use NeuronAI\Chat\Messages\AssistantMessage;
-use NeuronAI\Chat\Messages\Stream\Chunks\TextChunk;
-use NeuronAI\Chat\Messages\ToolCallMessage;
 use NeuronAI\Chat\Messages\UserMessage;
 use NeuronAI\Providers\OpenAILike;
 use PHPUnit\Framework\Attributes\Group;
@@ -103,10 +100,7 @@ class ChatCaseTest extends TestCase
 
         $this->assertInstanceOf(ChatAgent::class, $agent);
         $this->assertSame('case-thread', $agent->getThreadId());
-        $this->assertInstanceOf(
-            DemoConfig::isMock() ? MockProvider::class : OpenAILike::class,
-            $agent->getProvider()
-        );
+        $this->assertInstanceOf(OpenAILike::class, $agent->getProvider());
 
         $tools = $agent->getTools();
         $this->assertCount(2, $tools);
@@ -124,40 +118,10 @@ class ChatCaseTest extends TestCase
         $this->assertInstanceOf(CacheMessageStore::class, $reader());
     }
 
-    public function testMockProviderRequestsToolForArithmetic(): void
-    {
-        $provider = new MockProvider();
-        $message = $provider->chat(new UserMessage('帮我算一下 (128 + 72) * 3'))->message();
-
-        $this->assertInstanceOf(ToolCallMessage::class, $message);
-
-        $calls = $message->getToolCalls();
-        $this->assertCount(1, $calls);
-        $this->assertSame('calculate', $calls[0]->getName());
-        $this->assertSame('(128 + 72) * 3', $calls[0]->getInputs()['expression']);
-    }
-
-    public function testMockProviderStreamsTextChunks(): void
-    {
-        $provider = new MockProvider();
-        $generator = $provider->stream(new UserMessage('你好'));
-
-        $text = '';
-
-        foreach ($generator as $chunk) {
-            if ($chunk instanceof TextChunk) {
-                $text .= $chunk->content;
-            }
-        }
-
-        $this->assertStringContainsString('你好', $text);
-        $this->assertSame($text, (string) $generator->getReturn()->message()->getContent());
-    }
-
     public function testAssistantStorageLivesUnderAppRuntime(): void
     {
         $path = DemoConfig::storagePath();
-        $expected = dirname(__DIR__, 2) . '/App/runtime/assistant';
+        $expected = dirname(__DIR__, 3) . '/App/runtime/assistant';
 
         $this->assertSame($expected, $path);
 

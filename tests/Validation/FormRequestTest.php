@@ -239,7 +239,7 @@ class ValidationTestContainer implements ContainerInterface
         return $this->has($abstract);
     }
 
-    public function invoke(mixed $callable, array $params = [], bool $accessible = false): mixed
+    public function invoke(mixed $callable, array $params = []): mixed
     {
         return $callable(...$params);
     }

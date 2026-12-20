@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace LarmiasTest\Ai\Assistant\Support;
+namespace LarmiasTest\Ai\Fixtures;
 
 use Generator;
 use NeuronAI\Chat\Messages\AssistantMessage;
@@ -29,10 +29,9 @@ use function usleep;
 use const JSON_UNESCAPED_UNICODE;
 
 /**
- * 离线演示用的本地模型：不依赖网络与 API Key，完整跑通「流式 + 工具调用」链路。
+ * 测试用的本地假模型：不依赖网络与 API Key，完整跑通「流式 + 工具调用」链路。
  *
  * 它只做两件事：把用户消息流式回显；识别到时间/算术意图时发起对应的工具调用。
- * 接入真实模型时把 AI_MOCK 设为 0 即可，Agent 与前端代码完全不用改。
  */
 final class MockProvider implements AIProviderInterface
 {
@@ -43,7 +42,7 @@ final class MockProvider implements AIProviderInterface
 
     protected ?string $system = null;
 
-    public function __construct(protected string $model = DemoConfig::MOCK_MODEL)
+    public function __construct(protected string $model = 'mock-model')
     {
     }
 
@@ -199,11 +198,11 @@ final class MockProvider implements AIProviderInterface
     protected static function replyText(string $text, ?string $toolResult): string
     {
         if ($toolResult !== null && $toolResult !== '') {
-            return "工具返回结果：\n\n> {$toolResult}\n\n（演示模式：以上结果由本地 mock 模型配合 Agent 工具调用生成。）";
+            return "工具返回结果：\n\n> {$toolResult}\n\n（测试假模型：以上结果由本地 mock 模型配合 Agent 工具调用生成。）";
         }
 
         $quoted = $text === '' ? '（空消息）' : $text;
 
-        return "你问的是：「{$quoted}」\n\n这是离线演示回复。设置 `AI_MOCK=0` 与 `AI_API_KEY` 后，同一个界面会由真实模型流式作答。";
+        return "你问的是：「{$quoted}」\n\n这是测试用的假模型回复。";
     }
 }

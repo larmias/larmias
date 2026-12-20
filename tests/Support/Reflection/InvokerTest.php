@@ -70,11 +70,11 @@ class InvokerTest extends TestCase
         $this->assertEquals(['param1', 'param2'], $result);
     }
 
-    public function testInvokeMethodWithAccessible()
+    public function testInvokeMethodWithPrivateMethod()
     {
-        // 测试私有方法调用（通过 accessible 参数）
+        // PHP 8.1 起反射默认可调用私有方法，无需额外参数
         $obj = new TestClassWithMethods();
-        $result = $this->invoker->invokeMethod([$obj, 'privateMethod'], ['param1'], true);
+        $result = $this->invoker->invokeMethod([$obj, 'privateMethod'], ['param1']);
         $this->assertEquals(['param1'], $result);
     }
 

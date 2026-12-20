@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace LarmiasTest\Ai\Assistant\Support;
+namespace LarmiasTest\Ai\Assistant\Tests\Support;
 
 use Larmias\HttpServer\Handler\SseHandler;
 use Stringable;

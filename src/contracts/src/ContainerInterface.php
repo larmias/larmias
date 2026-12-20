@@ -60,10 +60,9 @@ interface ContainerInterface extends PsrContainerInterface
      * 调用反射执行callable 支持参数绑定
      * @param mixed $callable
      * @param array $params
-     * @param bool $accessible
      * @return mixed
      */
-    public function invoke(mixed $callable, array $params = [], bool $accessible = false): mixed;
+    public function invoke(mixed $callable, array $params = []): mixed;
 
     /**
      * 注册一个容器对象回调

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace LarmiasTest\Ai\Assistant;
+namespace LarmiasTest\Ai\Assistant\Tests;
 
 use Larmias\Ai\Agent\Contracts\AgentManagerInterface;
 use Larmias\Ai\Agent\Persistence\PersistenceFactory;

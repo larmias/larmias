@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace LarmiasTest\Ai\Assistant;
+namespace LarmiasTest\Ai\Assistant\Tests;
 
 use Larmias\Ai\Agent\Contracts\AgentManagerInterface;
 use Larmias\Ai\Agent\Persistence\PersistenceFactory;
@@ -11,7 +11,7 @@ use Larmias\Config\Config;
 use Larmias\Context\ApplicationContext;
 use Larmias\Contracts\ConfigInterface;
 use Larmias\Di\Container;
-use LarmiasTest\Ai\Assistant\Support\RecordingSse;
+use LarmiasTest\Ai\Assistant\Tests\Support\RecordingSse;
 use LarmiasTest\Ai\Assistant\Support\WorkflowStream;
 use LarmiasTest\Ai\Assistant\Workflow\PlanWorkflow;
 use LarmiasTest\Ai\Fixtures\Workflow\FakeAgentManager;

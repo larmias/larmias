@@ -192,8 +192,6 @@
         white-space: nowrap;
     }
 
-    .badge.mock { background: #fff4e5; color: #a45c00; }
-
     .ghost {
         border: 1px solid var(--line);
         background: #fff;
@@ -392,6 +390,31 @@
         color: var(--accent);
     }
 
+    .mode.push { color: #8a5a00; border-color: #f0d9b0; background: #fff8ee; }
+
+    .pending-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 8px;
+    }
+
+    .pending-btn {
+        border: 1px solid var(--accent);
+        background: var(--accent-soft);
+        color: var(--accent);
+        font: inherit;
+        font-size: 13px;
+        padding: 5px 16px;
+        border-radius: 999px;
+        cursor: pointer;
+        transition: background .15s, opacity .15s;
+    }
+
+    .pending-btn:hover { background: var(--accent); color: #fff; }
+    .pending-btn:disabled { opacity: .5; cursor: not-allowed; background: #f2f4f8; color: #8c96a6; border-color: #dde3ec; }
+    .pending-btn.chosen { opacity: .8; background: var(--accent); color: #fff; }
+
     textarea {
         flex: 1;
         border: 0;
@@ -485,6 +508,7 @@
             <footer>
                 <div class="composer">
                     <button class="mode" id="mode" type="button" data-mode="chat" title="切换对话 / 固定工作流">对话</button>
+                    <button class="mode push" id="push-delivery" type="button" title="用示例订单推送一条收货确认">模拟推送收货</button>
                     <textarea id="input" rows="1" placeholder="输入消息，Enter 发送，Shift + Enter 换行"></textarea>
                     <button class="send" id="send" type="button">发送</button>
                 </div>
@@ -501,6 +525,7 @@
     const input = document.getElementById('input');
     const sendBtn = document.getElementById('send');
     const modeBtn = document.getElementById('mode');
+    const pushBtn = document.getElementById('push-delivery');
     const resetBtn = document.getElementById('reset');
     const badge = document.getElementById('badge');
     const threadList = document.getElementById('thread-list');
@@ -621,6 +646,7 @@
 
         return {
             row: row,
+            wrap: row.querySelector('.bubble-wrap'),
             tools: row.querySelector('.tools'),
             bubble: row.querySelector('.bubble'),
             text: row.querySelector('.text'),
@@ -753,12 +779,14 @@
             return;
         }
 
-        if (event === 'delta') {
+        if (event === 'delta' || event === 'message') {
             appendDelta(view, payload.text || '');
         } else if (event === 'tool') {
             addTool(view, payload);
         } else if (event === 'stage') {
             addStage(view, payload);
+        } else if (event === 'pending') {
+            addPendingBar(view.wrap, payload);
         } else if (event === 'meta' && payload.thread) {
             // 工作流的运行标识带 plan- 前缀，不能覆盖会话标识
             if (payload.mode !== 'workflow') {
@@ -773,6 +801,146 @@
                 view.started = true;
             }
         }
+    }
+
+    function addPendingBar(wrap, payload) {
+        if (!wrap) {
+            return;
+        }
+
+        const bar = document.createElement('div');
+        bar.className = 'pending-actions';
+
+        (payload.actions || []).forEach(function (action) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'pending-btn';
+            button.textContent = action.name || action.id;
+            button.title = action.description || '';
+            button.dataset.action = action.id;
+            button.dataset.run = payload.run_id || '';
+            button.addEventListener('click', function () {
+                decide(bar, button);
+            });
+            bar.appendChild(button);
+        });
+
+        wrap.appendChild(bar);
+        scrollToBottom(false);
+    }
+
+    async function decide(bar, button) {
+        if (streaming) {
+            return;
+        }
+
+        const runId = button.dataset.run || '';
+        const action = button.dataset.action || '';
+        const buttons = bar.querySelectorAll('.pending-btn');
+        buttons.forEach(function (item) { item.disabled = true; });
+        button.classList.add('chosen');
+
+        const view = addBot();
+        controller = new AbortController();
+        setStreaming(true);
+
+        try {
+            const response = await fetch('/ai/decide', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+                body: new URLSearchParams({ thread: thread, run_id: runId, action: action }),
+                signal: controller.signal
+            });
+
+            const ok = await consume(response, view);
+            if (ok) {
+                bar.remove();
+            } else {
+                buttons.forEach(function (item) { item.disabled = false; });
+                button.classList.remove('chosen');
+            }
+        } catch (error) {
+            handleFetchError(error, view);
+            buttons.forEach(function (item) { item.disabled = false; });
+            button.classList.remove('chosen');
+        } finally {
+            controller = null;
+            setStreaming(false);
+            await loadThreads();
+        }
+    }
+
+    async function consume(response, view) {
+        const type = response.headers.get('Content-Type') || '';
+
+        if (type.indexOf('application/json') !== -1) {
+            const data = await response.json();
+            view.buffer = data.error || '请求失败';
+            view.started = true;
+            finalize(view, true);
+            return false;
+        }
+
+        if (!response.ok || !response.body) {
+            view.buffer = 'HTTP ' + response.status;
+            view.started = true;
+            finalize(view, true);
+            return false;
+        }
+
+        await readStream(response, view);
+        finalize(view, Boolean(view.error));
+        return !view.error;
+    }
+
+    function handleFetchError(error, view) {
+        if (error.name === 'AbortError') {
+            if (!view.buffer) {
+                view.buffer = '已停止生成';
+            }
+            finalize(view, false);
+        } else {
+            view.buffer = view.buffer || ('网络错误：' + error.message);
+            finalize(view, true);
+        }
+    }
+
+    async function pushDelivery() {
+        if (streaming) {
+            return;
+        }
+
+        const view = addBot();
+        controller = new AbortController();
+        setStreaming(true);
+
+        try {
+            const response = await fetch('/ai/delivery/push', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+                body: new URLSearchParams({ thread: thread }),
+                signal: controller.signal
+            });
+
+            await consume(response, view);
+        } catch (error) {
+            handleFetchError(error, view);
+        } finally {
+            controller = null;
+            setStreaming(false);
+            await loadThreads();
+        }
+    }
+
+    function restorePending(pending) {
+        const row = document.createElement('div');
+        row.className = 'row bot';
+        row.innerHTML = '<div class="avatar">AI</div>' +
+            '<div class="bubble-wrap"><div class="bubble"><div class="text"></div></div></div>';
+        row.querySelector('.text').textContent = pending.message || '请确认';
+        chat.appendChild(row);
+        scrollToBottom(true);
+        addPendingBar(row.querySelector('.bubble-wrap'), pending);
     }
 
     function formatTime(timestamp) {
@@ -880,6 +1048,17 @@
                 addHistoryRow(message.role, message.content || '');
             });
             scrollToBottom(true);
+
+            // 恢复该会话挂起的确认按钮（刷新页面后仍可点）
+            try {
+                const pendingResponse = await fetch('/ai/pending?thread=' + encodeURIComponent(id));
+                const pendingData = await pendingResponse.json();
+                if (token === selectionToken && pendingData.pending) {
+                    restorePending(pendingData.pending);
+                }
+            } catch (e) {
+                // 读取挂起记录失败不影响历史展示
+            }
         } catch (e) {
             if (token === selectionToken) {
                 clearChat();
@@ -936,6 +1115,7 @@
         mode = value;
         modeBtn.dataset.mode = value;
         modeBtn.textContent = value === 'workflow' ? '工作流' : '对话';
+        pushBtn.style.display = value === 'workflow' ? 'none' : '';
         input.placeholder = value === 'workflow'
             ? '输入算式，例如 (128 + 72) * 3，Enter 运行固定三步工作流'
             : '输入消息，Enter 发送，Shift + Enter 换行';
@@ -943,6 +1123,10 @@
 
     modeBtn.addEventListener('click', function () {
         setMode(mode === 'workflow' ? 'chat' : 'workflow');
+    });
+
+    pushBtn.addEventListener('click', function () {
+        pushDelivery();
     });
 
     async function send(text) {
@@ -974,34 +1158,9 @@
                 signal: controller.signal
             });
 
-            const type = response.headers.get('Content-Type') || '';
-            if (type.indexOf('application/json') !== -1) {
-                const data = await response.json();
-                view.buffer = data.error || '请求失败';
-                view.started = true;
-                finalize(view, true);
-                return;
-            }
-
-            if (!response.ok || !response.body) {
-                view.buffer = 'HTTP ' + response.status;
-                view.started = true;
-                finalize(view, true);
-                return;
-            }
-
-            await readStream(response, view);
-            finalize(view, Boolean(view.error));
+            await consume(response, view);
         } catch (error) {
-            if (error.name === 'AbortError') {
-                if (!view.buffer) {
-                    view.buffer = '已停止生成';
-                }
-                finalize(view, false);
-            } else {
-                view.buffer = view.buffer || ('网络错误：' + error.message);
-                finalize(view, true);
-            }
+            handleFetchError(error, view);
         } finally {
             controller = null;
             setStreaming(false);
@@ -1047,14 +1206,8 @@
     fetch('/ai/status').then(function (response) {
         return response.json();
     }).then(function (data) {
-        if (data.mode === 'mock') {
-            badge.textContent = '本地演示模式';
-            badge.classList.add('mock');
-            badge.title = '未配置 API Key，使用 mock 模型返回固定回答';
-        } else {
-            badge.textContent = data.model || '已连接';
-            badge.title = '已接入真实模型';
-        }
+        badge.textContent = data.model || '已连接';
+        badge.title = '已接入真实模型';
     }).catch(function () {
         badge.textContent = '离线';
     });

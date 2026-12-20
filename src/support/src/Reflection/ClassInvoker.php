@@ -47,10 +47,6 @@ class ClassInvoker
     {
         $property = ReflectionManager::reflectProperty($this->instance, $name);
 
-        if (!$property->isPublic()) {
-            $property->setAccessible(true);
-        }
-
         return $property->getValue($this->instance);
     }
 
@@ -60,10 +56,6 @@ class ClassInvoker
     public function setProperty(string $name, mixed $value): self
     {
         $property = ReflectionManager::reflectProperty($this->instance, $name);
-
-        if (!$property->isPublic()) {
-            $property->setAccessible(true);
-        }
 
         $property->setValue($this->instance, $value);
         return $this;
@@ -93,29 +85,24 @@ class ClassInvoker
     /**
      * @param string $method
      * @param array $args
-     * @param bool $accessible
      * @return mixed
      * @throws ReflectionException
      */
-    public function invoke(string $method, array $args = [], bool $accessible = false): mixed
+    public function invoke(string $method, array $args = []): mixed
     {
         $reflect = ReflectionManager::reflectMethod($this->instance, $method);
 
-        return static::invokeMethod([$this->instance, $reflect], $args, $accessible);
+        return static::invokeMethod([$this->instance, $reflect], $args);
     }
 
     /**
      * @param array $object
      * @param array $args
-     * @param bool $accessible
      * @return mixed
      */
-    public static function invokeMethod(array $object, array $args = [], bool $accessible = false): mixed
+    public static function invokeMethod(array $object, array $args = []): mixed
     {
         [$instance, $reflect] = $object;
-        if ($accessible) {
-            $reflect->setAccessible($accessible);
-        }
         return $reflect->invokeArgs($instance, $args);
     }
 

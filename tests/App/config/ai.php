@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use function Larmias\Support\env;
+
 return [
     'default' => 'openai',
 
@@ -19,7 +21,8 @@ return [
     ],
 
     'http' => [
-        'client' => 'curl',
+        // HTTP 客户端：auto 根据运行环境自动选择，可选 auto|larmias|guzzle|curl
+        'client' => env('AI_HTTP_CLIENT', 'auto'),
         'timeout' => 30,
         'connect_timeout' => 5,
     ],

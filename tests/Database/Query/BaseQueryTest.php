@@ -454,8 +454,6 @@ class BaseQueryTest extends TestCase
         // 测试动态 findBy 方法
         $reflection = new ReflectionClass($this->baseQuery);
         $method = $reflection->getMethod('__call');
-        $method->setAccessible(true);
-
         $result = $method->invoke($this->baseQuery, 'findByEmail', ['test@example . com']);
         $this->assertIsArray($result);
     }
@@ -472,8 +470,6 @@ class BaseQueryTest extends TestCase
         // 测试动态 where 方法
         $reflection = new ReflectionClass($this->baseQuery);
         $method = $reflection->getMethod('__call');
-        $method->setAccessible(true);
-
         $this->expectException(RuntimeException::class);
         $method->invoke($this->baseQuery, 'invalidMethod', []);
     }

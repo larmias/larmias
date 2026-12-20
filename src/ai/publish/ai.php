@@ -40,7 +40,7 @@ return [
         ],
     ],
 
-    // HTTP 客户端：auto 依据运行引擎自动选择，可选 auto|larmias|guzzle|curl
+    // HTTP 客户端：auto 依据运行引擎自动选择，可选 auto|native|guzzle|curl
     'http' => [
         'client' => env('AI_HTTP_CLIENT', 'auto'),
         'timeout' => (float) env('AI_HTTP_TIMEOUT', '120'),

@@ -60,7 +60,6 @@ class FileHandlerTest extends TestCase
 
         $reflection = new ReflectionClass($handler);
         $configProperty = $reflection->getProperty('config');
-        $configProperty->setAccessible(true);
         $currentConfig = $configProperty->getValue($handler);
 
         $this->assertNotEmpty($currentConfig['path']);
@@ -196,8 +195,6 @@ class FileHandlerTest extends TestCase
     {
         $reflection = new ReflectionClass($this->handler);
         $getFileNameMethod = $reflection->getMethod('getFileName');
-        $getFileNameMethod->setAccessible(true);
-
         $filename = $getFileNameMethod->invoke($this->handler, 'test_id');
         $expected = $this->tempDir . '/test/sess_test_id';
 
@@ -208,8 +205,6 @@ class FileHandlerTest extends TestCase
     {
         $reflection = new ReflectionClass($this->handler);
         $getFileNameMethod = $reflection->getMethod('getFileName');
-        $getFileNameMethod->setAccessible(true);
-
         $filename = $getFileNameMethod->invoke($this->handler, 'test_id', true);
         $expected = $this->tempDir . '/test/sess_test_id';
 
@@ -231,8 +226,6 @@ class FileHandlerTest extends TestCase
 
         $reflection = new ReflectionClass($this->handler);
         $findFilesMethod = $reflection->getMethod('findFiles');
-        $findFilesMethod->setAccessible(true);
-
         $filter = function ($item) {
             return strpos($item->getFilename(), 'find_test') !== false;
         };

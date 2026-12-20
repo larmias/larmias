@@ -61,8 +61,8 @@ class ClassInvokerTest extends TestCase
         $this->assertSame(2, $invoker->invoke('increment', [2]));
 
         $method = (new ReflectionClass(ClassInvokerTarget::class))->getMethod('secret');
-        $this->assertSame('secret:value', ClassInvoker::invokeMethod([$invoker->getInstance(), $method], ['value'], true));
-        $this->assertSame('secret:value', $invoker->invoke('secret', ['value'], true));
+        $this->assertSame('secret:value', ClassInvoker::invokeMethod([$invoker->getInstance(), $method], ['value']));
+        $this->assertSame('secret:value', $invoker->invoke('secret', ['value']));
     }
 }
 

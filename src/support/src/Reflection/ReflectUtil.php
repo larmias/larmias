@@ -84,10 +84,6 @@ class ReflectUtil
      */
     public static function setProperty(ReflectionProperty $refProperty, object $object, mixed $value): void
     {
-        if (!$refProperty->isPublic()) {
-            $refProperty->setAccessible(true);
-        }
-
         $refProperty->setValue($object, $value);
     }
 
@@ -99,10 +95,6 @@ class ReflectUtil
      */
     public static function getProperty(ReflectionProperty $refProperty, object $object): mixed
     {
-        if (!$refProperty->isPublic()) {
-            $refProperty->setAccessible(true);
-        }
-
         if (!$refProperty->isInitialized($object)) {
             return null;
         }
