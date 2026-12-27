@@ -119,13 +119,16 @@ abstract class PDOConnection extends Connection
 
     /**
      * 可重试的错误标识字符（语句已被服务端回滚，可安全重试）.
+     *
+     * 锁等待超时不在此列：失败的那一次已经等满了锁等待超时时间，锁多半还被占着，
+     * 立即重试只会再等同样长（innodb_lock_wait_timeout 默认 50 秒时协程会被卡 100 秒）；
+     * 死锁是立刻检测出来的，重试几乎没有成本.
+     *
      * @var string[]
      */
     protected array $retryMatchStr = [
         'Resource deadlock avoided',
         'Deadlock found when trying to get lock',
-        'Lock wait timeout exceeded',
-        'query_wait_timeout',
         'The last transaction was aborted due to Seamless Scaling',
     ];
 
@@ -748,8 +751,19 @@ abstract class PDOConnection extends Connection
      */
     protected function execSavepoint(string $sql): void
     {
-        if ($this->pdo->exec($sql) === false) {
-            throw new TransactionException('Transaction savepoint failed: ' . $sql);
+        try {
+            if ($this->pdo->exec($sql) === false) {
+                throw new TransactionException('Transaction savepoint failed: ' . $sql);
+            }
+        } catch (\PDOException $e) {
+            // ERRMODE_EXCEPTION 下保存点语句失败抛出的是原生 PDOException，统一包装为事务异常并保留原因
+            throw new TransactionException(
+                'Transaction savepoint failed: ' . $sql . ' (' . $e->getMessage() . ')',
+                $this->config,
+                $sql,
+                10500,
+                $e
+            );
         }
     }
 

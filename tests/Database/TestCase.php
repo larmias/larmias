@@ -26,13 +26,24 @@ class TestCase extends BaseTestCase
     protected DbManager $manager;
 
     /**
+     * SQL 监听器是否已注册.
+     */
+    protected static bool $queryListenerRegistered = false;
+
+    /**
      * @return void
      */
     protected function setUp(): void
     {
         parent::setUp();
         $container = ApplicationContext::getContainer();
-        ListenerProviderFactory::register($container->get(ListenerProviderInterface::class), $container, DbQueryExecutedListener::class);
+
+        // 注册不会去重：每个用例重复注册会让同一条语句被记录、打印多遍
+        if (! self::$queryListenerRegistered) {
+            ListenerProviderFactory::register($container->get(ListenerProviderInterface::class), $container, DbQueryExecutedListener::class);
+            self::$queryListenerRegistered = true;
+        }
+
         $this->manager = $container->get(DbManagerInterface::class);
     }
 

@@ -299,7 +299,9 @@ class ConnectionTest extends TestCase
             $connection = $this->getConnection();
 
             $this->assertSame('mysql', $connection->getConfig('type'));
-            $this->assertSame('t_', $connection->getConfig('prefix'));
+            // 表前缀来自连接配置，不假定具体环境使用的前缀
+            $config = $this->container()->get(ConfigInterface::class)->get('database', []);
+            $this->assertSame($config['connections']['mysql']['prefix'], $connection->getConfig('prefix'));
             $this->assertSame('default', $connection->getConfig('not_exists', 'default'));
             $this->assertIsArray($connection->getConfig());
         });

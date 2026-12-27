@@ -188,6 +188,21 @@ class Transaction implements TransactionInterface
     }
 
     /**
+     * 协程结束时事务仍然活跃：逐层回滚到最外层并归还连接，异常不再向外抛出.
+     *
+     * rollback() 抛出前已经关闭失效连接并清理上下文，这里无需再处理.
+     */
+    public function rollbackIfActive(): void
+    {
+        try {
+            while ($this->hasActiveTransaction()) {
+                $this->rollback();
+            }
+        } catch (Throwable) {
+        }
+    }
+
+    /**
      * 释放连接资源.
      */
     public function release(): void

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Database\Model;
 
-use Larmias\Database\Exceptions\QueryException;
 use Larmias\Database\Model;
 use Larmias\Database\Model\Pivot;
 use Larmias\Database\Model\Relations\BelongsTo;
@@ -224,8 +223,12 @@ class RelationExtendTest extends TestCase
         }
         self::assertSame([1, 3], $ids);
 
-        $this->expectException(QueryException::class);
-        RelPostModel::field('title')->lazy(1)->current();
+        // 没有选择游标列时会自动补齐到查询字段，逐条遍历照常推进
+        $titles = [];
+        foreach (RelPostModel::field('title')->lazy(1) as $post) {
+            $titles[] = $post->id . ':' . $post->title;
+        }
+        self::assertSame(['1:p1', '2:p2', '3:p3', '4:p4'], $titles);
     }
 
     public function testNestedBranchesAndLoadMissing(): void

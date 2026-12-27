@@ -149,8 +149,8 @@ return [
 连接池在非协程环境下会把 `min_active` / `max_active` 强制设为 `1`（见 `Larmias\Pool\Pool::initOptions()`），连接池相关参数仅在协程运行时有意义。
 :::
 
-::: tip PDO options 只能补充、不能覆盖默认值
-`PDOConnection::getOptions()` 的合并顺序是「内置默认选项 + 配置 options」，同名键以默认值为准。因此 `options` 只能追加新选项，无法覆盖内置的 `ERRMODE`、`EMULATE_PREPARES` 等；确有需要时请自定义连接类。
+::: tip PDO options 中同名属性以配置为准
+`PDOConnection::getOptions()` 的合并顺序是「配置 options + 内置默认选项」，同名键以配置为准，因此可以覆盖内置的 `ATTR_STRINGIFY_FETCHES`、`ATTR_EMULATE_PREPARES` 等。内置的 `ATTR_ERRMODE => ERRMODE_EXCEPTION` 是连接层异常处理的前提，不建议覆盖。
 :::
 
 ## 获取连接与查询入口
@@ -648,10 +648,12 @@ Db::commit();                    // COMMIT，outer 生效、inner 不生效
 
 关闭保存点或使用不支持保存点的自定义连接时：内层 `commit()` 只减少计数；内层 `rollback()` 无法单独撤销，会把整条事务标记为只能回滚，最外层 `commit()` 改为整体回滚并抛出 `TransactionException`（消息包含 `savepoints are disabled`），最外层 `rollback()` 正常整体回滚。
 
-`commit()` / `rollback()` 在计数为 0 或连接已不在事务中时会抛 `TransactionException`；没有开启事务就调用时，`DbProxy` 从 Context 取不到事务对象，会抛 `TransactionException('Transaction not started')`，请确保成对调用。
+`commit()` / `rollback()` 在计数为 0 或连接已不在事务中时会抛 `TransactionException`；没有开启事务就调用时，`DbProxy` 从 Context 取不到事务对象，会抛 `TransactionException('Transaction not started')`，请确保成对调用。保存点语句本身失败时（例如服务端已经回滚了整个事务、保存点不存在）同样抛 `TransactionException`，消息以 `Transaction savepoint failed` 开头，原始的 PDO 错误在 `getPrevious()` 中，该连接会被关闭并从连接池中替换。
+
+协程内还有一层兜底：协程结束时事务仍未提交或回滚（业务异常中断、协程被取消等），框架会自动回滚该事务的全部嵌套层级并归还连接，已注册的 `afterCommit` 回调会执行其回滚分支，不会泄漏连接池名额。这层兜底依赖 `CoroutineInterface::defer()`，非协程环境没有；`transaction()` 闭包仍是推荐写法。
 
 ::: warning MySQL 隐式提交
-MySQL 在事务中执行 DDL 会隐式提交，已有保存点全部失效。连接层会重置事务层级，但外层事务计数可能残留，后续提交/回滚会抛事务已结束异常。需要 DDL 时请放在事务外。
+MySQL 在事务中执行 DDL 会隐式提交当前事务，已有保存点全部失效，DDL 之前写入的数据不会回滚。此后事务内的第一条语句会抛 `TransactionException('Transaction is no longer active')`；再调用 `commit()` / `rollback()` 会抛 `TransactionException('Transaction committed or rolled back')` 并释放该事务，之后连接可以正常使用并重新开启事务。需要 DDL 时请放在事务外。
 :::
 
 ::: tip PostgreSQL 的 DDL 参与事务
@@ -1734,7 +1736,7 @@ try {
 
 `PDOException` / `QueryException` 都继承自 `DBException`，所以统一捕获 `DBException` 即可拿到 `getSql()`。
 
-连接断开时可重试：连接配置 `retry_times`（默认 `1`）控制断线/可重试错误的最大重试次数；事务中的语句不会重试。若错误发生在语句开始执行之后，连接状态未知，会抛 `StatementOutcomeUnknownException` 而不是重试，避免重复写入。
+连接断开时可重试：连接配置 `retry_times`（默认 `1`）控制断线/可重试错误的最大重试次数；事务中的语句不会重试。可重试错误指死锁类错误；锁等待超时（如 MySQL 的 `Lock wait timeout exceeded`）不会重试，因为失败的那一次已经等满了超时时间，立即重试只会再等同样长。若错误发生在语句开始执行之后，连接状态未知，会抛 `StatementOutcomeUnknownException` 而不是重试，避免重复写入。
 
 连接池的通用参数与运行机制见 [连接池](/components/pool)。
 

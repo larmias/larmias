@@ -91,15 +91,16 @@ class QueryTest extends TestCase
 
     public function testGet(): void
     {
+        // 用例自己的表里固定有三行数据，不依赖库里预先存在的用户数据
         $query = $this->newQuery();
-        $collect = $query->table('t_user')->get();
+        $collect = $query->table(self::TABLE)->get();
         $this->assertTrue($collect->isNotEmpty());
     }
 
     public function testFirst(): void
     {
         $query = $this->newQuery();
-        $data = $query->table('t_user')->first();
+        $data = $query->table(self::TABLE)->first();
         $this->assertNotNull($data);
     }
 

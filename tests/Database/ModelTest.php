@@ -135,8 +135,11 @@ class ModelTest extends TestCase
     {
         $model = UserSoftDelModel::where('id', '>', 0)->orderBy('id', 'DESC')->first();
         $this->assertTrue($model->isExists());
-        $model->delete();
-        $this->assertFalse($model->isExists());
+        $this->assertTrue($model->delete());
+
+        // 软删除只写入标记，记录本身仍然存在，因此同一实例还可以恢复
+        $this->assertTrue($model->isExists());
+        $this->assertTrue($model->trashed());
     }
 
     public function testHiddenAndGuard(): void
@@ -161,8 +164,14 @@ class ModelTest extends TestCase
 
     public function testScope(): void
     {
-        $user = UserScopeModel::scope('username', 'test')->first();
-        $this->assertSame($user->username, 'test');
+        // 自己造数据，不依赖库里预先存在用户名为 test 的记录
+        $username = 'scope_' . mt_rand(100000, 999999);
+        UserModel::create(['username' => $username, 'password' => 'test']);
+
+        $user = UserScopeModel::scope('username', $username)->first();
+
+        $this->assertNotNull($user);
+        $this->assertSame($username, $user->username);
     }
 
     public function testCounterPreservesUnrelatedEdits(): void

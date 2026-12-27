@@ -454,7 +454,7 @@ class Validator implements ValidatorInterface
      * @param string $message
      * @return self
      */
-    public function validateMessage(string|array $rule, string $message): self
+    public function validateMessage(string|array $rule, string $message = ''): self
     {
         if (is_array($rule)) {
             $this->validateMessages = array_merge($this->validateMessages, $rule);

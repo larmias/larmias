@@ -8,6 +8,7 @@ use Closure;
 use Generator;
 use Larmias\Contracts\ContainerInterface;
 use Larmias\Contracts\ContextInterface;
+use Larmias\Contracts\Coroutine\CoroutineInterface;
 use Larmias\Database\Connections\Connection;
 use Larmias\Database\Contracts\ConnectionInterface;
 use Larmias\Database\Contracts\ExecuteResultInterface;
@@ -27,6 +28,8 @@ class DbProxy implements ConnectionInterface, SequenceInterface
 
     protected ?EventDispatcherInterface $eventDispatcher = null;
 
+    protected ?CoroutineInterface $coroutine = null;
+
     /**
      * @param array<mixed> $config
      * @throws Throwable
@@ -35,6 +38,9 @@ class DbProxy implements ConnectionInterface, SequenceInterface
     {
         $this->pool = new DbPool($container, $this->config['pool'] ?? [], $this->config);
         $this->context = $container->get(ContextInterface::class);
+        if ($container->has(CoroutineInterface::class)) {
+            $this->coroutine = $container->get(CoroutineInterface::class);
+        }
     }
 
     public function connect(): bool
@@ -113,11 +119,14 @@ class DbProxy implements ConnectionInterface, SequenceInterface
      */
     public function beginTransaction(): void
     {
-        /** @var Transaction $transaction */
-        $transaction = $this->context->remember($this->getTransactionContextKey(), function () {
-            return new Transaction($this);
-        });
+        if (! $this->context->has($this->getTransactionContextKey())) {
+            $transaction = new Transaction($this);
+            $this->context->set($this->getTransactionContextKey(), $transaction);
+            $this->releaseOnCoroutineEnd($transaction);
+        }
 
+        /** @var Transaction $transaction */
+        $transaction = $this->context->get($this->getTransactionContextKey());
         $transaction->beginTransaction();
     }
 
@@ -294,6 +303,22 @@ class DbProxy implements ConnectionInterface, SequenceInterface
         throw_unless($transaction instanceof Transaction, TransactionException::class, 'Transaction not started');
 
         return $transaction;
+    }
+
+    /**
+     * 协程结束时事务仍未提交或回滚：回滚并归还连接.
+     *
+     * 事务连接随协程上下文一起销毁，连接池并不知道，不兜底的话池名额会永久泄漏.
+     */
+    protected function releaseOnCoroutineEnd(Transaction $transaction): void
+    {
+        if ($this->coroutine === null || ! $this->coroutine->isCoroutine()) {
+            return;
+        }
+
+        $this->coroutine->defer(static function () use ($transaction): void {
+            $transaction->rollbackIfActive();
+        });
     }
 
     /**
