@@ -8,6 +8,7 @@ use Larmias\Contracts\ContextInterface;
 use Larmias\Contracts\Coroutine\ChannelFactoryInterface;
 use Larmias\Contracts\Coroutine\ChannelInterface;
 use Larmias\Contracts\Pool\ConnectionInterface;
+use Larmias\Contracts\Pool\PoolException;
 use SplQueue;
 
 class Channel
@@ -19,9 +20,12 @@ class Channel
      */
     protected ?SplQueue $queue = null;
 
-    public function __construct(protected ContextInterface $context, protected ChannelFactoryInterface $channelFactory, protected int $size)
+    public function __construct(protected ContextInterface $context, protected ?ChannelFactoryInterface $channelFactory, protected int $size)
     {
         if ($this->context->inCoroutine() && ! $this->context->inFiber()) {
+            if ($this->channelFactory === null) {
+                throw new PoolException('ChannelFactoryInterface is required in coroutine mode.');
+            }
             $this->channel = $this->channelFactory->make($this->size);
         } else {
             $this->queue = new SplQueue();

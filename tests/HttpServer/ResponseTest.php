@@ -139,6 +139,19 @@ class ResponseTest extends TestCase
         self::assertNull($response->getSseEmitter()); // 原对象不受影响
     }
 
+    public function testWithHeaderPreservesSseEmitter(): void
+    {
+        $sseResponse = $this->makeResponse()->sse(function ($handler) {
+        });
+        $emitter = $sseResponse->getSseEmitter();
+
+        $modified = $sseResponse->withHeader('X-Trace-Id', 'trace-1')->withStatus(201);
+
+        self::assertSame($emitter, $modified->getSseEmitter());
+        self::assertSame('trace-1', $modified->getHeaderLine('X-Trace-Id'));
+        self::assertSame(201, $modified->getStatusCode());
+    }
+
     public function testGetResponseFallsBackToContext(): void
     {
         $serverResponse = new ServerResponse(201);

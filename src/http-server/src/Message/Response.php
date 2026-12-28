@@ -172,7 +172,7 @@ class Response implements PsrResponseInterface, ResponseInterface, SseResponseIn
      */
     public function sse(Closure $handler): PsrResponseInterface
     {
-        $response = new static($this->context, $this->getResponse());
+        $response = clone $this;
         $response->sseEmitter = new SseEmitter($handler);
         return $response;
     }
@@ -199,7 +199,10 @@ class Response implements PsrResponseInterface, ResponseInterface, SseResponseIn
         if (!method_exists($response, $name)) {
             throw new BadMethodCallException(sprintf('Call to undefined method %s::%s()', get_class($this), $name));
         }
-        return new static($this->context, $response->{$name}(...$arguments));
+        // 用 clone 保留 SSE 发射器等附加状态，避免中间件调用 withHeader 等不可变方法后丢失 SSE 回调
+        $clone = clone $this;
+        $clone->response = $response->{$name}(...$arguments);
+        return $clone;
     }
 
     /**

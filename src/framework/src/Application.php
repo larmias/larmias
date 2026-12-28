@@ -10,16 +10,22 @@ use Larmias\Contracts\ApplicationInterface;
 use Larmias\Contracts\ConfigInterface;
 use Larmias\Contracts\ConsoleInterface;
 use Larmias\Contracts\ContainerInterface;
+use Larmias\Contracts\ContextInterface;
+use Larmias\Contracts\Coroutine\ChannelFactoryInterface;
+use Larmias\Contracts\Coroutine\CoroutineInterface;
 use Larmias\Contracts\DotEnvInterface;
 use Larmias\Contracts\ServiceProviderDependInterface;
 use Larmias\Contracts\ServiceProviderInterface;
 use Larmias\Contracts\StdoutLoggerInterface;
+use Larmias\Contracts\TimerInterface;
 use Larmias\Contracts\VendorPublishInterface;
 use Larmias\Engine\Constants;
 use Larmias\Engine\Contracts\KernelInterface;
+use Larmias\Engine\Coroutine\ChannelFactory;
 use Larmias\Engine\Kernel;
 use Larmias\Engine\Constants\WorkerType;
 use Larmias\Engine\Support\EventBuilder;
+use Larmias\Engine\Sync\Driver as SyncDriver;
 use Larmias\Env\DotEnv;
 use Larmias\Event\EventDispatcherFactory;
 use Larmias\Event\ListenerProviderFactory;
@@ -38,6 +44,7 @@ use SplQueue;
 use Throwable;
 use function Larmias\Support\class_basename;
 use function Larmias\Support\get_cpu_num;
+use function Larmias\Support\is_empty;
 use function rtrim;
 use function dirname;
 use function date_default_timezone_set;
@@ -202,8 +209,31 @@ class Application implements ApplicationInterface
         foreach ($providers as $provider) {
             $this->getServiceProvider($provider)->register();
         }
+        $this->bindRuntimeFallbacks();
         foreach ($providers as $provider) {
             $this->getServiceProvider($provider)->boot();
+        }
+    }
+
+    /**
+     * 绑定非引擎运行时的最小运行时兜底（同步驱动）。
+     *
+     * 置于 Provider register 之后、boot 之前：引擎 Worker 与用户 Provider 的绑定优先，
+     * 仅当完全没有实现时使用 Sync Driver，避免 CLI（迁移/插件命令等）解析连接池依赖失败。
+     */
+    protected function bindRuntimeFallbacks(): void
+    {
+        $driver = new SyncDriver();
+        $bind = array_filter([
+            TimerInterface::class => $driver->getTimerClass(),
+            CoroutineInterface::class => $driver->getCoroutineClass(),
+            ContextInterface::class => $driver->getContextClass(),
+            ChannelFactoryInterface::class => ChannelFactory::class,
+        ], static fn(mixed $item): bool => !is_empty($item));
+        $this->container->bindIf($bind);
+
+        if (!ChannelFactory::isSupport() && ($channelClass = $driver->getChannelClass()) !== null) {
+            ChannelFactory::setDriver($channelClass);
         }
     }
 

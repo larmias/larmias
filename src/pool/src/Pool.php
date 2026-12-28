@@ -36,7 +36,7 @@ abstract class Pool implements PoolInterface
 
     protected ContextInterface $context;
 
-    protected TimerInterface $timer;
+    protected ?TimerInterface $timer = null;
 
     protected ?CoroutineInterface $coroutine = null;
 
@@ -73,7 +73,6 @@ abstract class Pool implements PoolInterface
         array $options = []
     ) {
         $this->context = $this->container->get(ContextInterface::class);
-        $this->timer = $this->container->get(TimerInterface::class);
 
         $this->initOptions($options);
         $this->initialize();
@@ -136,7 +135,7 @@ abstract class Pool implements PoolInterface
         }
         $this->closed = true;
         if ($this->heartbeatId > 0) {
-            $this->timer->del($this->heartbeatId);
+            $this->timer?->del($this->heartbeatId);
         }
 
         $handler = function () {
@@ -222,7 +221,9 @@ abstract class Pool implements PoolInterface
 
     protected function createChannel(): Channel
     {
-        return new Channel($this->context, $this->container->get(ChannelFactoryInterface::class), $this->maxActive());
+        // 定时器与通道工厂仅在需要时解析：CLI（迁移等）无引擎协程环境时不必依赖它们
+        $channelFactory = $this->isCoroutine() ? $this->container->get(ChannelFactoryInterface::class) : null;
+        return new Channel($this->context, $channelFactory, $this->maxActive());
     }
 
     /**
@@ -313,6 +314,7 @@ abstract class Pool implements PoolInterface
         if ($this->options['heartbeat'] <= 0) {
             return;
         }
+        $this->timer ??= $this->container->get(TimerInterface::class);
         $this->heartbeatId = $this->timer->tick(intval($this->options['heartbeat'] * 1000), function () {
             $this->checkLifetime();
             $this->checkMaxIdleTime();
