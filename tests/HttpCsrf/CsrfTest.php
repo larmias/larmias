@@ -163,14 +163,4 @@ class ArrayCsrfContext implements ContextInterface
     {
         unset($this->items[$id]);
     }
-
-    public function inCoroutine(): bool
-    {
-        return false;
-    }
-
-    public function inFiber(): bool
-    {
-        return false;
-    }
 }

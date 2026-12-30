@@ -10,6 +10,7 @@ use Larmias\Config\Config;
 use Larmias\Contracts\ConfigInterface;
 use Larmias\Contracts\ContextInterface;
 use Larmias\Contracts\Coroutine\ChannelFactoryInterface;
+use Larmias\Contracts\Coroutine\CoroutineInterface;
 use Larmias\Contracts\Redis\ConnectionInterface;
 use Larmias\Contracts\Redis\RedisFactoryInterface;
 use Larmias\Contracts\TimerInterface;
@@ -55,6 +56,7 @@ abstract class TestCase extends BaseTestCase
         $container->bind([
             ConfigInterface::class => new Config(['redis' => $redis, 'async_queue' => $queues]),
             ContextInterface::class => $this->createStub(ContextInterface::class),
+            CoroutineInterface::class => $this->createStub(CoroutineInterface::class),
             ChannelFactoryInterface::class => $this->createStub(ChannelFactoryInterface::class),
             TimerInterface::class => $this->createStub(TimerInterface::class),
         ]);

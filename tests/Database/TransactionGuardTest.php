@@ -27,7 +27,7 @@ class GuardCoroutineStub implements CoroutineInterface
      */
     public array $deferred = [];
 
-    public function __construct(private readonly bool $inCoroutine = true)
+    public function __construct(private readonly bool $coroutine = true)
     {
     }
 
@@ -79,12 +79,17 @@ class GuardCoroutineStub implements CoroutineInterface
 
     public function isCoroutine(): bool
     {
-        return $this->inCoroutine;
+        return $this->coroutine;
     }
 
     public function isFiber(): bool
     {
         return false;
+    }
+
+    public function isTrueAsync(): bool
+    {
+        return $this->isCoroutine() && ! $this->isFiber();
     }
 }
 
@@ -238,10 +243,10 @@ class TransactionGuardTest extends TestCase
      * @param array<int, string> $calls 连接上发生过的调用，按引用写回
      * @return array{0: GuardTestProxy, 1: GuardCoroutineStub, 2: ContextInterface}
      */
-    private function newProxy(array &$calls, bool $savepoints = false, ?callable $onRollback = null, bool $inCoroutine = true): array
+    private function newProxy(array &$calls, bool $savepoints = false, ?callable $onRollback = null, bool $coroutineMode = true): array
     {
         $context = new ArrayContext();
-        $coroutine = new GuardCoroutineStub($inCoroutine);
+        $coroutine = new GuardCoroutineStub($coroutineMode);
         $inTransaction = false;
 
         $connection = $this->createMock(Connection::class);

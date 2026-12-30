@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Pool;
 
-use Larmias\Context\ArrayContext;
 use Larmias\Contracts\ContainerInterface;
-use Larmias\Contracts\ContextInterface;
 use Larmias\Contracts\Pool\ConnectionInterface;
 use Larmias\Di\Container;
 use Larmias\Pool\Connection;
@@ -21,10 +19,9 @@ use PHPUnit\Framework\TestCase;
 #[Group('unit')]
 class PoolLazyDependenciesTest extends TestCase
 {
-    public function testPoolWorksWithoutTimerAndChannelFactoryBindings(): void
+    public function testPoolWorksWithoutRuntimeBindings(): void
     {
         $container = new Container();
-        $container->bind(ContextInterface::class, new ArrayContext());
 
         $pool = $this->makePool($container, ['min_active' => 1, 'max_active' => 1, 'wait_timeout' => 0.1, 'heartbeat' => 0.0]);
 

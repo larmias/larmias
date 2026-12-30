@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Larmias\Engine\WorkerMan;
 
 use Closure;
-use Fiber as BaseFiber;
 use Larmias\Contracts\ContextInterface;
 use RuntimeException;
 use Workerman\Coroutine\Context as WorkermanContext;
@@ -86,22 +85,6 @@ class Context implements ContextInterface
     public function clear(): void
     {
         WorkermanContext::destroy();
-    }
-
-    /**
-     * @return bool
-     */
-    public function inCoroutine(): bool
-    {
-        return \Workerman\Coroutine::isCoroutine();
-    }
-
-    /**
-     * @return bool
-     */
-    public function inFiber(): bool
-    {
-        return BaseFiber::getCurrent() !== null;
     }
 
     protected function checkCid(?int $cid = null): void

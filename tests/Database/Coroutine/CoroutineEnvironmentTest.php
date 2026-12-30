@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace LarmiasTest\Database\Coroutine;
 
 use Larmias\Contracts\ContextInterface;
+use Larmias\Contracts\Coroutine\CoroutineInterface;
 use Larmias\Engine\Swoole\Context as SwooleContext;
 use PHPUnit\Framework\Attributes\Group;
 use Swoole\Coroutine;
@@ -27,10 +28,12 @@ class CoroutineEnvironmentTest extends CoroutineTestCase
     {
         $context = $this->container()->get(ContextInterface::class);
         $this->assertInstanceOf(SwooleContext::class, $context, '并发隔离依赖 Swoole 协程上下文，当前绑定的是 ' . $context::class);
-        $this->assertFalse($context->inCoroutine(), '测试入口下 PHPUnit 运行在协程之外');
 
-        $this->runInCoroutine(function () use ($context): void {
-            $this->assertTrue($context->inCoroutine());
+        $coroutine = $this->container()->get(CoroutineInterface::class);
+        $this->assertFalse($coroutine->isCoroutine(), '测试入口下 PHPUnit 运行在协程之外');
+
+        $this->runInCoroutine(function () use ($coroutine): void {
+            $this->assertTrue($coroutine->isCoroutine());
             $this->assertGreaterThan(0, Coroutine::getCid());
         });
     }

@@ -69,18 +69,6 @@ class ContextTest extends TestCase
         self::assertFalse($result['hasOnlyChild']);
     }
 
-    public function testInCoroutineAndInFiber(): void
-    {
-        $result = [];
-        \Swoole\Coroutine\run(function () use (&$result) {
-            $context = new Context(new Coroutine());
-            $result['inCoroutine'] = $context->inCoroutine();
-            $result['inFiber'] = $context->inFiber();
-        });
-        self::assertTrue($result['inCoroutine']);
-        self::assertFalse($result['inFiber']);
-    }
-
     public function testNullValueBehavesAsMissing(): void
     {
         $result = [];
@@ -99,7 +87,6 @@ class ContextTest extends TestCase
     {
         $context = new Context(new Coroutine());
 
-        self::assertFalse($context->inCoroutine());
         self::assertFalse($context->has('key'));
         self::assertSame('value', $context->set('key', 'value'));
         self::assertTrue($context->has('key'));

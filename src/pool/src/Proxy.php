@@ -64,8 +64,11 @@ abstract class Proxy
     {
         $this->config = $config;
         $this->context = $this->container->get(ContextInterface::class);
-        if ($this->context->inCoroutine() && ! $this->context->inFiber()) {
-            $this->coroutine = $this->container->get(CoroutineInterface::class);
+        if ($this->container->has(CoroutineInterface::class)) {
+            $coroutine = $this->container->get(CoroutineInterface::class);
+            if ($coroutine instanceof CoroutineInterface && $coroutine->isTrueAsync()) {
+                $this->coroutine = $coroutine;
+            }
         }
         $this->pool = $this->makePool($config['pool'] ?? [], $config);
     }

@@ -20,6 +20,7 @@ use Larmias\Engine\Contracts\KernelInterface;
 use Larmias\Engine\Contracts\WorkerConfigInterface;
 use Larmias\Engine\Contracts\WorkerInterface;
 use Larmias\Engine\Coroutine\ChannelFactory;
+use Larmias\Support\Helper;
 use Throwable;
 use function array_merge;
 use function extension_loaded;
@@ -117,6 +118,10 @@ abstract class Worker implements WorkerInterface
 
         if ($this->container->has(ContextInterface::class)) {
             Context::setContext($this->container->get(ContextInterface::class));
+        }
+
+        if ($this->container->has(CoroutineInterface::class)) {
+            Helper::setCoroutine($this->container->get(CoroutineInterface::class));
         }
     }
 

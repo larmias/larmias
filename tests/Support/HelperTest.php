@@ -4,13 +4,10 @@ declare(strict_types=1);
 
 namespace LarmiasTest\Support;
 
-use Closure;
-use Larmias\Context\Context;
 use Larmias\Contracts\Arrayable;
-use Larmias\Contracts\ContextInterface;
+use Larmias\Contracts\Coroutine\CoroutineInterface;
 use Larmias\Support\Helper;
 use PHPUnit\Framework\Attributes\Group;
-use ReflectionProperty;
 
 /**
  * @internal
@@ -75,20 +72,23 @@ class HelperTest extends TestCase
 
     public function testIsTrueAsync(): void
     {
-        $property = new ReflectionProperty(Context::class, 'context');
-        $original = $property->getValue();
+        $original = Helper::getCoroutine();
 
         try {
-            Context::setContext(new HelperContextFixture(true, false));
+            $coroutine = $this->createMock(CoroutineInterface::class);
+            $coroutine->method('isTrueAsync')->willReturn(true);
+            Helper::setCoroutine($coroutine);
             $this->assertTrue(Helper::isTrueAsync());
 
-            Context::setContext(new HelperContextFixture(true, true));
+            $coroutine = $this->createMock(CoroutineInterface::class);
+            $coroutine->method('isTrueAsync')->willReturn(false);
+            Helper::setCoroutine($coroutine);
             $this->assertFalse(Helper::isTrueAsync());
 
-            Context::setContext(new HelperContextFixture(false, false));
+            Helper::setCoroutine(null);
             $this->assertFalse(Helper::isTrueAsync());
         } finally {
-            $property->setValue(null, $original);
+            Helper::setCoroutine($original);
         }
     }
 }
@@ -121,46 +121,5 @@ class HelperArrayableFixture implements Arrayable
     public function toArray(): array
     {
         return $this->items;
-    }
-}
-
-class HelperContextFixture implements ContextInterface
-{
-    public function __construct(private bool $coroutine, private bool $fiber)
-    {
-    }
-
-    public function get(string $id, mixed $default = null, ?int $cid = null): mixed
-    {
-        return $default;
-    }
-
-    public function set(string $id, mixed $value, ?int $cid = null): mixed
-    {
-        return $value;
-    }
-
-    public function remember(string $id, Closure $closure, ?int $cid = null): mixed
-    {
-        return $closure();
-    }
-
-    public function has(string $id, ?int $cid = null): bool
-    {
-        return false;
-    }
-
-    public function destroy(string $id, ?int $cid = null): void
-    {
-    }
-
-    public function inCoroutine(): bool
-    {
-        return $this->coroutine;
-    }
-
-    public function inFiber(): bool
-    {
-        return $this->fiber;
     }
 }

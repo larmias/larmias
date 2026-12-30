@@ -36,6 +36,7 @@ use Larmias\Framework\Listeners\WorkerStartListener;
 use Larmias\Framework\Logger\StdoutLogger;
 use Larmias\Stringable\Str;
 use Larmias\Support\FileSystem\Finder;
+use Larmias\Support\Helper;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\EventDispatcher\ListenerProviderInterface;
 use Closure;
@@ -231,6 +232,10 @@ class Application implements ApplicationInterface
             ChannelFactoryInterface::class => ChannelFactory::class,
         ], static fn(mixed $item): bool => !is_empty($item));
         $this->container->bindIf($bind);
+
+        if ($this->container->has(CoroutineInterface::class)) {
+            Helper::setCoroutine($this->container->get(CoroutineInterface::class));
+        }
 
         if (!ChannelFactory::isSupport() && ($channelClass = $driver->getChannelClass()) !== null) {
             ChannelFactory::setDriver($channelClass);

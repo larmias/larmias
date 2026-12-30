@@ -47,6 +47,7 @@ composer require larmias/coroutine
 | `resume(int $id, mixed ...$params): mixed` | 恢复指定协程 |
 | `isCoroutine(): bool` | 是否处于协程环境 |
 | `isFiber(): bool` | 是否处于 Fiber 环境 |
+| `isTrueAsync(): bool` | 是否处于引擎原生协程（等价于 `isCoroutine() && ! isFiber()`） |
 
 `create()` 返回的 `CoroutineCallableInterface` 提供 `getId(): int` 与 `execute(callable, ...$params)`。Swoole 实现中 `getId()` 在协程创建失败时抛 `RuntimeException: Coroutine was not be executed.`；Workerman 实现额外提供 `begin()` / `end()` 钩子。
 
@@ -284,7 +285,8 @@ $executed = once(function () {
 | `defer()` | `Swoole\Coroutine::defer()` | `Workerman\Coroutine::defer()` |
 | `yield()` / `resume()` | 底层调用不传递 `$value` / `$params`，传入值会被忽略 | `suspend($value)` / `$co->resume(...$params)` |
 | `isCoroutine()` | `id() > 0` | `Workerman\Coroutine::isCoroutine()` |
-| `isFiber()` | 恒为 `false` | 当前事件循环为 `Workerman\Events\Fiber` 时为 `true` |
+| `isFiber()` | 恒为 `false` | `Fiber::getCurrent() !== null`（处于 Fiber 中为 `true`） |
+| `isTrueAsync()` | `isCoroutine() && ! isFiber()`（协程内为 `true`） | `isCoroutine() && ! isFiber()`（Fiber 协程下恒为 `false`） |
 | 通道实现 | `Swoole\Coroutine\Channel` | `Workerman\Coroutine\Channel` |
 | `isTimeout()` | 可用 | 抛 `RuntimeException: Not supported.` |
 
@@ -294,7 +296,7 @@ $executed = once(function () {
 
 | 门面/类 | 方法 |
 | --- | --- |
-| `Coroutine` | `create`、`id`、`pid`、`set`、`defer`、`yield`、`resume`、`isCoroutine`、`isFiber` |
+| `Coroutine` | `create`、`id`、`pid`、`set`、`defer`、`yield`、`resume`、`isCoroutine`、`isFiber`、`isTrueAsync` |
 | `ChannelFactory` | `make(int $size = 0): ChannelInterface` |
 | `Locker` | `lock(?string $key = null): bool`、`unlock(?string $key = null): bool` |
 | `ChannelInterface` | `push`、`pop`、`capacity`、`length`、`close`、`isClosing`、`isEmpty`、`isFull`、`isAvailable`、`hasProducers`、`hasConsumers`、`isReadable`、`isWritable`、`isTimeout` |

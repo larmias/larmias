@@ -8,7 +8,7 @@ use Larmias\AsyncQueue\Contracts\PollingDriverInterface;
 use Larmias\AsyncQueue\Contracts\QueueDriverInterface;
 use Larmias\AsyncQueue\Contracts\QueueInterface;
 use Larmias\AsyncQueue\Worker;
-use Larmias\Contracts\ContextInterface;
+use Larmias\Contracts\Coroutine\CoroutineInterface;
 use Larmias\Contracts\TimerInterface;
 use PHPUnit\Framework\Attributes\Group;
 
@@ -36,7 +36,7 @@ class WorkerTest extends UnitTestCase
             });
         $timer->expects($this->once())->method('del')->with(1)->willReturn(true);
 
-        $worker = new Worker($this->container(), $queue, $this->context(), $timer);
+        $worker = new Worker($this->container(), $queue, $this->coroutine(), $timer);
         $worker->run('redis', 'emails');
 
         $this->assertTrue($worker->isRunning());
@@ -66,7 +66,7 @@ class WorkerTest extends UnitTestCase
             return count($scheduled);
         });
         $timer->expects($this->once())->method('del')->with(3);
-        $worker = new Worker($this->container(), $queue, $this->context(), $timer);
+        $worker = new Worker($this->container(), $queue, $this->coroutine(), $timer);
         self::assertFalse($worker->isRunning());
         $worker->run(null, 'emails');
         $scheduled[0][1]();
@@ -88,11 +88,12 @@ class WorkerTest extends UnitTestCase
         $queue = $this->createMock(QueueInterface::class);
         $queue->method('driver')->willReturn($driver);
 
-        $context = $this->createMock(ContextInterface::class);
-        $context->method('inCoroutine')->willReturn(true);
-        $context->method('inFiber')->willReturn(false);
+        $coroutine = $this->createMock(CoroutineInterface::class);
+        $coroutine->method('isCoroutine')->willReturn(true);
+        $coroutine->method('isFiber')->willReturn(false);
+        $coroutine->method('isTrueAsync')->willReturn(true);
 
-        $worker = new Worker($this->container(), $queue, $context, $this->createMock(TimerInterface::class));
+        $worker = new Worker($this->container(), $queue, $coroutine, $this->createMock(TimerInterface::class));
         $worker->run();
 
         $this->assertFalse($worker->isRunning());

@@ -48,8 +48,11 @@ class SocketLog implements OutputInterface
     )
     {
         $this->config = array_merge($this->config, $config);
-        if ($this->context->inCoroutine()) {
-            $this->coroutine = $this->container->get(CoroutineInterface::class);
+        if ($this->container->has(CoroutineInterface::class)) {
+            $coroutine = $this->container->get(CoroutineInterface::class);
+            if ($coroutine instanceof CoroutineInterface && $coroutine->isCoroutine()) {
+                $this->coroutine = $coroutine;
+            }
         }
     }
 

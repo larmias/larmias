@@ -261,6 +261,9 @@ class ClientProxyLeaseTest extends TestCase
         $coroutine = new ClientLeaseCoroutine();
         $context = new ClientLeaseContext();
         $container = $this->createMock(ContainerInterface::class);
+        $container->method('has')->willReturnCallback(
+            static fn (string $id): bool => $id === CoroutineInterface::class
+        );
         $container->method('get')->willReturnCallback(
             static fn (string $id): mixed => match ($id) {
                 ContextInterface::class => $context,
@@ -281,6 +284,9 @@ class ClientProxyLeaseTest extends TestCase
         $context = new ClientLeaseContext();
         $coroutine ??= new ClientLeaseCoroutine();
         $container = $this->createMock(ContainerInterface::class);
+        $container->method('has')->willReturnCallback(
+            static fn (string $id): bool => $id === CoroutineInterface::class
+        );
         $container->method('get')->willReturnCallback(
             static fn (string $id): mixed => match ($id) {
                 ContextInterface::class => $context,
@@ -460,16 +466,6 @@ class ClientLeaseContext implements ContextInterface
     {
         unset($this->data[$id]);
     }
-
-    public function inCoroutine(): bool
-    {
-        return true;
-    }
-
-    public function inFiber(): bool
-    {
-        return false;
-    }
 }
 
 class ClientLeaseCoroutine implements CoroutineInterface
@@ -518,6 +514,11 @@ class ClientLeaseCoroutine implements CoroutineInterface
     public function isFiber(): bool
     {
         return false;
+    }
+
+    public function isTrueAsync(): bool
+    {
+        return $this->isCoroutine() && ! $this->isFiber();
     }
 
     public function flush(): void

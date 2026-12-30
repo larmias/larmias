@@ -16,7 +16,7 @@ Pool（abstract）
  └── Connection（abstract，保存 pool / connectTime / lastActiveTime / inPool / coroutineIo，实现 release/reset/ping）
 ```
 
-契约都在 `larmias/contracts` 里：`Pool\PoolInterface`、`Pool\ConnectionInterface`、`Pool\PoolException`、`Coroutine\ChannelInterface`、`Coroutine\ChannelFactoryInterface`、`TimerInterface`、`ContextInterface`。
+契约都在 `larmias/contracts` 里：`Pool\PoolInterface`、`Pool\ConnectionInterface`、`Pool\PoolException`、`Coroutine\ChannelInterface`、`Coroutine\ChannelFactoryInterface`、`Coroutine\CoroutineInterface`、`TimerInterface`。
 
 ## 安装
 
@@ -24,7 +24,7 @@ Pool（abstract）
 composer require larmias/pool
 ```
 
-`composer.json` 只声明了 `php >= 8.1` 与 `larmias/contracts`，Channel、定时器、协程能力全部来自运行时容器，因此**必须运行在 Larmias 应用内**。
+`composer.json` 只声明了 `php >= 8.1` 与 `larmias/contracts`，Channel、定时器、协程能力全部来自运行时容器；未绑定协程实现时按同步环境降级，正常使用仍建议通过 Larmias 引擎启动应用。
 
 ## 运行环境：容器必须提供的东西
 
@@ -32,14 +32,13 @@ composer require larmias/pool
 
 | 依赖 | 时机 | 说明 |
 |---|---|---|
-| `ContextInterface` | 构造时 | 判断是否处于协程（`inCoroutine()` / `inFiber()`） |
-| `TimerInterface` | 构造时 | 心跳定时器 `tick()` |
-| `ChannelFactoryInterface` | 首次 `ensureChannel()` 时 | 创建容量为 `max_active` 的 Channel |
-| `CoroutineInterface` | 协程环境执行异步预热 / 异步断连 / `close()` 的 drain 时 | 按需解析 |
+| `CoroutineInterface` | 构造时 | 判断是否处于真异步协程（`isTrueAsync()`）；未绑定时降级为 `false` |
+| `TimerInterface` | 开启心跳时按需解析 | 心跳定时器 `tick()` |
+| `ChannelFactoryInterface` | 首次 `ensureChannel()` 时（仅协程模式） | 创建容量为 `max_active` 的 Channel |
 
-这些绑定由引擎的 `Worker::bind()` 统一完成——`ContextInterface` / `TimerInterface` / `CoroutineInterface` 指向当前引擎驱动（Swoole、WorkerMan）的实现，`ChannelFactoryInterface` 指向 `Larmias\Coroutine\ChannelFactory`，其底层 Channel 由驱动的 Channel 类提供。
+这些绑定由引擎的 `Worker::bind()`（以及 `Application` 的同步运行时兜底）统一完成——`TimerInterface` / `CoroutineInterface` 指向当前引擎驱动（Swoole、WorkerMan）的实现，`ChannelFactoryInterface` 指向 `Larmias\Coroutine\ChannelFactory`，其底层 Channel 由驱动的 Channel 类提供。
 
-所以在普通 PHP-FPM 或裸脚本里 `new Pool(...)` 会因为拿不到这些绑定而失败；请通过引擎启动应用，或在测试里手动向容器绑定假的实现。
+未绑定 `CoroutineInterface` 时 `Pool` 按同步环境降级；协程模式需要 `ChannelFactoryInterface`，开启心跳时需要 `TimerInterface`。请通过引擎启动应用，或在测试里手动向容器绑定假的实现。
 
 ## 配置项
 
@@ -77,9 +76,9 @@ composer require larmias/pool
 - 首次借用发生在协程外：`coroutineMode = false`，创建 `SplQueue`，预热 `min(1, min_active)` 条连接，不等待。
 - 池先在协程外使用、之后在协程内使用：`switchToCoroutineMode()` 把原同步通道整体挪作 `syncChannel`（只服务协程外借用），协程内改用新建的协程 Channel；已有的阻塞 socket 不会被协程内借出。
 
-判定函数是 `context->inCoroutine() && !context->inFiber()`，同步阶段创建的连接对象会记录 `coroutineIo`，归还在 `syncChannel` 与协程通道之间按创建时机路由：
+判定函数是 `CoroutineInterface::isTrueAsync()`（等价于 `isCoroutine() && ! isFiber()`），同步阶段创建的连接对象会记录 `coroutineIo`，归还在 `syncChannel` 与协程通道之间按创建时机路由：
 
-| 环境 | `inCoroutine()` | `inFiber()` | `Pool::isCoroutine()` | 结果 |
+| 环境 | `isCoroutine()` | `isFiber()` | `isTrueAsync()` / `Pool::isCoroutine()` | 结果 |
 |---|---|---|---|---|
 | Swoole 协程内 | `true` | 恒 `false` | `true` | 协程通道，可等待、按配置预热 |
 | Swoole 主进程/非协程 | `false` | `false` | `false` | 同步通道 `SplQueue` |
@@ -121,7 +120,7 @@ $pool = new MyPool($container, [
 
 构造过程是固定顺序：
 
-1. 解析 `ContextInterface`、`TimerInterface`；
+1. 解析 `CoroutineInterface`（未绑定时按同步环境降级）；
 2. `initOptions()` 合并默认值；
 3. `initialize()`：仅启动心跳；通道创建与预热推迟到首次 `get()` 的 `ensureChannel()`。
 
@@ -384,7 +383,7 @@ public function setLastActiveTime(int $lastActiveTime): void;
 - 非协程 `pop()` 没有超时概念，空队列直接返回 `null`，由 `Pool::get()` 转为 `PoolException`。
 
 ::: warning `Channel::isCoroutine()` 的含义
-它表示该 Channel 实例底层是否为协程 Channel（`$this->channel !== null`），不是查询当前上下文是否处于协程；上下文判定请用 `ContextInterface::inCoroutine() && !inFiber()`。
+它表示该 Channel 实例底层是否为协程 Channel（`$this->channel !== null`），不是查询当前上下文是否处于协程；上下文判定请用 `CoroutineInterface::isTrueAsync()`（等价于 `isCoroutine() && ! isFiber()`）。
 :::
 
 ## 内置连接池
@@ -442,7 +441,7 @@ if (! $bound) {
     $this->borrowedConnections[$connection] = new stdClass(); // 本次借用的 token
     if ($session) {
         $this->context->set($key, $connection);
-        $this->container->get(CoroutineInterface::class)->defer(function () use ($key, $connection, $token) {
+        $this->coroutine?->defer(function () use ($key, $connection, $token) {
             if (($this->borrowedConnections[$connection] ?? null) !== $token) {
                 return; // 已被提前归还
             }
@@ -474,7 +473,7 @@ if (($bound || $session) && $connection->isSessionClosed()) {
 | 跨上下文借还连接 | 协程内借出、协程外归还时会向协程 Channel `push`，Swoole 下抛 `Swoole\Error`；必须在同一运行模式内成对操作 |
 | 归还时不 reset | 脏状态（事务、`select` 切库）由下次 `get()` 的 `reset()` 处理，DB 的 `reset()` 目前是空实现，事务需业务自己回滚 |
 | 协程下预热异步 | 首次 `get()` 时异步预热 `min_active`，返回后立刻读 `getIdleCount()` 可能偏小；同步环境首次 `get()` 时同步预热最多 1 条 |
-| WorkerMan + Fiber | `inFiber()` 为 `true`，按同步通道运行（不可等待），但 `max_active` 等配置照常生效，不再强制改成单连接 |
+| WorkerMan + Fiber | `isFiber()` 为 `true`，`isTrueAsync()` 返回 `false`，按同步通道运行（不可等待），但 `max_active` 等配置照常生效，不再强制改成单连接 |
 | `ping()` 异常打断心跳 | 自定义连接必须自行 try/catch |
 | `PoolInterface` 缺监控方法 | 只有 `getConnectionCount()` 等在具体 `Pool` 上 |
 

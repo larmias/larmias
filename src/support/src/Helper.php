@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace Larmias\Support;
 
-use Larmias\Context\Context;
 use Larmias\Contracts\Arrayable;
+use Larmias\Contracts\Coroutine\CoroutineInterface;
+
 use function method_exists;
 
 class Helper
@@ -14,6 +15,11 @@ class Helper
      * @var array
      */
     protected static array $cache = [];
+
+    /**
+     * @var CoroutineInterface|null
+     */
+    protected static ?CoroutineInterface $coroutine = null;
 
     /**
      * 判断对象方法是否存在
@@ -67,7 +73,24 @@ class Helper
      */
     public static function isTrueAsync(): bool
     {
-        return Context::inCoroutine() && !Context::inFiber();
+        return static::$coroutine?->isTrueAsync() ?? false;
+    }
+
+    /**
+     * @param CoroutineInterface|null $coroutine
+     * @return void
+     */
+    public static function setCoroutine(?CoroutineInterface $coroutine): void
+    {
+        static::$coroutine = $coroutine;
+    }
+
+    /**
+     * @return CoroutineInterface|null
+     */
+    public static function getCoroutine(): ?CoroutineInterface
+    {
+        return static::$coroutine;
     }
 
     /**

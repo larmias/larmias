@@ -6,7 +6,7 @@ namespace LarmiasTest\AsyncQueue\Unit;
 
 use Larmias\AsyncQueue\Driver\Redis;
 use Larmias\AsyncQueue\Driver\RedisStream;
-use Larmias\Contracts\ContextInterface;
+use Larmias\Contracts\Coroutine\CoroutineInterface;
 use Larmias\Contracts\Redis\RedisFactoryInterface;
 use Larmias\Di\Container;
 use LarmiasTest\AsyncQueue\Stub\FakeRedis;
@@ -43,12 +43,13 @@ abstract class UnitTestCase extends TestCase
         return new Container();
     }
 
-    protected function context(): ContextInterface
+    protected function coroutine(): CoroutineInterface
     {
-        $context = $this->createMock(ContextInterface::class);
-        $context->method('inCoroutine')->willReturn(false);
-        $context->method('inFiber')->willReturn(false);
-        return $context;
+        $coroutine = $this->createMock(CoroutineInterface::class);
+        $coroutine->method('isCoroutine')->willReturn(false);
+        $coroutine->method('isFiber')->willReturn(false);
+        $coroutine->method('isTrueAsync')->willReturn(false);
+        return $coroutine;
     }
 
     protected function makeRedis(FakeRedis $redis, array $config = []): Redis
@@ -56,7 +57,7 @@ abstract class UnitTestCase extends TestCase
         $container = $this->container();
         $container->bind(RedisFactoryInterface::class, new StubRedisFactory($redis));
 
-        return new Redis($container, $this->context(), null, null, array_merge(self::REDIS_CONFIG, $config));
+        return new Redis($container, $this->coroutine(), null, null, array_merge(self::REDIS_CONFIG, $config));
     }
 
     protected function makeStream(FakeStreamRedis $redis, array $config = []): RedisStream
@@ -64,6 +65,6 @@ abstract class UnitTestCase extends TestCase
         $container = $this->container();
         $container->bind(RedisFactoryInterface::class, new StubRedisFactory($redis));
 
-        return new RedisStream($container, $this->context(), null, null, array_merge(self::STREAM_CONFIG, $config));
+        return new RedisStream($container, $this->coroutine(), null, null, array_merge(self::STREAM_CONFIG, $config));
     }
 }

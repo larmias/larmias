@@ -127,7 +127,7 @@ phpredis 的 `OPT_PREFIX` 会自动给所有键加前缀，`OPT_SERIALIZER` 负�
 
 - 池先在协程外创建、后在协程内首次借用时：原有同步通道保留给协程外借用，协程内改用新建的协程通道，互不混用。
 - 同步阶段创建的连接是阻塞 socket，不会在协程内借出。
-- `Workerman` 的 Fiber 环境下 `inFiber()` 为 `true`，`Pool::isCoroutine()` 返回 `false`，因此按同步通道运行，但 `max_active` 等配置仍按配置生效（不再被强制改成 `1`）。
+- `Workerman` 的 Fiber 环境下 `isFiber()` 为 `true`，`isTrueAsync()` 返回 `false`，`Pool::isCoroutine()` 返回 `false`，因此按同步通道运行，但 `max_active` 等配置仍按配置生效（不再被强制改成 `1`）。
 :::
 
 ## 获取客户端

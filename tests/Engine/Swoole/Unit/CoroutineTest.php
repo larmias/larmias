@@ -25,6 +25,7 @@ class CoroutineTest extends TestCase
         self::assertSame(-1, $coroutine->id());
         self::assertFalse($coroutine->isCoroutine());
         self::assertFalse($coroutine->isFiber());
+        self::assertFalse($coroutine->isTrueAsync());
     }
 
     public function testIdAndIsCoroutineInsideCoroutine(): void
@@ -33,6 +34,8 @@ class CoroutineTest extends TestCase
             $coroutine = new Coroutine();
             self::assertGreaterThan(0, $coroutine->id());
             self::assertTrue($coroutine->isCoroutine());
+            self::assertFalse($coroutine->isFiber());
+            self::assertTrue($coroutine->isTrueAsync());
         });
     }
 

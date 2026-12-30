@@ -18,6 +18,7 @@ use Larmias\Facade\AbstractFacade;
  * @method static mixed resume(int $id, mixed ...$params)
  * @method static bool isCoroutine()
  * @method static bool isFiber()
+ * @method static bool isTrueAsync()
  */
 class Coroutine extends AbstractFacade
 {

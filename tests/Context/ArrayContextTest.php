@@ -55,12 +55,4 @@ class ArrayContextTest extends TestCase
         self::assertSame('first', $second);
         self::assertSame(1, $calls);
     }
-
-    public function testCoroutineAndFiberFlags(): void
-    {
-        $context = new ArrayContext();
-
-        self::assertFalse($context->inCoroutine());
-        self::assertFalse($context->inFiber());
-    }
 }

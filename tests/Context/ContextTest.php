@@ -62,16 +62,6 @@ class ContextTest extends TestCase
         $this->assertSame('fallback', Context::get('name', 'fallback', 3));
     }
 
-    public function testCoroutineFlags(): void
-    {
-        $context = $this->useContext();
-        $context->coroutine = true;
-        $context->fiber = true;
-
-        $this->assertTrue(Context::inCoroutine());
-        $this->assertTrue(Context::inFiber());
-    }
-
     public function testMissingContextThrows(): void
     {
         $original = $this->contextProperty->getValue();
@@ -129,10 +119,6 @@ class FakeContext implements ContextInterface
 {
     public array $data = [];
 
-    public bool $coroutine = false;
-
-    public bool $fiber = false;
-
     public function get(string $id, mixed $default = null, ?int $cid = null): mixed
     {
         return $this->data[$this->key($id, $cid)] ?? $default;
@@ -160,16 +146,6 @@ class FakeContext implements ContextInterface
     public function destroy(string $id, ?int $cid = null): void
     {
         unset($this->data[$this->key($id, $cid)]);
-    }
-
-    public function inCoroutine(): bool
-    {
-        return $this->coroutine;
-    }
-
-    public function inFiber(): bool
-    {
-        return $this->fiber;
     }
 
     private function key(string $id, ?int $cid): string

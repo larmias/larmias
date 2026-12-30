@@ -14,7 +14,7 @@ class FakeCoroutine implements CoroutineInterface
 {
     public static int $created = 0;
 
-    public function __construct(private readonly bool $inCoroutine = true)
+    public function __construct(private readonly bool $coroutine = true)
     {
     }
 
@@ -57,11 +57,16 @@ class FakeCoroutine implements CoroutineInterface
 
     public function isCoroutine(): bool
     {
-        return $this->inCoroutine;
+        return $this->coroutine;
     }
 
     public function isFiber(): bool
     {
         return false;
+    }
+
+    public function isTrueAsync(): bool
+    {
+        return $this->isCoroutine() && ! $this->isFiber();
     }
 }

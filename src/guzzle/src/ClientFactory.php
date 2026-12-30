@@ -6,7 +6,7 @@ namespace Larmias\Guzzle;
 
 use Larmias\Contracts\Client\Http\ClientFactoryInterface;
 use Larmias\Contracts\ContainerInterface;
-use Larmias\Contracts\ContextInterface;
+use Larmias\Contracts\Coroutine\CoroutineInterface;
 use GuzzleHttp\Client;
 use GuzzleHttp\HandlerStack;
 use Larmias\Guzzle\Handler\CoroutineHandler;
@@ -15,9 +15,8 @@ class ClientFactory
 {
     /**
      * @param ContainerInterface $container
-     * @param ContextInterface $context
      */
-    public function __construct(protected ContainerInterface $container, protected ContextInterface $context)
+    public function __construct(protected ContainerInterface $container)
     {
     }
 
@@ -27,7 +26,8 @@ class ClientFactory
      */
     public function create(array $config = []): Client
     {
-        if ($this->context->inCoroutine() && $this->container->has(ClientFactoryInterface::class)) {
+        $coroutine = $this->container->has(CoroutineInterface::class) ? $this->container->get(CoroutineInterface::class) : null;
+        if (($coroutine?->isCoroutine() ?? false) && $this->container->has(ClientFactoryInterface::class)) {
             /** @var callable $coHandler */
             $coHandler = $this->container->make(CoroutineHandler::class);
             $stack = HandlerStack::create($coHandler);

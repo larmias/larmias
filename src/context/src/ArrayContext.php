@@ -47,14 +47,4 @@ class ArrayContext implements ContextInterface
     {
         unset($this->data[$id]);
     }
-
-    public function inCoroutine(): bool
-    {
-        return false;
-    }
-
-    public function inFiber(): bool
-    {
-        return false;
-    }
 }

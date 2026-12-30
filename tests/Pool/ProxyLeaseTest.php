@@ -100,7 +100,7 @@ class ProxyLeaseTest extends TestCase
     public function testNonCoroutineNeverRetains(): void
     {
         $pool = new ProxyLeasePool([new ProxyLeaseConnection(1), new ProxyLeaseConnection(2)]);
-        $proxy = $this->makeProxy($pool, ['send' => Proxy::LEASE_KEEP], null, false);
+        $proxy = $this->makeProxy($pool, ['send' => Proxy::LEASE_KEEP], new ProxyLeaseCoroutine(false));
 
         self::assertTrue($proxy->send('hello'));
 
@@ -122,13 +122,15 @@ class ProxyLeaseTest extends TestCase
     private function makeProxy(
         ProxyLeasePool $pool,
         array $policies = [],
-        ?ProxyLeaseCoroutine $coroutine = null,
-        bool $inCoroutine = true
+        ?ProxyLeaseCoroutine $coroutine = null
     ): ProxyLeaseDouble {
-        $context = new ProxyLeaseContext($inCoroutine);
+        $context = new ProxyLeaseContext();
         $coroutine ??= new ProxyLeaseCoroutine();
 
         $container = $this->createMock(ContainerInterface::class);
+        $container->method('has')->willReturnCallback(
+            static fn (string $id): bool => $id === CoroutineInterface::class
+        );
         $container->method('get')->willReturnCallback(
             static fn (string $id): mixed => match ($id) {
                 ContextInterface::class => $context,
@@ -178,10 +180,6 @@ class ProxyLeaseContext implements ContextInterface
 {
     private array $data = [];
 
-    public function __construct(private bool $coroutine = true)
-    {
-    }
-
     public function get(string $id, mixed $default = null, ?int $cid = null): mixed
     {
         return $this->data[$id] ?? $default;
@@ -207,16 +205,6 @@ class ProxyLeaseContext implements ContextInterface
     {
         unset($this->data[$id]);
     }
-
-    public function inCoroutine(): bool
-    {
-        return $this->coroutine;
-    }
-
-    public function inFiber(): bool
-    {
-        return false;
-    }
 }
 
 class ProxyLeaseCoroutine implements CoroutineInterface
@@ -225,6 +213,10 @@ class ProxyLeaseCoroutine implements CoroutineInterface
      * @var callable[]
      */
     private array $deferred = [];
+
+    public function __construct(private bool $coroutine = true, private bool $fiber = false)
+    {
+    }
 
     public function create(callable $callable, mixed ...$params): CoroutineCallableInterface
     {
@@ -262,12 +254,17 @@ class ProxyLeaseCoroutine implements CoroutineInterface
 
     public function isCoroutine(): bool
     {
-        return true;
+        return $this->coroutine;
     }
 
     public function isFiber(): bool
     {
-        return false;
+        return $this->fiber;
+    }
+
+    public function isTrueAsync(): bool
+    {
+        return $this->isCoroutine() && ! $this->isFiber();
     }
 
     public function flush(): void

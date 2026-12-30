@@ -9,7 +9,7 @@ use Larmias\AsyncQueue\Contracts\QueueDriverInterface;
 use Larmias\AsyncQueue\Contracts\QueueInterface;
 use Larmias\AsyncQueue\Contracts\WorkerInterface;
 use Larmias\Contracts\ContainerInterface;
-use Larmias\Contracts\ContextInterface;
+use Larmias\Contracts\Coroutine\CoroutineInterface;
 use Larmias\Contracts\TimerInterface;
 
 class Worker implements WorkerInterface
@@ -21,7 +21,7 @@ class Worker implements WorkerInterface
     public function __construct(
         protected ContainerInterface $container,
         protected QueueInterface   $queue,
-        protected ContextInterface $context,
+        protected CoroutineInterface $coroutine,
         protected TimerInterface   $timer,
     )
     {
@@ -114,6 +114,6 @@ class Worker implements WorkerInterface
 
     protected function isTrueAsync(): bool
     {
-        return $this->context->inCoroutine() && !$this->context->inFiber();
+        return $this->coroutine->isTrueAsync();
     }
 }

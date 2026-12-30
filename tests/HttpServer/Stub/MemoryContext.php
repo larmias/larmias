@@ -44,16 +44,6 @@ class MemoryContext implements ContextInterface
         unset(static::$data[$id]);
     }
 
-    public function inCoroutine(): bool
-    {
-        return false;
-    }
-
-    public function inFiber(): bool
-    {
-        return false;
-    }
-
     public static function reset(): void
     {
         static::$data = [];

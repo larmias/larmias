@@ -82,16 +82,6 @@ class TestCase extends BaseTestCase
             {
                 unset($this->data[$id]);
             }
-
-            public function inCoroutine(): bool
-            {
-                return false;
-            }
-
-            public function inFiber(): bool
-            {
-                return false;
-            }
         });
         $container->bindIf(DotEnvInterface::class, DotEnv::class);
         $container->bindIf(ConfigInterface::class, Config::class);

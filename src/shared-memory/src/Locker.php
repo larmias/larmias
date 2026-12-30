@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larmias\SharedMemory;
 
 use Larmias\Contracts\ContextInterface;
+use Larmias\Contracts\Coroutine\CoroutineInterface;
 use Larmias\Contracts\Sync\LockerInterface as CoLockerInterface;
 use Larmias\SharedMemory\Contracts\LockerInterface;
 use Closure;
@@ -20,8 +21,13 @@ class Locker implements LockerInterface
     /**
      * @param ContextInterface $context
      * @param CoLockerInterface $coLocker
+     * @param CoroutineInterface $coroutine
      */
-    public function __construct(protected ContextInterface $context, protected CoLockerInterface $coLocker)
+    public function __construct(
+        protected ContextInterface $context,
+        protected CoLockerInterface $coLocker,
+        protected CoroutineInterface $coroutine
+    )
     {
     }
 
@@ -31,7 +37,7 @@ class Locker implements LockerInterface
      */
     public function tryLock(Closure $handler): mixed
     {
-        if (!$this->context->inCoroutine() || $this->context->inFiber()) {
+        if (! $this->coroutine->isTrueAsync()) {
             return $handler();
         }
 

@@ -584,7 +584,7 @@ class CustomLocalFactory implements AdapterFactoryInterface
 ],
 ```
 
-工厂通过 `$container->get($driver)` 拿到（默认共享单例），因此构造函数里可以放任意可解析依赖，包括 `ContextInterface`、`ClientFactoryInterface` 这类协程相关对象——`S3AdapterFactory` 就是这么做的。
+工厂通过 `$container->get($driver)` 拿到（默认共享单例），因此构造函数里可以放任意可解析依赖（包括 `ClientFactoryInterface` 这类协程相关对象）；`S3AdapterFactory` 构造时只注入容器，创建适配器时再从容器读取 `CoroutineInterface` / `ClientFactoryInterface`。
 
 ## 使用建议
 

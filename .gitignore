@@ -7,7 +7,7 @@
 /projects
 *.log
 *.pid
-.workbuddy
+.workbuddy*
 .env
 .gitee
 composer.lock

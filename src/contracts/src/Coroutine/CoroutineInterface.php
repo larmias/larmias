@@ -65,4 +65,10 @@ interface CoroutineInterface
      * @return bool
      */
     public function isFiber(): bool;
+
+    /**
+     * 是否处于引擎原生协程（非 Fiber 模拟的协程）
+     * @return bool
+     */
+    public function isTrueAsync(): bool;
 }

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Larmias\Task\Providers;
 
-use Larmias\Contracts\ContextInterface;
 use Larmias\Contracts\Coroutine\ChannelFactoryInterface;
+use Larmias\Contracts\Coroutine\CoroutineInterface;
 use Larmias\Contracts\TaskExecutorInterface as BaseTaskExecutorInterface;
 use Larmias\Framework\ServiceProvider;
 use Larmias\SharedMemory\Contracts\CommandExecutorInterface;
@@ -31,7 +31,7 @@ class TaskServiceProvider extends ServiceProvider
             }
 
             return new SyncWait(
-                $this->container->get(ContextInterface::class),
+                $this->container->get(CoroutineInterface::class),
                 $this->container->get(ChannelFactoryInterface::class),
                 $timeout,
             );

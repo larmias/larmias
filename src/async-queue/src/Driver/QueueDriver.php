@@ -16,7 +16,7 @@ use Larmias\AsyncQueue\Job;
 use Larmias\Contracts\Concurrent\ConcurrentInterface;
 use Larmias\Contracts\Concurrent\ParallelInterface;
 use Larmias\Contracts\ContainerInterface;
-use Larmias\Contracts\ContextInterface;
+use Larmias\Contracts\Coroutine\CoroutineInterface;
 use Larmias\Contracts\LoggerInterface;
 use Larmias\Contracts\PackerInterface;
 use Larmias\Codec\Packer\PhpSerializerPacker;
@@ -58,14 +58,14 @@ abstract class QueueDriver implements QueueDriverInterface
 
     /**
      * @param ContainerInterface $container
-     * @param ContextInterface $context
+     * @param CoroutineInterface $coroutine
      * @param EventDispatcherInterface|null $eventDispatcher
      * @param LoggerInterface|null $logger
      * @param array $config
      */
     public function __construct(
         protected ContainerInterface        $container,
-        protected ContextInterface          $context,
+        protected CoroutineInterface        $coroutine,
         protected ?EventDispatcherInterface $eventDispatcher = null,
         protected ?LoggerInterface          $logger = null,
         array                               $config = []
@@ -105,7 +105,7 @@ abstract class QueueDriver implements QueueDriverInterface
         $this->queue = $queue;
         $this->waitTime = $waitTime;
 
-        if ($this->context->inCoroutine() && !$this->context->inFiber()) {
+        if ($this->coroutine->isTrueAsync()) {
             $this->coHandle();
         } else {
             $this->handle();
@@ -135,7 +135,7 @@ abstract class QueueDriver implements QueueDriverInterface
      */
     protected function getConcurrent(): ?ConcurrentInterface
     {
-        if (!$this->context->inCoroutine() || $this->context->inFiber()) {
+        if (! $this->coroutine->isTrueAsync()) {
             return null;
         }
 

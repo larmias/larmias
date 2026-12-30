@@ -86,20 +86,4 @@ class Context implements ContextInterface
     {
         $this->set($id, null, $cid);
     }
-
-    /**
-     * @return bool
-     */
-    public function inCoroutine(): bool
-    {
-        return $this->coroutine->id() > 0;
-    }
-
-    /**
-     * @return bool
-     */
-    public function inFiber(): bool
-    {
-        return false;
-    }
 }

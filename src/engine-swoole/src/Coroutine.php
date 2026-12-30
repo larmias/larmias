@@ -127,4 +127,9 @@ class Coroutine implements CoroutineInterface
     {
         return false;
     }
+
+    public function isTrueAsync(): bool
+    {
+        return $this->isCoroutine() && ! $this->isFiber();
+    }
 }

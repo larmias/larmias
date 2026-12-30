@@ -93,14 +93,13 @@ class WorkerManRuntimeTest extends TestCase
         $context = new Context();
         $context->set('k', 'v');
         $this->assertSame('v', $context->get('k'));
-        $this->assertFalse($context->inFiber());
-        $this->assertFalse($context->inCoroutine());
         $context->clear();
 
         $coroutine = new Coroutine();
         $this->assertFalse($coroutine->isCoroutine());
         $this->assertSame(-1, $coroutine->id());
         $this->assertFalse($coroutine->isFiber());
+        $this->assertFalse($coroutine->isTrueAsync());
     }
 
     public function testProtocolAdapterActivateWorker(): void

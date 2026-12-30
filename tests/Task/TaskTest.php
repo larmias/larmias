@@ -6,9 +6,9 @@ namespace LarmiasTest\Task;
 
 use Closure;
 use JsonSerializable;
-use Larmias\Contracts\ContextInterface;
 use Larmias\Contracts\Coroutine\ChannelFactoryInterface;
 use Larmias\Contracts\Coroutine\ChannelInterface;
+use Larmias\Contracts\Coroutine\CoroutineInterface;
 use Larmias\Task\Client\SyncWait;
 use Larmias\Task\Command\TaskCommand;
 use Larmias\Task\Enum\WorkerStatus;
@@ -365,11 +365,11 @@ class TaskTest extends TestCase
 
     public function testSyncWaitRejectsOutsideCoroutine(): void
     {
-        $context = $this->createMock(ContextInterface::class);
-        $context->method('inCoroutine')->willReturn(false);
+        $coroutine = $this->createMock(CoroutineInterface::class);
+        $coroutine->method('isCoroutine')->willReturn(false);
         $factory = $this->createMock(ChannelFactoryInterface::class);
 
-        $wait = new SyncWait($context, $factory, 1.0);
+        $wait = new SyncWait($coroutine, $factory, 1.0);
         $this->expectException(TaskException::class);
         $wait->wait('missing');
     }
@@ -379,12 +379,12 @@ class TaskTest extends TestCase
         $channel = $this->createMock(ChannelInterface::class);
         $channel->method('pop')->willReturn(['result' => 42]);
 
-        $context = $this->createMock(ContextInterface::class);
-        $context->method('inCoroutine')->willReturn(true);
+        $coroutine = $this->createMock(CoroutineInterface::class);
+        $coroutine->method('isCoroutine')->willReturn(true);
         $factory = $this->createMock(ChannelFactoryInterface::class);
         $factory->method('make')->willReturn($channel);
 
-        $wait = new SyncWait($context, $factory, 1.0);
+        $wait = new SyncWait($coroutine, $factory, 1.0);
         $wait->add('task-1');
 
         self::assertSame(42, $wait->wait('task-1'));
@@ -395,12 +395,12 @@ class TaskTest extends TestCase
         $channel = $this->createMock(ChannelInterface::class);
         $channel->method('pop')->willReturn(false);
 
-        $context = $this->createMock(ContextInterface::class);
-        $context->method('inCoroutine')->willReturn(true);
+        $coroutine = $this->createMock(CoroutineInterface::class);
+        $coroutine->method('isCoroutine')->willReturn(true);
         $factory = $this->createMock(ChannelFactoryInterface::class);
         $factory->method('make')->willReturn($channel);
 
-        $wait = new SyncWait($context, $factory, 0.1);
+        $wait = new SyncWait($coroutine, $factory, 0.1);
         $wait->add('task-2');
 
         $this->expectException(TaskTimeoutException::class);

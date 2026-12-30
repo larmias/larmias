@@ -139,4 +139,9 @@ class Coroutine implements CoroutineInterface
     {
         return BaseFiber::getCurrent() !== null;
     }
+
+    public function isTrueAsync(): bool
+    {
+        return $this->isCoroutine() && ! $this->isFiber();
+    }
 }

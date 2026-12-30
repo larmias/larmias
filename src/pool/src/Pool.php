@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Larmias\Pool;
 
 use Larmias\Contracts\ContainerInterface;
-use Larmias\Contracts\ContextInterface;
 use Larmias\Contracts\Coroutine\ChannelFactoryInterface;
 use Larmias\Contracts\Coroutine\CoroutineInterface;
 use Larmias\Contracts\Pool\ConnectionInterface;
@@ -33,8 +32,6 @@ abstract class Pool implements PoolInterface
      * 同步通道：池从非协程升级为协程模式时，原有的阻塞连接整体挪到这里，只服务于协程外的借用。
      */
     protected ?Channel $syncChannel = null;
-
-    protected ContextInterface $context;
 
     protected ?TimerInterface $timer = null;
 
@@ -72,7 +69,12 @@ abstract class Pool implements PoolInterface
         protected ContainerInterface $container,
         array $options = []
     ) {
-        $this->context = $this->container->get(ContextInterface::class);
+        if ($this->container->has(CoroutineInterface::class)) {
+            $coroutine = $this->container->get(CoroutineInterface::class);
+            if ($coroutine instanceof CoroutineInterface) {
+                $this->coroutine = $coroutine;
+            }
+        }
 
         $this->initOptions($options);
         $this->initialize();
@@ -223,7 +225,7 @@ abstract class Pool implements PoolInterface
     {
         // 定时器与通道工厂仅在需要时解析：CLI（迁移等）无引擎协程环境时不必依赖它们
         $channelFactory = $this->isCoroutine() ? $this->container->get(ChannelFactoryInterface::class) : null;
-        return new Channel($this->context, $channelFactory, $this->maxActive());
+        return new Channel($this->coroutine, $channelFactory, $this->maxActive());
     }
 
     /**
@@ -416,16 +418,15 @@ abstract class Pool implements PoolInterface
 
     protected function isCoroutine(): bool
     {
-        return $this->context->inCoroutine() && ! $this->context->inFiber();
+        return $this->coroutine?->isTrueAsync() ?? false;
     }
 
     private function runHandler(callable $handler): void
     {
-        if ($this->isCoroutine()) {
-            $this->coroutine ??= $this->container->get(CoroutineInterface::class);
+        if ($this->coroutine !== null && $this->coroutine->isTrueAsync()) {
             $this->coroutine->create($handler);
-        } else {
-            $handler();
+            return;
         }
+        $handler();
     }
 }

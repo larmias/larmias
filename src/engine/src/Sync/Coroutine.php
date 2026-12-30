@@ -92,4 +92,12 @@ class Coroutine implements CoroutineInterface
     {
         return false;
     }
+
+    /**
+     * @return bool
+     */
+    public function isTrueAsync(): bool
+    {
+        return false;
+    }
 }

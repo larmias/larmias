@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Larmias\Task\Client;
 
-use Larmias\Contracts\ContextInterface;
 use Larmias\Contracts\Coroutine\ChannelFactoryInterface;
 use Larmias\Contracts\Coroutine\ChannelInterface;
+use Larmias\Contracts\Coroutine\CoroutineInterface;
 use Larmias\Task\Exceptions\TaskException;
 use Larmias\Task\Exceptions\TaskTimeoutException;
 use Throwable;
@@ -21,18 +21,18 @@ class SyncWait
      */
     protected array $channels = [];
 
-    public function __construct(protected ContextInterface $context, protected ChannelFactoryInterface $factory, protected float $timeout = 10.0)
+    public function __construct(protected CoroutineInterface $coroutine, protected ChannelFactoryInterface $factory, protected float $timeout = 10.0)
     {
     }
 
     public function isSupported(): bool
     {
-        return $this->context->inCoroutine();
+        return $this->coroutine->isCoroutine();
     }
 
     public function add(string $id): void
     {
-        if (! $this->context->inCoroutine() || isset($this->channels[$id])) {
+        if (! $this->coroutine->isCoroutine() || isset($this->channels[$id])) {
             return;
         }
 
@@ -69,7 +69,7 @@ class SyncWait
      */
     public function wait(string $id): mixed
     {
-        if (! $this->context->inCoroutine()) {
+        if (! $this->coroutine->isCoroutine()) {
             throw new TaskException('Synchronous task wait requires a coroutine context');
         }
 

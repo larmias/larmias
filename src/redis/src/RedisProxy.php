@@ -27,6 +27,8 @@ class RedisProxy implements ConnectionInterface
 
     protected ContextInterface $context;
 
+    protected ?CoroutineInterface $coroutine = null;
+
     protected ?EventDispatcherInterface $eventDispatcher = null;
 
     /**
@@ -47,6 +49,13 @@ class RedisProxy implements ConnectionInterface
         $this->borrowedConnections = new SplObjectStorage();
         $this->context = $this->container->get(ContextInterface::class);
 
+        if ($this->container->has(CoroutineInterface::class)) {
+            $coroutine = $this->container->get(CoroutineInterface::class);
+            if ($coroutine instanceof CoroutineInterface) {
+                $this->coroutine = $coroutine;
+            }
+        }
+
         if ($this->container->has(EventDispatcherInterface::class)) {
             $this->eventDispatcher = $this->container->get(EventDispatcherInterface::class);
         }
@@ -60,14 +69,14 @@ class RedisProxy implements ConnectionInterface
      */
     public function __call(string $name, array $arguments): mixed
     {
-        $inCoroutine = $this->context->inCoroutine();
+        $isCoroutine = $this->isCoroutine();
         $session = $this->shouldUseSameConnection($name);
-        if (! $inCoroutine && ($session || $this->synchronousConnection !== null)) {
+        if (! $isCoroutine && ($session || $this->synchronousConnection !== null)) {
             return $this->callSynchronously($name, $arguments);
         }
 
         $key = $this->getContextKey();
-        $connection = $inCoroutine ? $this->context->get($key) : null;
+        $connection = $isCoroutine ? $this->context->get($key) : null;
         $bound = $connection instanceof RedisConnection;
         if (! $bound) {
             $connection = $this->getConnection();
@@ -79,7 +88,7 @@ class RedisProxy implements ConnectionInterface
         try {
             if (! $bound && $session) {
                 $this->context->set($key, $connection);
-                $this->container->get(CoroutineInterface::class)->defer(function () use ($key, $connection, $token) {
+                $this->coroutine?->defer(function () use ($key, $connection, $token) {
                     if (($this->borrowedConnections[$connection] ?? null) !== $token) {
                         return;
                     }
@@ -116,7 +125,7 @@ class RedisProxy implements ConnectionInterface
     public function getConnection(bool $hasContextConnection = false): RedisConnection
     {
         // 同步会话连接不归连接池管理，借出后无法 release()，因此不对外返回。
-        if ($hasContextConnection && $this->context->inCoroutine()) {
+        if ($hasContextConnection && $this->isCoroutine()) {
             $bound = $this->context->get($this->getContextKey());
             if ($bound instanceof RedisConnection) {
                 return $bound;
@@ -131,7 +140,7 @@ class RedisProxy implements ConnectionInterface
      */
     public function endSession(): void
     {
-        if (! $this->context->inCoroutine()) {
+        if (! $this->isCoroutine()) {
             return;
         }
         $key = $this->getContextKey();
@@ -164,7 +173,7 @@ class RedisProxy implements ConnectionInterface
      */
     public function close(): bool
     {
-        if ($this->context->inCoroutine()) {
+        if ($this->isCoroutine()) {
             $this->endSession();
             return true;
         }
@@ -202,6 +211,11 @@ class RedisProxy implements ConnectionInterface
         }
     }
 
+    protected function isCoroutine(): bool
+    {
+        return $this->coroutine?->isCoroutine() ?? false;
+    }
+
     protected function getContextKey(): string
     {
         return 'redis.connections.' . $this->config['name'];
@@ -223,7 +237,7 @@ class RedisProxy implements ConnectionInterface
 
     protected function discardConnection(string $key, RedisConnection $connection): void
     {
-        if ($this->context->inCoroutine() && $this->context->get($key) === $connection) {
+        if ($this->isCoroutine() && $this->context->get($key) === $connection) {
             $this->context->destroy($key);
         }
         try {
